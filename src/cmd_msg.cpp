@@ -1143,7 +1143,9 @@ App::cmd_msg_send(const std::vector<std::string> &args) {
 
   std::string thread_part =
       (message_thread_id > 0)
-          ? std::format(R"("message_thread_id": {},)", message_thread_id)
+          ? std::format(
+                R"("topic_id": {{"@type": "messageTopicForum", "forum_topic_id": {}}}, "message_thread_id": {},)",
+                message_thread_id, message_thread_id)
           : "";
 
   std::string reply_part =
@@ -1214,7 +1216,9 @@ App::cmd_msg_send(const std::vector<std::string> &args) {
     std::string thread_part_attachment;
     if (message_thread_id > 0) {
       thread_part_attachment =
-          std::format(R"(, "message_thread_id": {})", message_thread_id);
+          std::format(
+              R"(, "topic_id": {{"@type": "messageTopicForum", "forum_topic_id": {}}}, "message_thread_id": {})",
+              message_thread_id, message_thread_id);
     }
 
     std::string reply_part_attachment;

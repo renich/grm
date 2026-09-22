@@ -25,7 +25,9 @@ std::expected<std::string, std::string> Uploader::build_send_document_payload(
   std::string thread_part;
   if (message_thread_id > 0) {
     thread_part =
-        std::format(R"(, "message_thread_id": {})", message_thread_id);
+        std::format(
+            R"(, "topic_id": {{"@type": "messageTopicForum", "forum_topic_id": {}}}, "message_thread_id": {})",
+            message_thread_id, message_thread_id);
   }
 
   std::string payload = std::format(
@@ -74,7 +76,9 @@ std::expected<std::string, std::string> Uploader::build_send_media_payload(
   std::string thread_part;
   if (message_thread_id > 0) {
     thread_part =
-        std::format(R"(, "message_thread_id": {})", message_thread_id);
+        std::format(
+            R"(, "topic_id": {{"@type": "messageTopicForum", "forum_topic_id": {}}}, "message_thread_id": {})",
+            message_thread_id, message_thread_id);
   }
 
   std::string payload = std::format(
