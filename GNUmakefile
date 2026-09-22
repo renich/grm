@@ -39,21 +39,21 @@ export PKG_CONFIG_PATH := $(PREFIX_USER)/lib64/pkgconfig:$(PREFIX_USER)/lib/pkgc
 .PHONY: all build release static rpm srpm check test spec format lint analyze doc-check \
         asan tsan sanitize man coverage install install-user install-local uninstall uninstall-user \
         install-man install-completions containers-build containers-run containers-test \
-        setup hooks clean distclean help tdlib-bootstrap
+        setup hooks install-hooks clean distclean help tdlib-bootstrap
 
 all: build
 
 # Development build
 build: $(BUILD_DIR)/grm
 
-$(BUILD_DIR)/grm: $(SRC_FILES) CMakeLists.txt | $(BUILD_DIR)
+$(BUILD_DIR)/grm: $(SRC_FILES) CMakeLists.txt
 	$(CMAKE) -B $(BUILD_DIR) -G Ninja -DCMAKE_BUILD_TYPE=Debug -DENABLE_ASAN=OFF -DENABLE_TSAN=OFF
 	$(CMAKE) --build $(BUILD_DIR)
 
 # Production release build (stripped)
 release: $(BUILD_DIR)/grm-release
 
-$(BUILD_DIR)/grm-release: $(SRC_FILES) CMakeLists.txt | $(BUILD_DIR)
+$(BUILD_DIR)/grm-release: $(SRC_FILES) CMakeLists.txt
 	$(CMAKE) -B $(BUILD_DIR) -G Ninja -DCMAKE_BUILD_TYPE=Release -DENABLE_ASAN=OFF -DENABLE_TSAN=OFF
 	$(CMAKE) --build $(BUILD_DIR)
 	$(STRIP) --strip-unneeded $(BUILD_DIR)/grm
@@ -143,6 +143,8 @@ hooks:
 	@mkdir -p .githooks
 	@chmod +x .githooks/* 2>/dev/null || true
 	git config core.hooksPath .githooks || true
+
+install-hooks: hooks
 
 setup: hooks
 	$(MAKE) format

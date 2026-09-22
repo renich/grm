@@ -167,7 +167,7 @@ _grm_completions() {
           COMPREPLY=($(compgen -W "post edit info viewers pin unpin react privacy stealth ls delete" -- "${cur}"))
         fi
       elif [[ "${words[2]}" == "post" ]]; then
-        COMPREPLY=($(compgen -W "-h --help -p --photo -v --video -c --caption --privacy --period --pinned --protect -l --link -r --reaction -C --chat" -- "${cur}"))
+        COMPREPLY=($(compgen -W "-h --help -f --file -p --photo -v --video -c --caption --privacy --period --pinned --protect -l --link -r --reaction -C --chat" -- "${cur}"))
       elif [[ "${words[2]}" == "edit" ]]; then
         COMPREPLY=($(compgen -W "-h --help -s --story-id -p --photo -v --video -c --caption -l --link -r --reaction -C --chat" -- "${cur}"))
       elif [[ "${words[2]}" == "info" ]]; then

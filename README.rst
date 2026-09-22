@@ -14,7 +14,7 @@
 .. image:: https://img.shields.io/badge/C%2B%2B-23-00599C?style=flat&logo=c%2B%2B&logoColor=white
    :target: https://en.cppreference.com/w/cpp/23
    :alt: C++23 Native
-.. image:: https://img.shields.io/badge/TDLib-1.8.66-2CA5E0?style=flat&logo=telegram&logoColor=white
+.. image:: https://img.shields.io/badge/TDLib-1.8.67-2CA5E0?style=flat&logo=telegram&logoColor=white
    :target: https://core.telegram.org/tdlib
    :alt: TDLib Engine
 .. image:: https://img.shields.io/badge/Podman-Quadlet-892CA0?style=flat&logo=podman&logoColor=white
@@ -36,7 +36,7 @@ grm — Group & Telegram Manager CLI
 :Pipeline Status: `GitLab CI Pipelines <https://gitlab.com/renich/grm/-/pipelines>`_
 :License: `GPL-3.0-or-later <https://gitlab.com/renich/grm/-/blob/master/LICENSE>`_
 :Language: C++23 (ISO/IEC 14882:2023)
-:Engine: Telegram TDLib 1.8.66 (``libtdjson``)
+:Engine: Telegram TDLib 1.8.67 (``libtdjson``)
 :Primary Repository: `GitLab (gitlab.com/renich/grm) <https://gitlab.com/renich/grm>`_
 :GitHub Mirror: `GitHub (github.com/renich/grm) <https://github.com/renich/grm>`_
 
@@ -162,7 +162,7 @@ Per **FHS 3.0** and the **XDG Base Directory Specification**, install **grm** in
 .. code-block:: bash
 
    # Installs binary to ~/.local/bin/grm, man page to ~/.local/share/man/man1/grm.1, and completion
-   make install-user
+   make install-local   # or: make install-user
 
    # Ensure ~/.local/bin is in your PATH (e.g. in ~/.bashrc or ~/.bash_profile):
    export PATH="$HOME/.local/bin:$PATH"

@@ -9,6 +9,21 @@ The format is based on `Keep a Changelog 1.1.0 <https://keepachangelog.com/en/1.
 [Unreleased]
 ============
 
+.. rubric:: Changed
+
+* Modernized codebase across all modules to C++23 standards, leveraging ``std::ranges`` algorithms (``sort``, ``reverse``, ``unique``, ``find``), ``std::string::contains``, and allocation-free ``std::from_chars``.
+* Hardened thread synchronization primitives by replacing raw ``std::mutex`` and ``std::lock_guard`` with ``std::scoped_lock`` and Meyer's singleton ``json_c_mutex()``.
+* Parallelized ``make lint`` via ``run-clang-tidy`` in GNUmakefile across available CPU cores, reducing static analysis cycle time on multi-core workstations.
+* Updated TDLib engine metadata and documentation references to TDLib 1.8.67.
+
+.. rubric:: Fixed
+
+* Remediated over 200 Clang-Tidy static analysis warnings across all 42 translation units in ``src/`` and ``tests/`` under strict ``WarningsAsErrors: '*'``.
+* Resolved assertion elimination in Release builds (``-DNDEBUG``) across all unit test suites by standardizing on an unconditional, resilient ``TEST_ASSERT`` macro.
+* Resolved potential signed integer overflow in widening cast arithmetic in ``src/cmd_search.cpp`` (``static_cast<size_t>(limit) * 3``) and hardened numeric index bounds checking.
+* Eliminated circular build order-only dependency in GNUmakefile between phony target ``build`` and build directory.
+* Added ``install-hooks`` GNUmakefile target alias and documented local user installation targets.
+
 [0.9.1] — 2026-09-02
 ====================
 

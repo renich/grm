@@ -678,7 +678,7 @@ User / Build Dependencies
 
 **grm** requires the following build toolchain and C++ libraries:
 
-* **tdlib-devel** (>= 1.8.0): Telegram C++ JSON interface library (``libtdjson``)
+* **tdlib-devel** (>= 1.8.20): Telegram C++ JSON interface library (``libtdjson``)
 * **json-c-devel** (>= 0.15): JSON parser and serialization engine
 * **cmake** (>= 3.25): Build system generator
 * **ninja-build** (>= 1.10): Fast build execution engine
