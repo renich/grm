@@ -1,6 +1,7 @@
 {
-  "journal_version": "0.2.0",
-  "pjp_version": "0.8.0",
   "current_phase": "Phase 9 - Stories & Status Management (Completed)",
-  "version": "v0.8.0-dev"
+  "journal_version": "0.2.0",
+  "objective": "Comprehensive codebase polish and zero-trust audit",
+  "pjp_version": "0.8.0",
+  "version": "v0.9.1"
 }

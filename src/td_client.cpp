@@ -67,12 +67,13 @@ void TdClient::stop() {
 
   // Reject any in-flight promises so callers do not hang
   {
-    std::lock_guard<std::mutex> lock(promises_mutex_);
+    std::scoped_lock lock(promises_mutex_);
     for (auto &[extra, promise] : pending_promises_) {
       try {
         promise.set_exception(std::make_exception_ptr(
             std::runtime_error("TDLib client stopped")));
-      } catch (...) {
+      } catch (const std::future_error &e) {
+        log::debug(std::format("Ignored promise exception on shutdown: {}", e.what()));
       }
     }
     pending_promises_.clear();

@@ -34,7 +34,7 @@ CommandSpec get_completion_spec() {
 }
 
 std::expected<int, std::string>
-App::cmd_completion(const std::vector<std::string> &args) {
+App::cmd_completion(const std::vector<std::string> &args) const {
   if (args.empty() || (args.size() == 1 && is_help_requested(args))) {
     print_command_help("completion");
     return 0;

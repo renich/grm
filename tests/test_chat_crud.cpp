@@ -7,7 +7,7 @@
 
 static void check(bool condition, const std::string &msg) {
   if (!condition) {
-    std::cerr << "Assertion failed: " << msg << std::endl;
+    std::cerr << "Assertion failed: " << msg << '\n';
     std::exit(1);
   }
 }
@@ -51,27 +51,27 @@ static std::string build_pin_message_payload(int64_t chat_id,
 
 void test_create_group_payload() {
   std::string payload = grm::test::build_create_group_payload("Dev Team Chat");
-  check(payload.find("createNewBasicGroupChat") != std::string::npos,
+  check(payload.contains("createNewBasicGroupChat"),
         "Type match");
-  check(payload.find("Dev Team Chat") != std::string::npos, "Title match");
+  check(payload.contains("Dev Team Chat"), "Title match");
   std::cout << "[PASS] test_create_group_payload\n";
 }
 
 void test_set_chat_title_payload() {
   std::string payload =
       grm::test::build_set_chat_title_payload(-1001789902965, "New Chat Name");
-  check(payload.find("setChatTitle") != std::string::npos, "Type match");
-  check(payload.find("-1001789902965") != std::string::npos, "Chat ID match");
-  check(payload.find("New Chat Name") != std::string::npos, "Title match");
+  check(payload.contains("setChatTitle"), "Type match");
+  check(payload.contains("-1001789902965"), "Chat ID match");
+  check(payload.contains("New Chat Name"), "Title match");
   std::cout << "[PASS] test_set_chat_title_payload\n";
 }
 
 void test_pin_message_payload() {
   std::string payload =
       grm::test::build_pin_message_payload(-1001789902965, 3145728);
-  check(payload.find("pinChatMessage") != std::string::npos, "Type match");
-  check(payload.find("-1001789902965") != std::string::npos, "Chat ID match");
-  check(payload.find("3145728") != std::string::npos, "Msg ID match");
+  check(payload.contains("pinChatMessage"), "Type match");
+  check(payload.contains("-1001789902965"), "Chat ID match");
+  check(payload.contains("3145728"), "Msg ID match");
   std::cout << "[PASS] test_pin_message_payload\n";
 }
 

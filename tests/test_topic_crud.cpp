@@ -7,7 +7,7 @@
 
 static void check(bool condition, const std::string &msg) {
   if (!condition) {
-    std::cerr << "Assertion failed: " << msg << std::endl;
+    std::cerr << "Assertion failed: " << msg << '\n';
     std::exit(1);
   }
 }
@@ -55,28 +55,28 @@ static std::string build_toggle_topic_close_payload(int64_t chat_id,
 void test_create_topic_payload() {
   std::string payload =
       grm::test::build_create_topic_payload(-1001789902965, "Development");
-  check(payload.find("createForumTopic") != std::string::npos, "Type match");
-  check(payload.find("-1001789902965") != std::string::npos, "Chat ID match");
-  check(payload.find("Development") != std::string::npos, "Topic name match");
+  check(payload.contains("createForumTopic"), "Type match");
+  check(payload.contains("-1001789902965"), "Chat ID match");
+  check(payload.contains("Development"), "Topic name match");
   std::cout << "[PASS] test_create_topic_payload\n";
 }
 
 void test_edit_topic_payload() {
   std::string payload =
       grm::test::build_edit_topic_payload(-1001789902965, 2, "Architecture");
-  check(payload.find("editForumTopic") != std::string::npos, "Type match");
-  check(payload.find("\"message_thread_id\": 2") != std::string::npos,
+  check(payload.contains("editForumTopic"), "Type match");
+  check(payload.contains("\"message_thread_id\": 2"),
         "Thread ID match");
-  check(payload.find("Architecture") != std::string::npos, "Name match");
+  check(payload.contains("Architecture"), "Name match");
   std::cout << "[PASS] test_edit_topic_payload\n";
 }
 
 void test_toggle_topic_close_payload() {
   std::string payload =
       grm::test::build_toggle_topic_close_payload(-1001789902965, 2, true);
-  check(payload.find("toggleForumTopicIsClosed") != std::string::npos,
+  check(payload.contains("toggleForumTopicIsClosed"),
         "Type match");
-  check(payload.find("\"is_closed\": true") != std::string::npos,
+  check(payload.contains("\"is_closed\": true"),
         "Close state match");
   std::cout << "[PASS] test_toggle_topic_close_payload\n";
 }

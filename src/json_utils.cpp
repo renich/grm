@@ -8,20 +8,25 @@
 namespace grm {
 
 namespace {
-std::mutex g_json_c_mutex;
+std::mutex &json_c_mutex() {
+  static std::mutex m;
+  return m;
+}
 } // namespace
 
 json_object *json_c_get(json_object *obj) {
-  if (!obj)
+  if (!obj) {
     return nullptr;
-  std::lock_guard<std::mutex> lock(g_json_c_mutex);
+  }
+  std::scoped_lock lock(json_c_mutex());
   return json_object_get(obj);
 }
 
 void json_c_put(json_object *obj) {
-  if (!obj)
+  if (!obj) {
     return;
-  std::lock_guard<std::mutex> lock(g_json_c_mutex);
+  }
+  std::scoped_lock lock(json_c_mutex());
   json_object_put(obj);
 }
 

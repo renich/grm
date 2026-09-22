@@ -110,7 +110,13 @@ format:
 	$(CLANG_FORMAT) -i include/grm/*.hpp src/*.cpp tests/*.cpp
 
 lint: release doc-check
-	$(CLANG_TIDY) -p $(BUILD_DIR) src/*.cpp tests/*.cpp
+	@if command -v run-clang-tidy >/dev/null 2>&1; then \
+		echo "==> Running parallel clang-tidy via run-clang-tidy..."; \
+		run-clang-tidy -p $(BUILD_DIR) -j$$(nproc 2>/dev/null || echo 4) -quiet "src/.*\.cpp$$" "tests/.*\.cpp$$"; \
+	else \
+		echo "==> Running sequential clang-tidy..."; \
+		$(CLANG_TIDY) -p $(BUILD_DIR) src/*.cpp tests/*.cpp; \
+	fi
 
 analyze:
 	$(SCAN_BUILD) --status-bugs $(CMAKE) --build $(BUILD_DIR) --clean-first

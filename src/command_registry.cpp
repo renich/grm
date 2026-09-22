@@ -284,7 +284,9 @@ std::string CommandRegistry::render_global_help_json(bool pretty) const {
   json_object_object_add(root, "description",
                          json_object_new_string("Telegram CLI client"));
   json_object_object_add(root, "version",
-                         json_object_new_string(VERSION.data()));
+                         json_object_new_string_len(
+                             VERSION.data(),
+                             static_cast<int>(VERSION.size())));
 
   json_object *global_opts_arr = json_object_new_array();
   const std::vector<OptionSpec> global_opts = {
@@ -491,7 +493,9 @@ std::string CommandRegistry::render_all_help_json(bool pretty) const {
   json_object_object_add(root, "description",
                          json_object_new_string("Telegram CLI client"));
   json_object_object_add(root, "version",
-                         json_object_new_string(VERSION.data()));
+                         json_object_new_string_len(
+                             VERSION.data(),
+                             static_cast<int>(VERSION.size())));
 
   json_object *global_opts_arr = json_object_new_array();
   const std::vector<OptionSpec> global_opts = {
@@ -683,8 +687,8 @@ std::string CommandRegistry::render_completion(const std::string &shell) const {
                 }
               }
             }
-            ss << "      elif [[ \"${words[2]}\" == \"" << sub.name
-               << "\" ]]; then\n";
+            ss << R"(      elif [[ "${words[2]}" == ")" << sub.name
+               << R"(" ]]; then)" << "\n";
             ss << "        COMPREPLY=($(compgen -W \"" << flags
                << "\" -- \"${cur}\"))\n";
           }
@@ -720,7 +724,7 @@ complete -F _grm_completions grm
     for (const auto &cmd : commands_) {
       std::string desc = cmd.description;
       size_t pos = 0;
-      while ((pos = desc.find("'", pos)) != std::string::npos) {
+      while ((pos = desc.find('\'', pos)) != std::string::npos) {
         desc.replace(pos, 1, "'\\''");
         pos += 4;
       }

@@ -1,13 +1,23 @@
 #include "grm/app.hpp"
 #include "grm/command_registry.hpp"
 #include "grm/formatter.hpp"
-#include <cassert>
+#include <cstdlib>
 #include <iostream>
+#include <sstream>
+
+static void test_assert(bool cond, const char *msg, int line) {
+  if (!cond) {
+    std::cerr << "Assertion failed at line " << line << ": " << msg << '\n';
+    std::abort();
+  }
+}
+
+#define TEST_ASSERT(cond) test_assert((cond), #cond, __LINE__)
 
 void test_folder_spec_registration() {
   auto spec = grm::get_folder_spec();
-  assert(spec.name == "folder");
-  assert(!spec.subcommands.empty());
+  TEST_ASSERT(spec.name == "folder");
+  TEST_ASSERT(!spec.subcommands.empty());
 
   bool has_ls = false;
   bool has_create = false;
@@ -25,15 +35,10 @@ void test_folder_spec_registration() {
       has_delete = true;
   }
 
-  assert(has_ls);
-  assert(has_create);
-  assert(has_edit);
-  assert(has_delete);
-
-  (void)has_ls;
-  (void)has_create;
-  (void)has_edit;
-  (void)has_delete;
+  TEST_ASSERT(has_ls);
+  TEST_ASSERT(has_create);
+  TEST_ASSERT(has_edit);
+  TEST_ASSERT(has_delete);
 
   std::cout << "[TEST PASS] test_folder_spec_registration\n";
 }
@@ -55,9 +60,9 @@ void test_folder_formatter() {
                                      grm::fmt::ColorMode::Never, ss, true);
   std::string output = ss.str();
 
-  assert(output.find("Work") != std::string::npos);
-  assert(output.find("Groups") != std::string::npos);
-  assert(output.find("Channels") != std::string::npos);
+  TEST_ASSERT(output.contains("Work"));
+  TEST_ASSERT(output.contains("Groups"));
+  TEST_ASSERT(output.contains("Channels"));
 
   std::cout << "[TEST PASS] test_folder_formatter\n";
 }

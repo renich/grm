@@ -86,7 +86,7 @@ private:
   [[nodiscard]] std::expected<int, std::string> cmd_login();
   [[nodiscard]] std::expected<int, std::string> cmd_logout();
   [[nodiscard]] std::expected<int, std::string>
-  cmd_completion(const std::vector<std::string> &args);
+  cmd_completion(const std::vector<std::string> &args) const;
 
   // Universal Search Suite
   [[nodiscard]] std::expected<int, std::string>
@@ -221,6 +221,7 @@ private:
   [[nodiscard]] std::expected<int64_t, std::string>
   send_message_and_wait(const std::string &payload,
                         double timeout_seconds = 15.0);
+  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
   [[nodiscard]] std::expected<JsonValue, std::string>
   parse_formatted_text(const std::string &text,
                        const std::string &mode = "markdown");

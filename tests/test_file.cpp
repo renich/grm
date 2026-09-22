@@ -8,7 +8,7 @@
 
 static void check(bool condition, const std::string &msg) {
   if (!condition) {
-    std::cerr << "Assertion failed: " << msg << std::endl;
+    std::cerr << "Assertion failed: " << msg << '\n';
     std::exit(1);
   }
 }
@@ -18,7 +18,7 @@ void test_uploader_validation() {
   auto res = grm::Uploader::build_send_document_payload(
       -1001789902965, non_existent, "Test caption", 0);
   check(!res.has_value(), "Non-existent file should fail");
-  check(res.error().find("File does not exist") != std::string::npos,
+  check(res.error().contains("File does not exist"),
         "Error message should mention missing file");
   std::cout << "[PASS] test_uploader_validation\n";
 }
@@ -34,17 +34,17 @@ void test_uploader_document_payload_generation() {
       -1001789902965, dummy_file, "Hola desde grm file upload", 42);
   check(res.has_value(), "Payload generation should succeed");
   const std::string &payload = *res;
-  check(payload.find("inputMessageDocument") != std::string::npos,
+  check(payload.contains("inputMessageDocument"),
         "Has inputMessageDocument");
-  check(payload.find("-1001789902965") != std::string::npos, "Has chat_id");
-  check(payload.find("inputMessageDocument") != std::string::npos,
+  check(payload.contains("-1001789902965"), "Has chat_id");
+  check(payload.contains("inputMessageDocument"),
         "Has inputMessageDocument");
-  check(payload.find("inputFileLocal") != std::string::npos,
+  check(payload.contains("inputFileLocal"),
         "Has inputFileLocal");
-  check(payload.find("dummy_upload_test.txt") != std::string::npos, "Has path");
-  check(payload.find("Hola desde grm file upload") != std::string::npos,
+  check(payload.contains("dummy_upload_test.txt"), "Has path");
+  check(payload.contains("Hola desde grm file upload"),
         "Has caption");
-  check(payload.find("\"message_thread_id\": 42") != std::string::npos,
+  check(payload.contains("\"message_thread_id\": 42"),
         "Has thread ID");
 
   std::filesystem::remove(dummy_file);
@@ -62,16 +62,16 @@ void test_uploader_media_payload_generation() {
                                                      "Photo caption test", 15);
   check(res.has_value(), "Media payload generation should succeed");
   const std::string &payload = *res;
-  check(payload.find("inputMessagePhoto") != std::string::npos,
+  check(payload.contains("inputMessagePhoto"),
         "Has inputMessagePhoto");
-  check(payload.find("-1001789902965") != std::string::npos, "Has chat_id");
-  check(payload.find("inputMessagePhoto") != std::string::npos,
+  check(payload.contains("-1001789902965"), "Has chat_id");
+  check(payload.contains("inputMessagePhoto"),
         "Has inputMessagePhoto");
-  check(payload.find("inputFileLocal") != std::string::npos,
+  check(payload.contains("inputFileLocal"),
         "Has inputFileLocal");
-  check(payload.find("dummy_media_test.jpg") != std::string::npos, "Has path");
-  check(payload.find("Photo caption test") != std::string::npos, "Has caption");
-  check(payload.find("\"message_thread_id\": 15") != std::string::npos,
+  check(payload.contains("dummy_media_test.jpg"), "Has path");
+  check(payload.contains("Photo caption test"), "Has caption");
+  check(payload.contains("\"message_thread_id\": 15"),
         "Has thread ID");
 
   std::filesystem::remove(dummy_file);

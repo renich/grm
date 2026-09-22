@@ -4,6 +4,7 @@
 #include "grm/json_utils.hpp"
 #include "grm/logger.hpp"
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <condition_variable>
 #include <filesystem>
@@ -286,6 +287,22 @@ static std::expected<int32_t, std::string> parse_int32(std::string_view str) {
   return val;
 }
 
+static std::string format_local_datetime(int64_t timestamp,
+                                         const char *format = "%Y-%m-%d %H:%M") {
+  if (timestamp <= 0) {
+    return std::to_string(timestamp);
+  }
+  auto t = static_cast<std::time_t>(timestamp);
+  std::tm tm_buf{};
+  if (localtime_r(&t, &tm_buf)) {
+    std::array<char, 32> buf{};
+    if (std::strftime(buf.data(), buf.size(), format, &tm_buf) > 0) {
+      return buf.data();
+    }
+  }
+  return std::to_string(timestamp);
+}
+
 std::string sanitize_single_line_caption(std::string_view text) {
   std::string result;
   result.reserve(text.size());
@@ -325,7 +342,7 @@ std::string truncate_utf8(std::string_view text, size_t max_chars) {
   size_t char_count = 0;
   size_t byte_idx = 0;
   while (byte_idx < text.size() && char_count < max_chars) {
-    unsigned char c = static_cast<unsigned char>(text[byte_idx]);
+    auto c = static_cast<unsigned char>(text[byte_idx]);
     size_t char_len = 1;
     if ((c & 0x80) == 0) {
       char_len = 1;
@@ -396,7 +413,7 @@ bool parse_story_post_args(const std::vector<std::string> &args,
         err = "Missing argument for " + arg;
         return false;
       }
-      std::string fpath = args[++i];
+      const std::string &fpath = args[++i];
       std::string ext;
       if (auto dot = fpath.rfind('.'); dot != std::string::npos) {
         ext = fpath.substr(dot);
@@ -1253,12 +1270,12 @@ std::string build_edit_story_json(int64_t chat_id, int32_t story_id,
         escape_json_string(abs_path));
   }
 
-  std::string caption_json =
-      opts.has_caption
-          ? (formatted_caption_json.empty()
-                 ? R"({"@type":"formattedText","text":"","entities":[]})"
-                 : formatted_caption_json)
-          : "null";
+  std::string caption_json = "null";
+  if (opts.has_caption) {
+    caption_json = formatted_caption_json.empty()
+                       ? R"({"@type":"formattedText","text":"","entities":[]})"
+                       : formatted_caption_json;
+  }
 
   std::string areas_json =
       opts.has_areas
@@ -2009,13 +2026,13 @@ App::cmd_story_ls(const std::vector<std::string> &args) {
   }
 
   // Sort collected stories in descending chronological order (newest first)
-  std::sort(collected_stories.begin(), collected_stories.end(),
-            [](const StoryItem &a, const StoryItem &b) {
-              if (a.date != b.date) {
-                return a.date > b.date;
-              }
-              return a.id > b.id;
-            });
+  std::ranges::sort(collected_stories,
+                    [](const StoryItem &a, const StoryItem &b) {
+                      if (a.date != b.date) {
+                        return a.date > b.date;
+                      }
+                      return a.id > b.id;
+                    });
 
   if (collected_stories.size() > static_cast<size_t>(opts.limit)) {
     collected_stories.resize(static_cast<size_t>(opts.limit));
@@ -2044,6 +2061,7 @@ App::cmd_story_ls(const std::vector<std::string> &args) {
                              json_object_new_string(item.content_type.c_str()));
       json_object_object_add(obj, "caption",
                              json_object_new_string(item.caption.c_str()));
+      // NOLINTNEXTLINE(readability-suspicious-call-argument)
       json_object_array_add(arr, obj);
     }
     int flags = options_.pretty
@@ -2076,18 +2094,7 @@ App::cmd_story_ls(const std::vector<std::string> &args) {
   for (const auto &item : collected_stories) {
     std::string clean_caption = sanitize_single_line_caption(item.caption);
     std::string caption_text = truncate_utf8(clean_caption, 32);
-
-    std::string date_str = std::to_string(item.date);
-    if (item.date > 0) {
-      std::time_t t = static_cast<std::time_t>(item.date);
-      std::tm tm_buf{};
-      if (localtime_r(&t, &tm_buf)) {
-        char buf[32];
-        if (std::strftime(buf, sizeof(buf), "%Y-%m-%d %H:%M", &tm_buf) > 0) {
-          date_str = buf;
-        }
-      }
-    }
+    std::string date_str = format_local_datetime(item.date);
 
     std::cout << std::format("{:<12} {:<20} {:<8} {:<14} {}\n", item.id,
                              date_str, item.is_pinned ? "Yes" : "No",
@@ -2243,17 +2250,7 @@ App::cmd_story_info(const std::vector<std::string> &args) {
       privacy_str = "Selected Users";
   }
 
-  std::string date_str = std::to_string(date_ts);
-  if (date_ts > 0) {
-    std::time_t t = static_cast<std::time_t>(date_ts);
-    std::tm tm_buf{};
-    if (localtime_r(&t, &tm_buf)) {
-      char buf[32];
-      if (std::strftime(buf, sizeof(buf), "%Y-%m-%d %H:%M:%S", &tm_buf) > 0) {
-        date_str = buf;
-      }
-    }
-  }
+  std::string date_str = format_local_datetime(date_ts, "%Y-%m-%d %H:%M:%S");
 
   std::cout << "Story Information:\n";
   std::cout << std::string(50, '=') << "\n";
@@ -2383,17 +2380,7 @@ App::cmd_story_viewers(const std::vector<std::string> &args) {
           actor_obj->get_int("chat_id").value_or(0));
     }
     int64_t date_ts = item.get_int("interaction_date").value_or(0);
-    std::string date_str = std::to_string(date_ts);
-    if (date_ts > 0) {
-      std::time_t t = static_cast<std::time_t>(date_ts);
-      std::tm tm_buf{};
-      if (localtime_r(&t, &tm_buf)) {
-        char buf[32];
-        if (std::strftime(buf, sizeof(buf), "%Y-%m-%d %H:%M", &tm_buf) > 0) {
-          date_str = buf;
-        }
-      }
-    }
+    std::string date_str = format_local_datetime(date_ts);
 
     std::string itype_str = "View";
     std::string reaction_str = "-";

@@ -3,6 +3,7 @@
 #include "grm/json_utils.hpp"
 #include "grm/list_options.hpp"
 #include "grm/logger.hpp"
+#include <algorithm>
 #include <charconv>
 #include <format>
 #include <iostream>
@@ -215,7 +216,7 @@ App::cmd_topic_ls(const std::vector<std::string> &args) {
   }
 
   if (opts.reverse_order) {
-    std::reverse(items.begin(), items.end());
+    std::ranges::reverse(items);
   }
 
   fmt::Formatter::render(items, "topic.ls", options_.format,

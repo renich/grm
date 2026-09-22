@@ -1,17 +1,26 @@
 #include "grm/app.hpp"
 #include "grm/command_registry.hpp"
 #include "grm/formatter.hpp"
-#include <cassert>
+#include <cstdlib>
 #include <iostream>
 #include <sstream>
+
+static void test_assert(bool cond, const char *msg, int line) {
+  if (!cond) {
+    std::cerr << "Assertion failed at line " << line << ": " << msg << '\n';
+    std::abort();
+  }
+}
+
+#define TEST_ASSERT(cond) test_assert((cond), #cond, __LINE__)
 
 void test_search_spec_registration() {
   const auto &registry = grm::CommandRegistry::get_instance();
   (void)registry;
   auto spec = grm::App::get_search_spec();
 
-  assert(spec.name == "search");
-  assert(!spec.subcommands.empty());
+  TEST_ASSERT(spec.name == "search");
+  TEST_ASSERT(!spec.subcommands.empty());
 
   bool has_chats = false;
   bool has_supergroups = false;
@@ -29,15 +38,10 @@ void test_search_spec_registration() {
       has_users = true;
   }
 
-  assert(has_chats);
-  assert(has_supergroups);
-  assert(has_msgs);
-  assert(has_users);
-
-  (void)has_chats;
-  (void)has_supergroups;
-  (void)has_msgs;
-  (void)has_users;
+  TEST_ASSERT(has_chats);
+  TEST_ASSERT(has_supergroups);
+  TEST_ASSERT(has_msgs);
+  TEST_ASSERT(has_users);
 
   std::cout << "[TEST PASS] test_search_spec_registration\n";
 }
@@ -73,19 +77,18 @@ void test_search_formatter() {
       summary, grm::fmt::OutputFormat::Plain, grm::fmt::ColorMode::Never,
       ss_human, false);
   std::string human_out = ss_human.str();
-  assert(human_out.find("SEARCH RESULTS FOR: \"linux\"") != std::string::npos);
-  assert(human_out.find("Linux Kernel Devs") != std::string::npos);
-  assert(human_out.find("Linus Torvalds") != std::string::npos);
-  assert(human_out.find("Fedora Linux Release 42 is live!") !=
-         std::string::npos);
+  TEST_ASSERT(human_out.contains("SEARCH RESULTS FOR: \"linux\""));
+  TEST_ASSERT(human_out.contains("Linux Kernel Devs"));
+  TEST_ASSERT(human_out.contains("Linus Torvalds"));
+  TEST_ASSERT(human_out.contains("Fedora Linux Release 42 is live!"));
 
   std::ostringstream ss_json;
   grm::fmt::Formatter::print_search_summary(
       summary, grm::fmt::OutputFormat::Json, grm::fmt::ColorMode::Never,
       ss_json, false);
   std::string json_out = ss_json.str();
-  assert(json_out.find("\"query\": \"linux\"") != std::string::npos);
-  assert(json_out.find("\"chats_count\": 1") != std::string::npos);
+  TEST_ASSERT(json_out.contains("\"query\": \"linux\""));
+  TEST_ASSERT(json_out.contains("\"chats_count\": 1"));
 
   std::cout << "[TEST PASS] test_search_formatter\n";
 }

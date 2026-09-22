@@ -317,7 +317,7 @@ App::send_message_and_wait(const std::string &payload, double timeout_seconds) {
       if (auto msg_obj = val.get_object("message")) {
         new_id = msg_obj->get_int("id").value_or(0);
       }
-      std::lock_guard<std::mutex> lock(state->mutex);
+      std::scoped_lock lock(state->mutex);
       if (old_id != 0) {
         state->succeeded_ids[old_id] = (new_id != 0) ? new_id : old_id;
       }
@@ -342,7 +342,7 @@ App::send_message_and_wait(const std::string &payload, double timeout_seconds) {
       }
       std::string err_formatted =
           std::format("TDLib Error [{}]: {}", code, err_msg);
-      std::lock_guard<std::mutex> lock(state->mutex);
+      std::scoped_lock lock(state->mutex);
       if (old_id != 0) {
         state->failed_ids[old_id] = err_formatted;
       }
@@ -372,7 +372,7 @@ App::send_message_and_wait(const std::string &payload, double timeout_seconds) {
   }
 
   {
-    std::lock_guard<std::mutex> lock(state->mutex);
+    std::scoped_lock lock(state->mutex);
     state->pending_id = returned_id;
     if (auto it = state->succeeded_ids.find(returned_id);
         it != state->succeeded_ids.end()) {
@@ -605,9 +605,11 @@ std::expected<int, std::string> App::run(const std::vector<std::string> &args) {
   return std::unexpected("Unknown command: " + cmd);
 }
 
+// NOLINTBEGIN(bugprone-easily-swappable-parameters)
 std::expected<JsonValue, std::string> App::parse_formatted_text(
     const std::string &text,
-    const std::string &mode) { // NOLINT(bugprone-easily-swappable-parameters)
+    const std::string &mode) {
+// NOLINTEND(bugprone-easily-swappable-parameters)
   if (text.empty()) {
     std::string empty_payload =
         R"({"@type": "formattedText", "text": "", "entities": []})";

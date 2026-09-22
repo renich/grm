@@ -56,8 +56,14 @@ CommandSpec get_logout_spec() {
 namespace {
 
 struct TermiosGuard {
-  termios oldt;
+  termios oldt{};
   bool is_tty = false;
+
+  TermiosGuard(const TermiosGuard &) = delete;
+  TermiosGuard &operator=(const TermiosGuard &) = delete;
+  TermiosGuard(TermiosGuard &&) = delete;
+  TermiosGuard &operator=(TermiosGuard &&) = delete;
+
   TermiosGuard() {
     if (isatty(STDIN_FILENO)) {
       if (tcgetattr(STDIN_FILENO, &oldt) == 0) {
@@ -281,7 +287,10 @@ if (typeof QRCodeStyling !== 'undefined') {
 </html>)";
             html_out.close();
           }
-        } catch (...) {
+        } catch (const std::exception &e) {
+          log::debug(std::format(
+              "cmd_auth: failed to write temporary HTML preview: {}",
+              e.what()));
         }
 
         std::cout << "\n"
@@ -301,6 +310,7 @@ if (typeof QRCodeStyling !== 'undefined') {
                       << " 2. Point your camera at the QR code in your browser "
                          "window.\n";
             std::string cmd = "xdg-open " + qr_path + " >/dev/null 2>&1 &";
+            // NOLINTNEXTLINE(bugprone-command-processor,cert-env33-c)
             int _ = std::system(cmd.c_str());
             (void)_;
           } else {
@@ -384,8 +394,8 @@ if (typeof QRCodeStyling !== 'undefined') {
         auto res = client_->send_request("setAuthenticationPhoneNumber",
                                          payload, 15.0);
         if (!res) {
-          if (res.error().find("406") != std::string::npos ||
-              res.error().find("UPDATE_APP_TO_LOGIN") != std::string::npos) {
+          if (res.error().contains("406") ||
+              res.error().contains("UPDATE_APP_TO_LOGIN")) {
             grm::log::error(
                 "Telegram API security restriction [406 UPDATE_APP_TO_LOGIN].");
             grm::log::info("Telegram rejected phone-based authentication for "
@@ -398,9 +408,8 @@ if (typeof QRCodeStyling !== 'undefined') {
             }
             last_state.clear();
             continue;
-          } else {
-            grm::log::error("Failed to set phone number: " + res.error());
           }
+          grm::log::error("Failed to set phone number: " + res.error());
           options_.phone.clear(); // Clear invalid option
           last_state.clear();
         } else {
@@ -509,8 +518,8 @@ std::expected<int, std::string> App::cmd_logout() {
   grm::log::auth("Logging out from Telegram...");
   auto res = client_->send_request("logOut", "{}", 15.0);
   if (!res) {
-    if (res.error().find("401") != std::string::npos ||
-        res.error().find("Unauthorized") != std::string::npos) {
+    if (res.error().contains("401") ||
+        res.error().contains("Unauthorized")) {
       grm::log::auth("Session is already unauthorized on Telegram server. "
                      "Purging local session data...");
       auto destroy_res = client_->send_request("destroy", "{}", 5.0);

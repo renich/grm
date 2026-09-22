@@ -10,7 +10,7 @@
 
 static void check(bool condition, const std::string &msg) {
   if (!condition) {
-    std::cerr << "Assertion failed: " << msg << std::endl;
+    std::cerr << "Assertion failed: " << msg << '\n';
     std::exit(1);
   }
 }

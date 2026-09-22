@@ -2,17 +2,29 @@
 #include "grm/command_registry.hpp"
 #include "grm/formatter.hpp"
 #include "grm/list_options.hpp"
+#include <algorithm>
+#include <charconv>
 #include <chrono>
 #include <format>
 #include <iostream>
+#include <ranges>
 #include <thread>
 
 namespace grm {
 
 namespace {
 
-static std::expected<int64_t, std::string> parse_int64(std::string_view str) {
+std::expected<int64_t, std::string> parse_int64(std::string_view str) {
   int64_t val = 0;
+  auto [ptr, ec] = std::from_chars(str.data(), str.data() + str.size(), val);
+  if (ec != std::errc{} || ptr != str.data() + str.size()) {
+    return std::unexpected(std::format("Invalid integer: '{}'", str));
+  }
+  return val;
+}
+
+std::expected<int32_t, std::string> parse_int32(std::string_view str) {
+  int32_t val = 0;
   auto [ptr, ec] = std::from_chars(str.data(), str.data() + str.size(), val);
   if (ec != std::errc{} || ptr != str.data() + str.size()) {
     return std::unexpected(std::format("Invalid integer: '{}'", str));
@@ -165,20 +177,32 @@ static SearchArgs parse_search_args(const std::vector<std::string> &args,
 
     if (arg == "-n" || arg == "--limit") {
       if (i + 1 < args.size()) {
-        result.limit = std::atoi(args[++i].c_str());
+        if (auto parsed = parse_int32(args[++i])) {
+          result.limit = *parsed;
+        }
       }
     } else if (arg.starts_with("--limit=")) {
-      result.limit = std::atoi(arg.substr(8).c_str());
+      if (auto parsed = parse_int32(arg.substr(8))) {
+        result.limit = *parsed;
+      }
     } else if (arg.starts_with("-n=")) {
-      result.limit = std::atoi(arg.substr(3).c_str());
+      if (auto parsed = parse_int32(arg.substr(3))) {
+        result.limit = *parsed;
+      }
     } else if (arg == "-o" || arg == "--offset") {
       if (i + 1 < args.size()) {
-        result.offset = std::atoi(args[++i].c_str());
+        if (auto parsed = parse_int32(args[++i])) {
+          result.offset = *parsed;
+        }
       }
     } else if (arg.starts_with("--offset=")) {
-      result.offset = std::atoi(arg.substr(9).c_str());
+      if (auto parsed = parse_int32(arg.substr(9))) {
+        result.offset = *parsed;
+      }
     } else if (arg.starts_with("-o=")) {
-      result.offset = std::atoi(arg.substr(3).c_str());
+      if (auto parsed = parse_int32(arg.substr(3))) {
+        result.offset = *parsed;
+      }
     } else if (arg == "-c" || arg == "--chat") {
       if (i + 1 < args.size()) {
         if (auto cid_res = parse_int64(args[++i])) {
@@ -204,10 +228,10 @@ static SearchArgs parse_search_args(const std::vector<std::string> &args,
     }
   }
 
-  if (result.limit <= 0)
+  if (result.limit <= 0) {
     result.limit = default_limit;
-  if (result.offset < 0)
-    result.offset = 0;
+  }
+  result.offset = std::max(0, result.offset);
   return result;
 }
 
@@ -221,8 +245,7 @@ App::cmd_search(const std::vector<std::string> &args) {
   // Scan args for subcommand keyword
   std::string sub;
   std::vector<std::string> sub_args;
-  for (size_t i = 0; i < args.size(); ++i) {
-    const std::string &arg = args[i];
+  for (const auto &arg : args) {
     if (sub.empty() &&
         (arg == "chats" || arg == "supergroups" || arg == "supergroup" ||
          arg == "groups" || arg == "channels" || arg == "channel" ||
@@ -288,8 +311,8 @@ App::cmd_search(const std::vector<std::string> &args) {
   if (auto pub_res = client_->send_request("searchPublicChats", pub_req, 5.0)) {
     for (const auto &id_val : pub_res->get_array("chat_ids")) {
       if (auto id = id_val.as_int64()) {
-        if (std::find(candidate_chat_ids.begin(), candidate_chat_ids.end(),
-                      *id) == candidate_chat_ids.end()) {
+        if (std::ranges::find(candidate_chat_ids, *id) ==
+            candidate_chat_ids.end()) {
           candidate_chat_ids.push_back(*id);
         }
       }
@@ -329,11 +352,11 @@ App::cmd_search(const std::vector<std::string> &args) {
           static_cast<int32_t>(info_res->get_int("unread_count").value_or(0));
 
       if (is_supergroup) {
-        if (static_cast<int>(summary.supergroups.size()) < limit) {
+        if (summary.supergroups.size() < static_cast<size_t>(limit)) {
           summary.supergroups.push_back(item);
         }
       } else {
-        if (static_cast<int>(summary.chats.size()) < limit) {
+        if (summary.chats.size() < static_cast<size_t>(limit)) {
           summary.chats.push_back(item);
         }
       }
@@ -429,7 +452,9 @@ expand_search_query_variants(const std::string &query, int limit) {
   variants.push_back(query);
 
   std::string lower = query;
-  std::transform(lower.begin(), lower.end(), lower.begin(), ::tolower);
+  std::ranges::transform(lower, lower.begin(), [](unsigned char c) {
+    return static_cast<char>(std::tolower(c));
+  });
 
   if (lower.ends_with('s') && lower.length() > 3) {
     std::string stem = lower.substr(0, lower.length() - 1);
@@ -439,25 +464,25 @@ expand_search_query_variants(const std::string &query, int limit) {
   }
 
   if (lower == "bit") {
-    variants.push_back("bitcoin");
-    variants.push_back("bits");
-    variants.push_back("btc");
+    variants.emplace_back("bitcoin");
+    variants.emplace_back("bits");
+    variants.emplace_back("btc");
   } else if (lower == "eth") {
-    variants.push_back("ethereum");
-    variants.push_back("ether");
+    variants.emplace_back("ethereum");
+    variants.emplace_back("ether");
   } else if (lower == "dev") {
-    variants.push_back("developer");
-    variants.push_back("development");
-    variants.push_back("devops");
+    variants.emplace_back("developer");
+    variants.emplace_back("development");
+    variants.emplace_back("devops");
   } else if (lower == "doc") {
-    variants.push_back("document");
-    variants.push_back("documentation");
-    variants.push_back("docs");
+    variants.emplace_back("document");
+    variants.emplace_back("documentation");
+    variants.emplace_back("docs");
   }
 
   // Suffix/Prefix probes without spaces for global public handle/username
   // directory search
-  if (limit >= 20 && lower.find(' ') == std::string::npos && !lower.empty()) {
+  if (limit >= 20 && !lower.contains(' ') && !lower.empty()) {
     variants.push_back(lower + "_");
     variants.push_back(lower + "bot");
     variants.push_back(lower + "hub");
@@ -466,8 +491,9 @@ expand_search_query_variants(const std::string &query, int limit) {
     variants.push_back(lower + "hd");
     for (char c = 'a'; c <= 'z'; ++c) {
       variants.push_back(lower + c);
-      if (static_cast<int>(variants.size()) >= std::min(limit, 35))
+      if (variants.size() >= static_cast<size_t>(std::min(limit, 35))) {
         break;
+      }
     }
   }
 
@@ -476,9 +502,10 @@ expand_search_query_variants(const std::string &query, int limit) {
 
 static ResolvedChatItems
 resolve_chat_candidates(TdClient *client, const std::string &query, int limit,
-                        std::function<void(int64_t)> ensure_chat_loaded_fn) {
+                        const std::function<void(int64_t)> &ensure_chat_loaded_fn) {
 
-  (void)client->send_request("loadChats", R"({"limit": 500})", 1.0);
+  auto _ = client->send_request("loadChats", R"({"limit": 500})", 1.0);
+  (void)_;
 
   const std::string escaped_query = escape_json_string(query);
   std::vector<int64_t> candidate_ids;
@@ -501,8 +528,7 @@ resolve_chat_candidates(TdClient *client, const std::string &query, int limit,
           client->send_request("searchChatsOnServer", req_server, 2.0)) {
     for (const auto &id_val : res_server->get_array("chat_ids")) {
       if (auto id = id_val.as_int64()) {
-        if (std::find(candidate_ids.begin(), candidate_ids.end(), *id) ==
-            candidate_ids.end()) {
+        if (std::ranges::find(candidate_ids, *id) == candidate_ids.end()) {
           candidate_ids.push_back(*id);
         }
       }
@@ -514,7 +540,9 @@ resolve_chat_candidates(TdClient *client, const std::string &query, int limit,
   if (auto res_get =
           client->send_request("getChats", R"({"limit": 300})", 1.0)) {
     std::string lower_q = query;
-    std::transform(lower_q.begin(), lower_q.end(), lower_q.begin(), ::tolower);
+    std::ranges::transform(lower_q, lower_q.begin(), [](unsigned char c) {
+      return static_cast<char>(std::tolower(c));
+    });
     std::string stem = lower_q;
     if (stem.ends_with('s') && stem.length() > 3) {
       stem = stem.substr(0, stem.length() - 1);
@@ -522,16 +550,15 @@ resolve_chat_candidates(TdClient *client, const std::string &query, int limit,
 
     for (const auto &id_val : res_get->get_array("chat_ids")) {
       if (auto id = id_val.as_int64()) {
-        if (std::find(candidate_ids.begin(), candidate_ids.end(), *id) ==
-            candidate_ids.end()) {
+        if (std::ranges::find(candidate_ids, *id) == candidate_ids.end()) {
           const std::string info_req = std::format(R"({{"chat_id": {}}})", *id);
           if (auto info_res = client->send_request("getChat", info_req, 0.1)) {
             std::string title = info_res->get_string("title").value_or("");
             std::string lower_title = title;
-            std::transform(lower_title.begin(), lower_title.end(),
-                           lower_title.begin(), ::tolower);
-            if (lower_title.find(lower_q) != std::string::npos ||
-                lower_title.find(stem) != std::string::npos) {
+            std::ranges::transform(lower_title, lower_title.begin(), [](unsigned char c) {
+              return static_cast<char>(std::tolower(c));
+            });
+            if (lower_title.contains(lower_q) || lower_title.contains(stem)) {
               candidate_ids.push_back(*id);
             }
           }
@@ -545,16 +572,16 @@ resolve_chat_candidates(TdClient *client, const std::string &query, int limit,
   std::vector<std::string> search_variants =
       expand_search_query_variants(query, limit);
   for (const auto &var : search_variants) {
-    if (static_cast<int>(candidate_ids.size()) >= limit * 3)
+    if (candidate_ids.size() >= static_cast<size_t>(limit) * 3) {
       break;
+    }
     const std::string req_pub =
         std::format(R"({{"query": "{}"}})", escape_json_string(var));
     if (auto res_pub =
             client->send_request("searchPublicChats", req_pub, 0.15)) {
       for (const auto &id_val : res_pub->get_array("chat_ids")) {
         if (auto id = id_val.as_int64()) {
-          if (std::find(candidate_ids.begin(), candidate_ids.end(), *id) ==
-              candidate_ids.end()) {
+          if (std::ranges::find(candidate_ids, *id) == candidate_ids.end()) {
             candidate_ids.push_back(*id);
           }
         }
@@ -567,14 +594,13 @@ resolve_chat_candidates(TdClient *client, const std::string &query, int limit,
   if (handle.starts_with('@')) {
     handle = handle.substr(1);
   }
-  if (!handle.empty() && handle.find(' ') == std::string::npos) {
+  if (!handle.empty() && !handle.contains(' ')) {
     const std::string pub_chat_req =
         std::format(R"({{"username": "{}"}})", escape_json_string(handle));
     if (auto chat_res =
             client->send_request("searchPublicChat", pub_chat_req, 0.5)) {
       if (auto id = chat_res->get_int("id")) {
-        if (std::find(candidate_ids.begin(), candidate_ids.end(), *id) ==
-            candidate_ids.end()) {
+        if (std::ranges::find(candidate_ids, *id) == candidate_ids.end()) {
           candidate_ids.push_back(*id);
         }
       }
@@ -586,14 +612,16 @@ resolve_chat_candidates(TdClient *client, const std::string &query, int limit,
   int64_t from_msg_id = 0;
   int64_t from_c_id = 0;
   for (int p = 0; p < 3; ++p) {
-    if (static_cast<int>(candidate_ids.size()) >= limit * 3)
+    if (candidate_ids.size() >= static_cast<size_t>(limit) * 3) {
       break;
+    }
     const std::string msg_req = std::format(
         R"({{"query": "{}", "offset_chat_id": {}, "offset_message_id": {}, "limit": 100}})",
         escaped_query, from_c_id, from_msg_id);
     auto res_msg = client->send_request("searchMessages", msg_req, 1.5);
-    if (!res_msg)
+    if (!res_msg) {
       break;
+    }
 
     auto msgs_arr = res_msg->get_array("messages");
     if (msgs_arr.empty())
@@ -601,8 +629,7 @@ resolve_chat_candidates(TdClient *client, const std::string &query, int limit,
 
     for (const auto &m : msgs_arr) {
       if (auto cid = m.get_int("chat_id")) {
-        if (std::find(candidate_ids.begin(), candidate_ids.end(), *cid) ==
-            candidate_ids.end()) {
+        if (std::ranges::find(candidate_ids, *cid) == candidate_ids.end()) {
           candidate_ids.push_back(*cid);
         }
       }
@@ -631,8 +658,7 @@ resolve_chat_candidates(TdClient *client, const std::string &query, int limit,
           if (auto pub_res =
                   client->send_request("searchPublicChat", pub_h_req, 0.2)) {
             if (auto pid = pub_res->get_int("id")) {
-              if (std::find(candidate_ids.begin(), candidate_ids.end(), *pid) ==
-                  candidate_ids.end()) {
+              if (std::ranges::find(candidate_ids, *pid) == candidate_ids.end()) {
                 candidate_ids.push_back(*pid);
               }
             }
@@ -683,20 +709,21 @@ resolve_chat_candidates(TdClient *client, const std::string &query, int limit,
           static_cast<int32_t>(info_res->get_int("unread_count").value_or(0));
 
       std::string lower_query = query;
-      std::transform(lower_query.begin(), lower_query.end(),
-                     lower_query.begin(), ::tolower);
+      std::ranges::transform(lower_query, lower_query.begin(), [](unsigned char c) {
+        return static_cast<char>(std::tolower(c));
+      });
 
       std::string lower_title = item.title;
-      std::transform(lower_title.begin(), lower_title.end(),
-                     lower_title.begin(), ::tolower);
+      std::ranges::transform(lower_title, lower_title.begin(), [](unsigned char c) {
+        return static_cast<char>(std::tolower(c));
+      });
 
       std::string stem = lower_query;
       if (stem.ends_with('s') && stem.length() > 3) {
         stem = stem.substr(0, stem.length() - 1);
       }
 
-      if (lower_title.find(lower_query) != std::string::npos ||
-          lower_title.find(stem) != std::string::npos) {
+      if (lower_title.contains(lower_query) || lower_title.contains(stem)) {
         if (is_supergroup) {
           result.supergroups.push_back(item);
         } else if (is_channel) {
@@ -743,10 +770,10 @@ App::cmd_search_chats(const std::vector<std::string> &args) {
                   res_items.channels.end());
 
   std::vector<fmt::ChatItem> sliced;
-  if (static_cast<int>(combined.size()) > sargs.offset) {
+  if (sargs.offset >= 0 && combined.size() > static_cast<size_t>(sargs.offset)) {
     sliced = std::vector<fmt::ChatItem>(combined.begin() + sargs.offset,
                                         combined.end());
-    if (static_cast<int>(sliced.size()) > sargs.limit) {
+    if (sliced.size() > static_cast<size_t>(sargs.limit)) {
       sliced.resize(static_cast<size_t>(sargs.limit));
     }
   }
@@ -786,10 +813,10 @@ App::cmd_search_supergroups(const std::vector<std::string> &args) {
                          res_items.channels.end());
 
   std::vector<fmt::ChatItem> sliced;
-  if (static_cast<int>(supergroup_list.size()) > sargs.offset) {
+  if (sargs.offset >= 0 && supergroup_list.size() > static_cast<size_t>(sargs.offset)) {
     sliced = std::vector<fmt::ChatItem>(supergroup_list.begin() + sargs.offset,
                                         supergroup_list.end());
-    if (static_cast<int>(sliced.size()) > sargs.limit) {
+    if (sliced.size() > static_cast<size_t>(sargs.limit)) {
       sliced.resize(static_cast<size_t>(sargs.limit));
     }
   }
@@ -827,7 +854,8 @@ App::cmd_search_msgs(const std::vector<std::string> &args) {
   int64_t from_message_id = 0;
   int64_t from_chat_id = 0;
 
-  while (static_cast<int>(all_messages.size()) < target_needed) {
+  while (target_needed > 0 &&
+         all_messages.size() < static_cast<size_t>(target_needed)) {
     std::string req;
     if (chat_id != 0) {
       req = std::format(
@@ -841,12 +869,14 @@ App::cmd_search_msgs(const std::vector<std::string> &args) {
 
     auto call = client_->send_request(
         chat_id != 0 ? "searchChatMessages" : "searchMessages", req, 5.0);
-    if (!call)
+    if (!call) {
       break;
+    }
 
     auto msgs_arr = call->get_array("messages");
-    if (msgs_arr.empty())
+    if (msgs_arr.empty()) {
       break;
+    }
 
     int new_msgs = 0;
     for (const auto &m : msgs_arr) {
@@ -870,15 +900,18 @@ App::cmd_search_msgs(const std::vector<std::string> &args) {
       new_msgs++;
     }
 
-    if (new_msgs == 0)
+    if (new_msgs == 0) {
       break;
+    }
   }
 
   std::vector<fmt::MessageItem> result_messages;
-  if (static_cast<int>(all_messages.size()) > sargs.offset) {
+  if (sargs.offset >= 0 &&
+      all_messages.size() > static_cast<size_t>(sargs.offset)) {
     result_messages = std::vector<fmt::MessageItem>(
         all_messages.begin() + sargs.offset, all_messages.end());
-    if (static_cast<int>(result_messages.size()) > sargs.limit) {
+    if (sargs.limit >= 0 &&
+        result_messages.size() > static_cast<size_t>(sargs.limit)) {
       result_messages.resize(static_cast<size_t>(sargs.limit));
     }
   }
@@ -912,7 +945,8 @@ App::cmd_search_users(const std::vector<std::string> &args) {
                         options_.verbosity == log::VerbosityLevel::Debug);
 
   // 1. Warm TDLib chat cache
-  (void)client_->send_request("loadChats", R"({"limit": 500})", 0.5);
+  auto _ = client_->send_request("loadChats", R"({"limit": 500})", 0.5);
+  (void)_;
 
   std::vector<int64_t> candidate_user_ids;
   const std::string escaped_query = escape_json_string(query);
@@ -941,9 +975,8 @@ App::cmd_search_users(const std::vector<std::string> &args) {
             if (type_obj->get_string("@type").value_or("") ==
                 "chatTypePrivate") {
               if (auto uid = type_obj->get_int("user_id")) {
-                if (std::find(candidate_user_ids.begin(),
-                              candidate_user_ids.end(),
-                              *uid) == candidate_user_ids.end()) {
+                if (std::ranges::find(candidate_user_ids, *uid) ==
+                    candidate_user_ids.end()) {
                   candidate_user_ids.push_back(*uid);
                 }
               }
@@ -959,7 +992,7 @@ App::cmd_search_users(const std::vector<std::string> &args) {
   if (handle.starts_with('@')) {
     handle = handle.substr(1);
   }
-  if (!handle.empty() && handle.find(' ') == std::string::npos) {
+  if (!handle.empty() && !handle.contains(' ')) {
     const std::string pub_user_req =
         std::format(R"({{"username": "{}"}})", escape_json_string(handle));
     if (auto chat_res =
@@ -967,8 +1000,8 @@ App::cmd_search_users(const std::vector<std::string> &args) {
       if (auto type_obj = chat_res->get_object("type")) {
         if (type_obj->get_string("@type").value_or("") == "chatTypePrivate") {
           if (auto uid = type_obj->get_int("user_id")) {
-            if (std::find(candidate_user_ids.begin(), candidate_user_ids.end(),
-                          *uid) == candidate_user_ids.end()) {
+            if (std::ranges::find(candidate_user_ids, *uid) ==
+                candidate_user_ids.end()) {
               candidate_user_ids.push_back(*uid);
             }
           }
@@ -981,8 +1014,10 @@ App::cmd_search_users(const std::vector<std::string> &args) {
   std::vector<std::string> user_variants =
       expand_search_query_variants(query, target_needed);
   for (const auto &var : user_variants) {
-    if (static_cast<int>(candidate_user_ids.size()) >= target_needed * 2)
+    if (target_needed > 0 &&
+        candidate_user_ids.size() >= static_cast<size_t>(target_needed) * 2) {
       break;
+    }
     const std::string pub_chats_req =
         std::format(R"({{"query": "{}"}})", escape_json_string(var));
     if (auto pub_chats_res =
@@ -995,9 +1030,8 @@ App::cmd_search_users(const std::vector<std::string> &args) {
               if (type_obj->get_string("@type").value_or("") ==
                   "chatTypePrivate") {
                 if (auto uid = type_obj->get_int("user_id")) {
-                  if (std::find(candidate_user_ids.begin(),
-                                candidate_user_ids.end(),
-                                *uid) == candidate_user_ids.end()) {
+                  if (std::ranges::find(candidate_user_ids, *uid) ==
+                      candidate_user_ids.end()) {
                     candidate_user_ids.push_back(*uid);
                   }
                 }
@@ -1011,7 +1045,8 @@ App::cmd_search_users(const std::vector<std::string> &args) {
 
   // 6. Global Message Sender Discovery: Extract user IDs from senders of
   // messages matching query
-  if (static_cast<int>(candidate_user_ids.size()) < target_needed) {
+  if (target_needed > 0 &&
+      candidate_user_ids.size() < static_cast<size_t>(target_needed)) {
     const std::string msg_req =
         std::format(R"({{"query": "{}", "limit": {}}})", escaped_query,
                     std::max(target_needed * 2, 50));
@@ -1021,9 +1056,8 @@ App::cmd_search_users(const std::vector<std::string> &args) {
           if (sender_obj->get_string("@type").value_or("") ==
               "messageSenderUser") {
             if (auto uid = sender_obj->get_int("user_id")) {
-              if (std::find(candidate_user_ids.begin(),
-                            candidate_user_ids.end(),
-                            *uid) == candidate_user_ids.end()) {
+              if (std::ranges::find(candidate_user_ids, *uid) ==
+                  candidate_user_ids.end()) {
                 candidate_user_ids.push_back(*uid);
               }
             }
@@ -1035,12 +1069,15 @@ App::cmd_search_users(const std::vector<std::string> &args) {
 
   // 7. Search members inside joined supergroups dynamically until target limit
   // is reached
-  if (static_cast<int>(candidate_user_ids.size()) < target_needed) {
+  if (target_needed > 0 &&
+      candidate_user_ids.size() < static_cast<size_t>(target_needed)) {
     if (auto res_chats =
             client_->send_request("getChats", R"({"limit": 100})", 0.5)) {
       for (const auto &id_val : res_chats->get_array("chat_ids")) {
-        if (static_cast<int>(candidate_user_ids.size()) >= target_needed * 2)
+        if (target_needed > 0 &&
+            candidate_user_ids.size() >= static_cast<size_t>(target_needed) * 2) {
           break;
+        }
         if (auto cid = id_val.as_int64()) {
           const std::string info_req =
               std::format(R"({{"chat_id": {}}})", *cid);
@@ -1059,9 +1096,8 @@ App::cmd_search_users(const std::vector<std::string> &args) {
                         if (member_id->get_string("@type").value_or("") ==
                             "messageSenderUser") {
                           if (auto uid = member_id->get_int("user_id")) {
-                            if (std::find(candidate_user_ids.begin(),
-                                          candidate_user_ids.end(),
-                                          *uid) == candidate_user_ids.end()) {
+                            if (std::ranges::find(candidate_user_ids, *uid) ==
+                                candidate_user_ids.end()) {
                               candidate_user_ids.push_back(*uid);
                             }
                           }
@@ -1079,10 +1115,12 @@ App::cmd_search_users(const std::vector<std::string> &args) {
   }
 
   std::vector<fmt::UserItem> users;
-  if (static_cast<int>(candidate_user_ids.size()) > sargs.offset) {
+  if (sargs.offset >= 0 &&
+      candidate_user_ids.size() > static_cast<size_t>(sargs.offset)) {
     std::vector<int64_t> sliced_ids(candidate_user_ids.begin() + sargs.offset,
                                     candidate_user_ids.end());
-    if (static_cast<int>(sliced_ids.size()) > sargs.limit) {
+    if (sargs.limit >= 0 &&
+        sliced_ids.size() > static_cast<size_t>(sargs.limit)) {
       sliced_ids.resize(static_cast<size_t>(sargs.limit));
     }
     for (int64_t id : sliced_ids) {
@@ -1135,10 +1173,11 @@ App::cmd_search_channels(const std::vector<std::string> &args) {
                               [this](int64_t id) { ensure_chat_loaded(id); });
 
   std::vector<fmt::ChatItem> sliced;
-  if (static_cast<int>(res_items.channels.size()) > sargs.offset) {
+  if (sargs.offset >= 0 &&
+      res_items.channels.size() > static_cast<size_t>(sargs.offset)) {
     sliced = std::vector<fmt::ChatItem>(
         res_items.channels.begin() + sargs.offset, res_items.channels.end());
-    if (static_cast<int>(sliced.size()) > sargs.limit) {
+    if (sargs.limit >= 0 && sliced.size() > static_cast<size_t>(sargs.limit)) {
       sliced.resize(static_cast<size_t>(sargs.limit));
     }
   }
@@ -1173,17 +1212,18 @@ App::cmd_search_files(const std::vector<std::string> &args) {
                         options_.verbosity == log::VerbosityLevel::Debug);
 
   std::vector<std::string> filter_types;
-  if (type == "photo")
+  if (type == "photo") {
     filter_types = {"searchMessagesFilterPhoto"};
-  else if (type == "video")
+  } else if (type == "video") {
     filter_types = {"searchMessagesFilterVideo"};
-  else if (type == "audio")
+  } else if (type == "audio") {
     filter_types = {"searchMessagesFilterAudio"};
-  else if (type == "all")
+  } else if (type == "all") {
     filter_types = {"searchMessagesFilterDocument", "searchMessagesFilterPhoto",
                     "searchMessagesFilterVideo", "searchMessagesFilterAudio"};
-  else
+  } else {
     filter_types = {"searchMessagesFilterDocument"};
+  }
 
   std::vector<fmt::MessageItem> all_files;
   const std::string escaped_query = escape_json_string(query);
@@ -1192,17 +1232,20 @@ App::cmd_search_files(const std::vector<std::string> &args) {
     int64_t from_message_id = 0;
     int64_t from_chat_id = 0;
 
-    while (static_cast<int>(all_files.size()) < target_needed) {
+    while (target_needed > 0 &&
+           all_files.size() < static_cast<size_t>(target_needed)) {
       const std::string file_req = std::format(
           R"({{"query": "{}", "filter": {{"@type": "{}"}}, "offset_chat_id": {}, "offset_message_id": {}, "limit": 100}})",
           escaped_query, ft, from_chat_id, from_message_id);
       auto file_res = client_->send_request("searchMessages", file_req, 5.0);
-      if (!file_res)
+      if (!file_res) {
         break;
+      }
 
       auto msgs_arr = file_res->get_array("messages");
-      if (msgs_arr.empty())
+      if (msgs_arr.empty()) {
         break;
+      }
 
       int new_msgs = 0;
       for (const auto &m : msgs_arr) {
@@ -1231,19 +1274,24 @@ App::cmd_search_files(const std::vector<std::string> &args) {
         new_msgs++;
       }
 
-      if (new_msgs == 0)
+      if (new_msgs == 0) {
         break;
+      }
     }
 
-    if (static_cast<int>(all_files.size()) >= target_needed)
+    if (target_needed > 0 &&
+        all_files.size() >= static_cast<size_t>(target_needed)) {
       break;
+    }
   }
 
   std::vector<fmt::MessageItem> result_files;
-  if (static_cast<int>(all_files.size()) > sargs.offset) {
+  if (sargs.offset >= 0 &&
+      all_files.size() > static_cast<size_t>(sargs.offset)) {
     result_files = std::vector<fmt::MessageItem>(
         all_files.begin() + sargs.offset, all_files.end());
-    if (static_cast<int>(result_files.size()) > sargs.limit) {
+    if (sargs.limit >= 0 &&
+        result_files.size() > static_cast<size_t>(sargs.limit)) {
       result_files.resize(static_cast<size_t>(sargs.limit));
     }
   }

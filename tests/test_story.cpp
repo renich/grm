@@ -358,25 +358,35 @@ void test_story_stickers_and_actions_json() {
   std::string post_json = grm::build_post_story_json(opts, 999, "");
   auto parsed_post = grm::JsonValue::parse(post_json);
   TEST_ASSERT(parsed_post.has_value());
-  auto areas_obj = parsed_post->get_object("areas");
-  TEST_ASSERT(areas_obj.has_value());
-  auto areas_arr = areas_obj->get_array("areas");
-  TEST_ASSERT(areas_arr.size() == 2);
+  if (parsed_post) {
+    auto areas_obj = parsed_post->get_object("areas");
+    TEST_ASSERT(areas_obj.has_value());
+    if (areas_obj) {
+      auto areas_arr = areas_obj->get_array("areas");
+      TEST_ASSERT(areas_arr.size() == 2);
+    }
+  }
 
   // Test toggle pin JSON
   std::string pin_json =
       grm::build_toggle_story_is_posted_to_chat_page_json(999, 42, true);
   auto parsed_pin = grm::JsonValue::parse(pin_json);
   TEST_ASSERT(parsed_pin.has_value());
-  TEST_ASSERT(parsed_pin->get_bool("is_posted_to_chat_page").value_or(false));
+  if (parsed_pin) {
+    TEST_ASSERT(parsed_pin->get_bool("is_posted_to_chat_page").value_or(false));
+  }
 
   // Test set reaction JSON
   std::string react_json = grm::build_set_story_reaction_json(999, 42, "🔥");
   auto parsed_react = grm::JsonValue::parse(react_json);
   TEST_ASSERT(parsed_react.has_value());
-  auto rx_obj = parsed_react->get_object("reaction_type");
-  TEST_ASSERT(rx_obj.has_value());
-  TEST_ASSERT(rx_obj->get_string("emoji").value_or("") == "🔥");
+  if (parsed_react) {
+    auto rx_obj = parsed_react->get_object("reaction_type");
+    TEST_ASSERT(rx_obj.has_value());
+    if (rx_obj) {
+      TEST_ASSERT(rx_obj->get_string("emoji").value_or("") == "🔥");
+    }
+  }
 
   // Test video post JSON
   grm::StoryPostOptions vid_opts;
@@ -386,14 +396,20 @@ void test_story_stickers_and_actions_json() {
   std::string vid_json = grm::build_post_story_json(vid_opts, 123, "");
   auto parsed_vid = grm::JsonValue::parse(vid_json);
   TEST_ASSERT(parsed_vid.has_value());
-  auto vid_content = parsed_vid->get_object("content");
-  TEST_ASSERT(vid_content.has_value());
-  TEST_ASSERT(vid_content->get_string("@type").value_or("") ==
-              "inputStoryContentVideo");
-  auto vid_priv = parsed_vid->get_object("privacy_settings");
-  TEST_ASSERT(vid_priv.has_value());
-  TEST_ASSERT(vid_priv->get_string("@type").value_or("") ==
-              "storyPrivacySettingsCloseFriends");
+  if (parsed_vid) {
+    auto vid_content = parsed_vid->get_object("content");
+    TEST_ASSERT(vid_content.has_value());
+    if (vid_content) {
+      TEST_ASSERT(vid_content->get_string("@type").value_or("") ==
+                  "inputStoryContentVideo");
+    }
+    auto vid_priv = parsed_vid->get_object("privacy_settings");
+    TEST_ASSERT(vid_priv.has_value());
+    if (vid_priv) {
+      TEST_ASSERT(vid_priv->get_string("@type").value_or("") ==
+                  "storyPrivacySettingsCloseFriends");
+    }
+  }
 
   // Test video edit JSON
   grm::StoryEditOptions edit_vid_opts;
@@ -402,16 +418,22 @@ void test_story_stickers_and_actions_json() {
       grm::build_edit_story_json(123, 77, edit_vid_opts, "");
   auto parsed_edit_vid = grm::JsonValue::parse(edit_vid_json);
   TEST_ASSERT(parsed_edit_vid.has_value());
-  auto edit_vid_content = parsed_edit_vid->get_object("content");
-  TEST_ASSERT(edit_vid_content.has_value());
-  TEST_ASSERT(edit_vid_content->get_string("@type").value_or("") ==
-              "inputStoryContentVideo");
+  if (parsed_edit_vid) {
+    auto edit_vid_content = parsed_edit_vid->get_object("content");
+    TEST_ASSERT(edit_vid_content.has_value());
+    if (edit_vid_content) {
+      TEST_ASSERT(edit_vid_content->get_string("@type").value_or("") ==
+                  "inputStoryContentVideo");
+    }
+  }
 
   // Test clear reaction JSON
   std::string clear_rx_json = grm::build_set_story_reaction_json(999, 42, "");
   auto parsed_clear_rx = grm::JsonValue::parse(clear_rx_json);
   TEST_ASSERT(parsed_clear_rx.has_value());
-  TEST_ASSERT(parsed_clear_rx->get_object("reaction_type") == std::nullopt);
+  if (parsed_clear_rx) {
+    TEST_ASSERT(parsed_clear_rx->get_object("reaction_type") == std::nullopt);
+  }
 
   std::cout << "[PASS] test_story_stickers_and_actions_json\n";
 }
@@ -522,14 +544,14 @@ void test_caption_sanitization_and_truncation() {
     std::string raw = "¡¡Desayuno de campeones!!\n\n¿P...";
     std::string sanitized = grm::sanitize_single_line_caption(raw);
     TEST_ASSERT(sanitized == "¡¡Desayuno de campeones!! ¿P...");
-    TEST_ASSERT(sanitized.find('\n') == std::string::npos);
+    TEST_ASSERT(!sanitized.contains('\n'));
   }
 
   {
     std::string raw = "1 mes de StarLink gratis: \nhttps://example.com";
     std::string sanitized = grm::sanitize_single_line_caption(raw);
     TEST_ASSERT(sanitized == "1 mes de StarLink gratis: https://example.com");
-    TEST_ASSERT(sanitized.find('\n') == std::string::npos);
+    TEST_ASSERT(!sanitized.contains('\n'));
   }
 
   {

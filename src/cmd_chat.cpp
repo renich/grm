@@ -2,6 +2,7 @@
 #include "grm/formatter.hpp"
 #include "grm/json_utils.hpp"
 #include "grm/list_options.hpp"
+#include <algorithm>
 #include <charconv>
 #include <format>
 #include <iostream>
@@ -228,7 +229,7 @@ App::cmd_chat_ls(const std::vector<std::string> &args) {
   }
 
   if (opts.reverse_order) {
-    std::reverse(items.begin(), items.end());
+    std::ranges::reverse(items);
   }
 
   fmt::Formatter::render(items, "chat.ls", options_.format, options_.color_mode,

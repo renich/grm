@@ -1,7 +1,9 @@
 #include "grm/list_options.hpp"
 #include "grm/app.hpp"
+#include <algorithm>
 #include <charconv>
 #include <format>
+#include <ranges>
 
 namespace grm {
 
@@ -60,11 +62,10 @@ ListOptions::parse(const std::vector<std::string> &args,
       }
     } else if ((arg == "--filter" || arg == "--sender") &&
                i + 1 < args.size()) {
-      opts.filter_patterns.push_back(args[++i]);
-    } else if (arg.starts_with("--filter=")) {
-      opts.filter_patterns.push_back(std::string(arg.substr(9)));
-    } else if (arg.starts_with("--sender=")) {
-      opts.filter_patterns.push_back(std::string(arg.substr(9)));
+      opts.filter_patterns.emplace_back(args[++i]);
+    } else if (arg.starts_with("--filter=") || arg.starts_with("--sender=")) {
+      const size_t eq = arg.find('=');
+      opts.filter_patterns.emplace_back(arg.substr(eq + 1));
     } else if (arg == "-r" || arg == "--reverse") {
       opts.reverse_order = true;
     } else if (arg.starts_with("-")) {
@@ -97,22 +98,21 @@ ListOptions::parse(const std::vector<std::string> &args,
 }
 
 bool ListOptions::matches_filter(std::string_view text) const {
-  if (!has_filter)
+  if (!has_filter) {
     return true;
+  }
   return std::regex_search(text.begin(), text.end(), compiled_filter_regex);
 }
 
 bool ListOptions::matches_filter_multi(
     const std::vector<std::string_view> &texts) const {
-  if (!has_filter)
+  if (!has_filter) {
     return true;
-  for (const auto &txt : texts) {
-    if (!txt.empty() &&
-        std::regex_search(txt.begin(), txt.end(), compiled_filter_regex)) {
-      return true;
-    }
   }
-  return false;
+  return std::ranges::any_of(texts, [this](std::string_view txt) {
+    return !txt.empty() &&
+           std::regex_search(txt.begin(), txt.end(), compiled_filter_regex);
+  });
 }
 
 bool ListOptions::matches_since(int64_t timestamp) const {

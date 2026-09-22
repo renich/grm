@@ -6,6 +6,7 @@
 #include "grm/logger.hpp"
 #include "grm/uploader.hpp"
 
+#include <algorithm>
 #include <charconv>
 #include <chrono>
 #include <filesystem>
@@ -228,7 +229,7 @@ SenderInfo App::resolve_sender_info(const JsonValue &message_obj) {
     }
 
     {
-      std::lock_guard<std::mutex> lock(sender_cache_mutex_);
+      std::scoped_lock lock(sender_cache_mutex_);
       if (auto it = sender_cache_.find(user_id); it != sender_cache_.end()) {
         return it->second;
       }
@@ -241,7 +242,7 @@ SenderInfo App::resolve_sender_info(const JsonValue &message_obj) {
                           .full_name = "",
                           .username = "",
                           .id = user_id};
-      std::lock_guard<std::mutex> lock(sender_cache_mutex_);
+      std::scoped_lock lock(sender_cache_mutex_);
       sender_cache_[user_id] = fallback;
       return fallback;
     }
@@ -293,18 +294,20 @@ SenderInfo App::resolve_sender_info(const JsonValue &message_obj) {
                     .username = username,
                     .id = user_id};
     {
-      std::lock_guard<std::mutex> lock(sender_cache_mutex_);
+      std::scoped_lock lock(sender_cache_mutex_);
       sender_cache_[user_id] = info;
     }
     return info;
-  } else if (type_str == "messageSenderChat") {
+  }
+
+  if (type_str == "messageSenderChat") {
     int64_t sender_chat_id = sender_obj->get_int("chat_id").value_or(0);
     if (sender_chat_id == 0) {
       return SenderInfo{};
     }
 
     {
-      std::lock_guard<std::mutex> lock(sender_cache_mutex_);
+      std::scoped_lock lock(sender_cache_mutex_);
       if (auto it = sender_cache_.find(sender_chat_id);
           it != sender_cache_.end()) {
         return it->second;
@@ -318,7 +321,7 @@ SenderInfo App::resolve_sender_info(const JsonValue &message_obj) {
                           .full_name = "",
                           .username = "",
                           .id = sender_chat_id};
-      std::lock_guard<std::mutex> lock(sender_cache_mutex_);
+      std::scoped_lock lock(sender_cache_mutex_);
       sender_cache_[sender_chat_id] = fallback;
       return fallback;
     }
@@ -331,7 +334,7 @@ SenderInfo App::resolve_sender_info(const JsonValue &message_obj) {
                     .username = "",
                     .id = sender_chat_id};
     {
-      std::lock_guard<std::mutex> lock(sender_cache_mutex_);
+      std::scoped_lock lock(sender_cache_mutex_);
       sender_cache_[sender_chat_id] = info;
     }
     return info;
@@ -377,7 +380,7 @@ App::parse_since_timestamp(std::string_view raw_str) {
     return now_sec - 86400;
   }
   if (str == "today") {
-    std::time_t t_now = static_cast<std::time_t>(now_sec);
+    auto t_now = static_cast<std::time_t>(now_sec);
     std::tm tm_now = {};
     gmtime_r(&t_now, &tm_now);
     tm_now.tm_hour = 0;
@@ -397,7 +400,7 @@ App::parse_since_timestamp(std::string_view raw_str) {
   size_t idx = 0;
   while (idx < str.size() &&
          std::isdigit(static_cast<unsigned char>(str[idx]))) {
-    num = num * 10 + (str[idx] - '0');
+    num = (num * 10) + (str[idx] - '0');
     idx++;
   }
 
@@ -435,18 +438,36 @@ App::parse_since_timestamp(std::string_view raw_str) {
     }
   }
 
-  std::tm tm_buf = {};
-  if (sscanf(str.data(), "%4d-%2d-%2d", &tm_buf.tm_year, &tm_buf.tm_mon,
-             &tm_buf.tm_mday) == 3) {
-    tm_buf.tm_year -= 1900;
-    tm_buf.tm_mon -= 1;
-    if (str.size() >= 19) {
-      sscanf(str.data() + 11, "%2d:%2d:%2d", &tm_buf.tm_hour, &tm_buf.tm_min,
-             &tm_buf.tm_sec);
-    }
-    time_t t = timegm(&tm_buf);
-    if (t != -1) {
-      return static_cast<int64_t>(t);
+  if (str.size() >= 10 && str[4] == '-' && str[7] == '-') {
+    int year = 0;
+    int mon = 0;
+    int day = 0;
+    auto r1 = std::from_chars(str.data(), str.data() + 4, year);
+    auto r2 = std::from_chars(str.data() + 5, str.data() + 7, mon);
+    auto r3 = std::from_chars(str.data() + 8, str.data() + 10, day);
+    if (r1.ec == std::errc{} && r2.ec == std::errc{} && r3.ec == std::errc{}) {
+      std::tm tm_buf = {};
+      tm_buf.tm_year = year - 1900;
+      tm_buf.tm_mon = mon - 1;
+      tm_buf.tm_mday = day;
+      if (str.size() >= 19 && (str[10] == ' ' || str[10] == 'T') &&
+          str[13] == ':' && str[16] == ':') {
+        int hour = 0;
+        int min = 0;
+        int sec = 0;
+        auto rh = std::from_chars(str.data() + 11, str.data() + 13, hour);
+        auto rm = std::from_chars(str.data() + 14, str.data() + 16, min);
+        auto rs = std::from_chars(str.data() + 17, str.data() + 19, sec);
+        if (rh.ec == std::errc{} && rm.ec == std::errc{} && rs.ec == std::errc{}) {
+          tm_buf.tm_hour = hour;
+          tm_buf.tm_min = min;
+          tm_buf.tm_sec = sec;
+        }
+      }
+      time_t t = timegm(&tm_buf);
+      if (t != -1) {
+        return static_cast<int64_t>(t);
+      }
     }
   }
 
@@ -680,25 +701,26 @@ App::cmd_msg_ls(const std::vector<std::string> &args) {
     }
   }
 
-  std::sort(items.begin(), items.end(),
-            [](const fmt::MessageItem &a, const fmt::MessageItem &b) {
-              if (a.date != b.date)
-                return a.date < b.date;
-              return a.id < b.id;
-            });
+  std::ranges::sort(items,
+                    [](const fmt::MessageItem &a, const fmt::MessageItem &b) {
+                      if (a.date != b.date) {
+                        return a.date < b.date;
+                      }
+                      return a.id < b.id;
+                    });
   auto last =
-      std::unique(items.begin(), items.end(),
-                  [](const fmt::MessageItem &a, const fmt::MessageItem &b) {
-                    return a.id == b.id;
-                  });
-  items.erase(last, items.end());
+      std::ranges::unique(items,
+                          [](const fmt::MessageItem &a, const fmt::MessageItem &b) {
+                            return a.id == b.id;
+                          });
+  items.erase(last.begin(), items.end());
 
   if (items.size() > target_limit) {
     items.resize(target_limit);
   }
 
   if (opts.reverse_order) {
-    std::reverse(items.begin(), items.end());
+    std::ranges::reverse(items);
   }
 
   fmt::Formatter::render(items, "msg.ls", options_.format, options_.color_mode,
@@ -885,11 +907,10 @@ App::cmd_msg_search(const std::vector<std::string> &args) {
       }
     } else if ((arg == "-f" || arg == "--filter" || arg == "--sender") &&
                i + 1 < args.size()) {
-      filter_patterns.push_back(args[++i]);
-    } else if (arg.starts_with("--filter=")) {
-      filter_patterns.push_back(std::string(arg.substr(9)));
-    } else if (arg.starts_with("--sender=")) {
-      filter_patterns.push_back(std::string(arg.substr(9)));
+      filter_patterns.emplace_back(args[++i]);
+    } else if (arg.starts_with("--filter=") || arg.starts_with("--sender=")) {
+      const size_t eq = arg.find('=');
+      filter_patterns.emplace_back(arg.substr(eq + 1));
     } else if (!chat_id_set && parse_int64(arg).has_value()) {
       chat_id = *parse_int64(arg);
       chat_id_set = true;

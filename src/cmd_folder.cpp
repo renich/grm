@@ -127,16 +127,19 @@ App::cmd_folder(const std::vector<std::string> &args) {
     return 0;
   }
 
-  std::string sub = args[0];
+  const std::string &sub = args[0];
   std::vector<std::string> sub_args(args.begin() + 1, args.end());
 
   if (sub == "ls" || sub == "list") {
     return cmd_folder_ls(sub_args);
-  } else if (sub == "create") {
+  }
+  if (sub == "create") {
     return cmd_folder_create(sub_args);
-  } else if (sub == "edit") {
+  }
+  if (sub == "edit") {
     return cmd_folder_edit(sub_args);
-  } else if (sub == "delete" || sub == "rm") {
+  }
+  if (sub == "delete" || sub == "rm") {
     return cmd_folder_delete(sub_args);
   }
 
@@ -176,7 +179,8 @@ App::cmd_folder_ls(const std::vector<std::string> &args) {
 
   auto folders_arr = client_->get_cached_chat_folders();
   if (folders_arr.empty()) {
-    (void)client_->send_request("loadChats", R"({"limit": 100})", 3.0);
+    auto _ = client_->send_request("loadChats", R"({"limit": 100})", 3.0);
+    (void)_;
     for (int i = 0; i < 5; ++i) {
       std::this_thread::sleep_for(std::chrono::milliseconds(100));
       folders_arr = client_->get_cached_chat_folders();
@@ -193,7 +197,7 @@ App::cmd_folder_ls(const std::vector<std::string> &args) {
       if (!id_opt)
         continue;
 
-      int32_t fid = static_cast<int32_t>(*id_opt);
+      auto fid = static_cast<int32_t>(*id_opt);
       std::string title = extract_folder_title(item);
       if (title.empty())
         title = "Folder " + std::to_string(fid);
@@ -325,29 +329,31 @@ App::cmd_folder_create(const std::vector<std::string> &args) {
 
   for (size_t i = 1; i < args.size(); ++i) {
     const auto &arg = args[i];
-    if (arg == "-g" || arg == "--include-groups")
+    if (arg == "-g" || arg == "--include-groups") {
       inc_groups = true;
-    else if (arg == "-c" || arg == "--include-channels")
+    } else if (arg == "-c" || arg == "--include-channels") {
       inc_channels = true;
-    else if (arg == "-b" || arg == "--include-bots")
+    } else if (arg == "-b" || arg == "--include-bots") {
       inc_bots = true;
-    else if (arg == "-C" || arg == "--include-contacts")
+    } else if (arg == "-C" || arg == "--include-contacts") {
       inc_contacts = true;
-    else if (arg == "-N" || arg == "--include-non-contacts")
+    } else if (arg == "-N" || arg == "--include-non-contacts") {
       inc_non_contacts = true;
-    else if (arg == "--exclude-muted")
+    } else if (arg == "--exclude-muted") {
       exc_muted = true;
-    else if (arg == "--exclude-read")
+    } else if (arg == "--exclude-read") {
       exc_read = true;
-    else if (arg == "--exclude-archived")
+    } else if (arg == "--exclude-archived") {
       exc_archived = true;
-    else if ((arg == "-i" || arg == "--include-chats") && i + 1 < args.size()) {
-      if (auto cid = parse_int64(args[++i]))
+    } else if ((arg == "-i" || arg == "--include-chats") && i + 1 < args.size()) {
+      if (auto cid = parse_int64(args[++i])) {
         included_ids.push_back(*cid);
+      }
     } else if ((arg == "-p" || arg == "--pinned-chats") &&
                i + 1 < args.size()) {
-      if (auto cid = parse_int64(args[++i]))
+      if (auto cid = parse_int64(args[++i])) {
         pinned_ids.push_back(*cid);
+      }
     }
   }
 

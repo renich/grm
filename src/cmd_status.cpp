@@ -77,13 +77,12 @@ static bool contains_ignore_case(std::string_view haystack,
   if (needle.empty()) {
     return true;
   }
-  auto it =
-      std::search(haystack.begin(), haystack.end(), needle.begin(),
-                  needle.end(), [](char ch1, char ch2) {
-                    return std::tolower(static_cast<unsigned char>(ch1)) ==
-                           std::tolower(static_cast<unsigned char>(ch2));
-                  });
-  return it != haystack.end();
+  const auto res =
+      std::ranges::search(haystack, needle, [](char ch1, char ch2) {
+        return std::tolower(static_cast<unsigned char>(ch1)) ==
+               std::tolower(static_cast<unsigned char>(ch2));
+      });
+  return !res.empty();
 }
 
 bool parse_status_ls_args(const std::vector<std::string> &args,
@@ -592,15 +591,16 @@ App::cmd_status_ls(const std::vector<std::string> &args) {
       options_.format == fmt::OutputFormat::JsonL) {
     json_object *arr = json_object_new_array();
     for (const auto &d : details) {
-      json_object *obj = json_object_new_object();
-      json_object_object_add(obj, "custom_emoji_id",
+      json_object *item_obj = json_object_new_object();
+      json_object_object_add(item_obj, "custom_emoji_id",
                              json_object_new_string(d.id.c_str()));
-      json_object_object_add(obj, "emoji",
+      json_object_object_add(item_obj, "emoji",
                              json_object_new_string(d.emoji.c_str()));
-      json_object_object_add(obj, "set_id", json_object_new_int64(d.set_id));
-      json_object_object_add(obj, "pack_title",
+      json_object_object_add(item_obj, "set_id", json_object_new_int64(d.set_id));
+      json_object_object_add(item_obj, "pack_title",
                              json_object_new_string(d.pack_title.c_str()));
-      json_object_array_add(arr, obj);
+      // NOLINTNEXTLINE(readability-suspicious-call-argument)
+      json_object_array_add(arr, item_obj);
     }
     int flags = options_.pretty
                     ? (JSON_C_TO_STRING_PRETTY | JSON_C_TO_STRING_SPACED)

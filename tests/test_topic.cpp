@@ -8,7 +8,7 @@
 
 static void check(bool condition, const std::string &msg) {
   if (!condition) {
-    std::cerr << "Assertion failed: " << msg << std::endl;
+    std::cerr << "Assertion failed: " << msg << '\n';
     std::exit(1);
   }
 }
@@ -24,7 +24,7 @@ void test_topic_payload_generation() {
   auto res = grm::Uploader::build_send_document_payload(
       -1001789902965, dummy_file, "Topic thread test caption", 9999);
   check(res.has_value(), "Uploader payload build should succeed");
-  check(res->find("\"message_thread_id\": 9999") != std::string::npos,
+  check(res->contains("\"message_thread_id\": 9999"),
         "Payload must include message_thread_id 9999");
 
   std::filesystem::remove(dummy_file);

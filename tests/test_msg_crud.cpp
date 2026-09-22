@@ -7,7 +7,7 @@
 
 static void check(bool condition, const std::string &msg) {
   if (!condition) {
-    std::cerr << "Assertion failed: " << msg << std::endl;
+    std::cerr << "Assertion failed: " << msg << '\n';
     std::exit(1);
   }
 }
@@ -73,10 +73,10 @@ static std::string build_send_message_reply_payload(int64_t chat_id,
 void test_edit_message_payload() {
   std::string payload = grm::test::build_edit_message_payload(
       -1001789902965, 3145728, "Updated text message content");
-  check(payload.find("editMessageText") != std::string::npos, "Type match");
-  check(payload.find("-1001789902965") != std::string::npos, "Chat ID match");
-  check(payload.find("3145728") != std::string::npos, "Msg ID match");
-  check(payload.find("Updated text message content") != std::string::npos,
+  check(payload.contains("editMessageText"), "Type match");
+  check(payload.contains("-1001789902965"), "Chat ID match");
+  check(payload.contains("3145728"), "Msg ID match");
+  check(payload.contains("Updated text message content"),
         "Text match");
   std::cout << "[PASS] test_edit_message_payload\n";
 }
@@ -84,18 +84,18 @@ void test_edit_message_payload() {
 void test_delete_messages_payload() {
   std::string payload =
       grm::test::build_delete_messages_payload(-1001789902965, 3145728, true);
-  check(payload.find("deleteMessages") != std::string::npos, "Type match");
-  check(payload.find("\"revoke\": true") != std::string::npos, "Revoke match");
+  check(payload.contains("deleteMessages"), "Type match");
+  check(payload.contains("\"revoke\": true"), "Revoke match");
   std::cout << "[PASS] test_delete_messages_payload\n";
 }
 
 void test_send_reply_to_payload() {
   std::string payload = grm::test::build_send_message_reply_payload(
       -1001789902965, 42, "Replying to message");
-  check(payload.find("sendMessage") != std::string::npos, "Type match");
-  check(payload.find("inputMessageReplyToMessage") != std::string::npos,
+  check(payload.contains("sendMessage"), "Type match");
+  check(payload.contains("inputMessageReplyToMessage"),
         "Reply-to type match");
-  check(payload.find("\"message_id\": 42") != std::string::npos,
+  check(payload.contains("\"message_id\": 42"),
         "Reply-to msg_id match");
   std::cout << "[PASS] test_send_reply_to_payload\n";
 }
