@@ -458,7 +458,8 @@ App::parse_since_timestamp(std::string_view raw_str) {
         auto rh = std::from_chars(str.data() + 11, str.data() + 13, hour);
         auto rm = std::from_chars(str.data() + 14, str.data() + 16, min);
         auto rs = std::from_chars(str.data() + 17, str.data() + 19, sec);
-        if (rh.ec == std::errc{} && rm.ec == std::errc{} && rs.ec == std::errc{}) {
+        if (rh.ec == std::errc{} && rm.ec == std::errc{} &&
+            rs.ec == std::errc{}) {
           tm_buf.tm_hour = hour;
           tm_buf.tm_min = min;
           tm_buf.tm_sec = sec;
@@ -708,11 +709,10 @@ App::cmd_msg_ls(const std::vector<std::string> &args) {
                       }
                       return a.id < b.id;
                     });
-  auto last =
-      std::ranges::unique(items,
-                          [](const fmt::MessageItem &a, const fmt::MessageItem &b) {
-                            return a.id == b.id;
-                          });
+  auto last = std::ranges::unique(
+      items, [](const fmt::MessageItem &a, const fmt::MessageItem &b) {
+        return a.id == b.id;
+      });
   items.erase(last.begin(), items.end());
 
   if (items.size() > target_limit) {

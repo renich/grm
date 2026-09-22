@@ -76,8 +76,7 @@ void test_edit_message_payload() {
   check(payload.contains("editMessageText"), "Type match");
   check(payload.contains("-1001789902965"), "Chat ID match");
   check(payload.contains("3145728"), "Msg ID match");
-  check(payload.contains("Updated text message content"),
-        "Text match");
+  check(payload.contains("Updated text message content"), "Text match");
   std::cout << "[PASS] test_edit_message_payload\n";
 }
 
@@ -93,10 +92,8 @@ void test_send_reply_to_payload() {
   std::string payload = grm::test::build_send_message_reply_payload(
       -1001789902965, 42, "Replying to message");
   check(payload.contains("sendMessage"), "Type match");
-  check(payload.contains("inputMessageReplyToMessage"),
-        "Reply-to type match");
-  check(payload.contains("\"message_id\": 42"),
-        "Reply-to msg_id match");
+  check(payload.contains("inputMessageReplyToMessage"), "Reply-to type match");
+  check(payload.contains("\"message_id\": 42"), "Reply-to msg_id match");
   std::cout << "[PASS] test_send_reply_to_payload\n";
 }
 

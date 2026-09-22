@@ -26,8 +26,7 @@ void test_destination_resolution() {
   std::filesystem::path out_dir = "/tmp/grm_test_downloads";
   auto res = grm::Downloader::resolve_destination(out_dir, "report.pdf");
   check(res.has_value(), "Resolution should succeed");
-  check(res->string().contains("report.pdf"),
-        "Path contains file name");
+  check(res->string().contains("report.pdf"), "Path contains file name");
   std::cout << "[PASS] test_destination_resolution\n";
 }
 

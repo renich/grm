@@ -287,8 +287,9 @@ static std::expected<int32_t, std::string> parse_int32(std::string_view str) {
   return val;
 }
 
-static std::string format_local_datetime(int64_t timestamp,
-                                         const char *format = "%Y-%m-%d %H:%M") {
+static std::string
+format_local_datetime(int64_t timestamp,
+                      const char *format = "%Y-%m-%d %H:%M") {
   if (timestamp <= 0) {
     return std::to_string(timestamp);
   }

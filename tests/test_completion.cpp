@@ -11,8 +11,7 @@ int main() {
   // Test 1: grm completion without args returns 0 (prints overview help)
   auto res1 = app.run({"completion"});
   if (!res1.has_value() || *res1 != 0) {
-    std::cerr << "Test 1 failed: expected 0 on completion overview"
-              << '\n';
+    std::cerr << "Test 1 failed: expected 0 on completion overview" << '\n';
     return 1;
   }
 

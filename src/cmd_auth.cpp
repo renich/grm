@@ -518,8 +518,7 @@ std::expected<int, std::string> App::cmd_logout() {
   grm::log::auth("Logging out from Telegram...");
   auto res = client_->send_request("logOut", "{}", 15.0);
   if (!res) {
-    if (res.error().contains("401") ||
-        res.error().contains("Unauthorized")) {
+    if (res.error().contains("401") || res.error().contains("Unauthorized")) {
       grm::log::auth("Session is already unauthorized on Telegram server. "
                      "Purging local session data...");
       auto destroy_res = client_->send_request("destroy", "{}", 5.0);

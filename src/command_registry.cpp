@@ -285,8 +285,7 @@ std::string CommandRegistry::render_global_help_json(bool pretty) const {
                          json_object_new_string("Telegram CLI client"));
   json_object_object_add(root, "version",
                          json_object_new_string_len(
-                             VERSION.data(),
-                             static_cast<int>(VERSION.size())));
+                             VERSION.data(), static_cast<int>(VERSION.size())));
 
   json_object *global_opts_arr = json_object_new_array();
   const std::vector<OptionSpec> global_opts = {
@@ -494,8 +493,7 @@ std::string CommandRegistry::render_all_help_json(bool pretty) const {
                          json_object_new_string("Telegram CLI client"));
   json_object_object_add(root, "version",
                          json_object_new_string_len(
-                             VERSION.data(),
-                             static_cast<int>(VERSION.size())));
+                             VERSION.data(), static_cast<int>(VERSION.size())));
 
   json_object *global_opts_arr = json_object_new_array();
   const std::vector<OptionSpec> global_opts = {

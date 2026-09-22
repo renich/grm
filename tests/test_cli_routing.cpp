@@ -67,7 +67,8 @@ int main() {
   // Test 7: Topic command with invalid subcommand returns unexpected error
   auto res7 = app.run({"topic", "invalid_subcmd"});
   TEST_ASSERT(!res7.has_value());
-  TEST_ASSERT(res7.error().contains("Unknown topic subcommand: invalid_subcmd"));
+  TEST_ASSERT(
+      res7.error().contains("Unknown topic subcommand: invalid_subcmd"));
 
   // Test 8: File command with invalid subcommand returns unexpected error
   auto res8 = app.run({"file", "invalid_subcmd"});
@@ -130,8 +131,8 @@ int main() {
 
   auto res13c = app.run({"story", "invalid_story_subcmd"});
   TEST_ASSERT(!res13c.has_value());
-  TEST_ASSERT(
-      res13c.error().contains("Unknown story subcommand: invalid_story_subcmd"));
+  TEST_ASSERT(res13c.error().contains(
+      "Unknown story subcommand: invalid_story_subcmd"));
 
   // Test 14: Status commands routing and help
   auto res14a = app.run({"status"});

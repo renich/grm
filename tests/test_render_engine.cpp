@@ -25,8 +25,8 @@ int main() {
   TEST_ASSERT(humanize_chat_type("chatTypeSecret") == "Secret Chat");
   TEST_ASSERT(humanize_chat_type("chatTypeCustom") == "Custom");
 
-  TEST_ASSERT(humanize_auth_code_type("authenticationCodeTypeTelegramMessage") ==
-              "In-App Message");
+  TEST_ASSERT(humanize_auth_code_type(
+                  "authenticationCodeTypeTelegramMessage") == "In-App Message");
   TEST_ASSERT(humanize_auth_code_type("authenticationCodeTypeSms") == "SMS");
 
   // Test 2: Humanize bytes
@@ -42,10 +42,13 @@ int main() {
   TEST_ASSERT(iso_str.contains("2026"));
 
   // Test 4: Relative time humanization
-  TEST_ASSERT(humanize_relative_time(fixed_time, fixed_time + 10) == "Just now");
+  TEST_ASSERT(humanize_relative_time(fixed_time, fixed_time + 10) ==
+              "Just now");
   TEST_ASSERT(humanize_relative_time(fixed_time, fixed_time + 120) == "2m ago");
-  TEST_ASSERT(humanize_relative_time(fixed_time, fixed_time + 7200) == "2h ago");
-  TEST_ASSERT(humanize_relative_time(fixed_time, fixed_time + 172800) == "2d ago");
+  TEST_ASSERT(humanize_relative_time(fixed_time, fixed_time + 7200) ==
+              "2h ago");
+  TEST_ASSERT(humanize_relative_time(fixed_time, fixed_time + 172800) ==
+              "2d ago");
 
   // Test 5: Format resolution logic
   TEST_ASSERT(resolve_format(OutputFormat::Auto, true) == OutputFormat::Human);

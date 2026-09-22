@@ -65,8 +65,7 @@ void test_edit_topic_payload() {
   std::string payload =
       grm::test::build_edit_topic_payload(-1001789902965, 2, "Architecture");
   check(payload.contains("editForumTopic"), "Type match");
-  check(payload.contains("\"message_thread_id\": 2"),
-        "Thread ID match");
+  check(payload.contains("\"message_thread_id\": 2"), "Thread ID match");
   check(payload.contains("Architecture"), "Name match");
   std::cout << "[PASS] test_edit_topic_payload\n";
 }
@@ -74,10 +73,8 @@ void test_edit_topic_payload() {
 void test_toggle_topic_close_payload() {
   std::string payload =
       grm::test::build_toggle_topic_close_payload(-1001789902965, 2, true);
-  check(payload.contains("toggleForumTopicIsClosed"),
-        "Type match");
-  check(payload.contains("\"is_closed\": true"),
-        "Close state match");
+  check(payload.contains("toggleForumTopicIsClosed"), "Type match");
+  check(payload.contains("\"is_closed\": true"), "Close state match");
   std::cout << "[PASS] test_toggle_topic_close_payload\n";
 }
 

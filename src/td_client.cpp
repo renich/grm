@@ -73,7 +73,8 @@ void TdClient::stop() {
         promise.set_exception(std::make_exception_ptr(
             std::runtime_error("TDLib client stopped")));
       } catch (const std::future_error &e) {
-        log::debug(std::format("Ignored promise exception on shutdown: {}", e.what()));
+        log::debug(
+            std::format("Ignored promise exception on shutdown: {}", e.what()));
       }
     }
     pending_promises_.clear();

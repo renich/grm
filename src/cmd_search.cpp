@@ -500,9 +500,9 @@ expand_search_query_variants(const std::string &query, int limit) {
   return variants;
 }
 
-static ResolvedChatItems
-resolve_chat_candidates(TdClient *client, const std::string &query, int limit,
-                        const std::function<void(int64_t)> &ensure_chat_loaded_fn) {
+static ResolvedChatItems resolve_chat_candidates(
+    TdClient *client, const std::string &query, int limit,
+    const std::function<void(int64_t)> &ensure_chat_loaded_fn) {
 
   auto _ = client->send_request("loadChats", R"({"limit": 500})", 1.0);
   (void)_;
@@ -555,9 +555,10 @@ resolve_chat_candidates(TdClient *client, const std::string &query, int limit,
           if (auto info_res = client->send_request("getChat", info_req, 0.1)) {
             std::string title = info_res->get_string("title").value_or("");
             std::string lower_title = title;
-            std::ranges::transform(lower_title, lower_title.begin(), [](unsigned char c) {
-              return static_cast<char>(std::tolower(c));
-            });
+            std::ranges::transform(lower_title, lower_title.begin(),
+                                   [](unsigned char c) {
+                                     return static_cast<char>(std::tolower(c));
+                                   });
             if (lower_title.contains(lower_q) || lower_title.contains(stem)) {
               candidate_ids.push_back(*id);
             }
@@ -658,7 +659,8 @@ resolve_chat_candidates(TdClient *client, const std::string &query, int limit,
           if (auto pub_res =
                   client->send_request("searchPublicChat", pub_h_req, 0.2)) {
             if (auto pid = pub_res->get_int("id")) {
-              if (std::ranges::find(candidate_ids, *pid) == candidate_ids.end()) {
+              if (std::ranges::find(candidate_ids, *pid) ==
+                  candidate_ids.end()) {
                 candidate_ids.push_back(*pid);
               }
             }
@@ -709,14 +711,14 @@ resolve_chat_candidates(TdClient *client, const std::string &query, int limit,
           static_cast<int32_t>(info_res->get_int("unread_count").value_or(0));
 
       std::string lower_query = query;
-      std::ranges::transform(lower_query, lower_query.begin(), [](unsigned char c) {
-        return static_cast<char>(std::tolower(c));
-      });
+      std::ranges::transform(
+          lower_query, lower_query.begin(),
+          [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
 
       std::string lower_title = item.title;
-      std::ranges::transform(lower_title, lower_title.begin(), [](unsigned char c) {
-        return static_cast<char>(std::tolower(c));
-      });
+      std::ranges::transform(
+          lower_title, lower_title.begin(),
+          [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
 
       std::string stem = lower_query;
       if (stem.ends_with('s') && stem.length() > 3) {
@@ -770,7 +772,8 @@ App::cmd_search_chats(const std::vector<std::string> &args) {
                   res_items.channels.end());
 
   std::vector<fmt::ChatItem> sliced;
-  if (sargs.offset >= 0 && combined.size() > static_cast<size_t>(sargs.offset)) {
+  if (sargs.offset >= 0 &&
+      combined.size() > static_cast<size_t>(sargs.offset)) {
     sliced = std::vector<fmt::ChatItem>(combined.begin() + sargs.offset,
                                         combined.end());
     if (sliced.size() > static_cast<size_t>(sargs.limit)) {
@@ -813,7 +816,8 @@ App::cmd_search_supergroups(const std::vector<std::string> &args) {
                          res_items.channels.end());
 
   std::vector<fmt::ChatItem> sliced;
-  if (sargs.offset >= 0 && supergroup_list.size() > static_cast<size_t>(sargs.offset)) {
+  if (sargs.offset >= 0 &&
+      supergroup_list.size() > static_cast<size_t>(sargs.offset)) {
     sliced = std::vector<fmt::ChatItem>(supergroup_list.begin() + sargs.offset,
                                         supergroup_list.end());
     if (sliced.size() > static_cast<size_t>(sargs.limit)) {
@@ -1074,8 +1078,8 @@ App::cmd_search_users(const std::vector<std::string> &args) {
     if (auto res_chats =
             client_->send_request("getChats", R"({"limit": 100})", 0.5)) {
       for (const auto &id_val : res_chats->get_array("chat_ids")) {
-        if (target_needed > 0 &&
-            candidate_user_ids.size() >= static_cast<size_t>(target_needed) * 2) {
+        if (target_needed > 0 && candidate_user_ids.size() >=
+                                     static_cast<size_t>(target_needed) * 2) {
           break;
         }
         if (auto cid = id_val.as_int64()) {

@@ -345,7 +345,8 @@ App::cmd_folder_create(const std::vector<std::string> &args) {
       exc_read = true;
     } else if (arg == "--exclude-archived") {
       exc_archived = true;
-    } else if ((arg == "-i" || arg == "--include-chats") && i + 1 < args.size()) {
+    } else if ((arg == "-i" || arg == "--include-chats") &&
+               i + 1 < args.size()) {
       if (auto cid = parse_int64(args[++i])) {
         included_ids.push_back(*cid);
       }

@@ -113,7 +113,6 @@ int main() {
   TEST_ASSERT(!all_json_pretty.empty());
   TEST_ASSERT(all_json_pretty.contains("{\n  \"program\": \"grm\""));
 
-  std::cout << "All CommandRegistry unit tests passed successfully!"
-            << '\n';
+  std::cout << "All CommandRegistry unit tests passed successfully!" << '\n';
   return 0;
 }

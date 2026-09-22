@@ -51,8 +51,7 @@ static std::string build_pin_message_payload(int64_t chat_id,
 
 void test_create_group_payload() {
   std::string payload = grm::test::build_create_group_payload("Dev Team Chat");
-  check(payload.contains("createNewBasicGroupChat"),
-        "Type match");
+  check(payload.contains("createNewBasicGroupChat"), "Type match");
   check(payload.contains("Dev Team Chat"), "Title match");
   std::cout << "[PASS] test_create_group_payload\n";
 }

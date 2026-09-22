@@ -596,7 +596,8 @@ App::cmd_status_ls(const std::vector<std::string> &args) {
                              json_object_new_string(d.id.c_str()));
       json_object_object_add(item_obj, "emoji",
                              json_object_new_string(d.emoji.c_str()));
-      json_object_object_add(item_obj, "set_id", json_object_new_int64(d.set_id));
+      json_object_object_add(item_obj, "set_id",
+                             json_object_new_int64(d.set_id));
       json_object_object_add(item_obj, "pack_title",
                              json_object_new_string(d.pack_title.c_str()));
       // NOLINTNEXTLINE(readability-suspicious-call-argument)

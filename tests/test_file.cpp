@@ -34,18 +34,13 @@ void test_uploader_document_payload_generation() {
       -1001789902965, dummy_file, "Hola desde grm file upload", 42);
   check(res.has_value(), "Payload generation should succeed");
   const std::string &payload = *res;
-  check(payload.contains("inputMessageDocument"),
-        "Has inputMessageDocument");
+  check(payload.contains("inputMessageDocument"), "Has inputMessageDocument");
   check(payload.contains("-1001789902965"), "Has chat_id");
-  check(payload.contains("inputMessageDocument"),
-        "Has inputMessageDocument");
-  check(payload.contains("inputFileLocal"),
-        "Has inputFileLocal");
+  check(payload.contains("inputMessageDocument"), "Has inputMessageDocument");
+  check(payload.contains("inputFileLocal"), "Has inputFileLocal");
   check(payload.contains("dummy_upload_test.txt"), "Has path");
-  check(payload.contains("Hola desde grm file upload"),
-        "Has caption");
-  check(payload.contains("\"message_thread_id\": 42"),
-        "Has thread ID");
+  check(payload.contains("Hola desde grm file upload"), "Has caption");
+  check(payload.contains("\"message_thread_id\": 42"), "Has thread ID");
 
   std::filesystem::remove(dummy_file);
   std::cout << "[PASS] test_uploader_document_payload_generation\n";
@@ -62,17 +57,13 @@ void test_uploader_media_payload_generation() {
                                                      "Photo caption test", 15);
   check(res.has_value(), "Media payload generation should succeed");
   const std::string &payload = *res;
-  check(payload.contains("inputMessagePhoto"),
-        "Has inputMessagePhoto");
+  check(payload.contains("inputMessagePhoto"), "Has inputMessagePhoto");
   check(payload.contains("-1001789902965"), "Has chat_id");
-  check(payload.contains("inputMessagePhoto"),
-        "Has inputMessagePhoto");
-  check(payload.contains("inputFileLocal"),
-        "Has inputFileLocal");
+  check(payload.contains("inputMessagePhoto"), "Has inputMessagePhoto");
+  check(payload.contains("inputFileLocal"), "Has inputFileLocal");
   check(payload.contains("dummy_media_test.jpg"), "Has path");
   check(payload.contains("Photo caption test"), "Has caption");
-  check(payload.contains("\"message_thread_id\": 15"),
-        "Has thread ID");
+  check(payload.contains("\"message_thread_id\": 15"), "Has thread ID");
 
   std::filesystem::remove(dummy_file);
   std::cout << "[PASS] test_uploader_media_payload_generation\n";
