@@ -9,12 +9,16 @@ The format is based on `Keep a Changelog 1.1.0 <https://keepachangelog.com/en/1.
 [Unreleased]
 ============
 
+[0.10.0] — 2026-09-21
+=====================
+
 .. rubric:: Added
 
 * Implemented published chat message forwarding via ``grm msg forward`` supporting all Telegram message and media types (text, photos, videos, documents, audio notes, media albums) across private chats, basic groups, supergroups, and forum topics.
 * Added ``-c``/``--copy`` flag to ``grm msg forward`` to forward messages as clean copies without original forward header attribution.
 * Added ``--remove-caption`` flag to ``grm msg forward`` to strip existing media captions from forwarded attachments.
 * Added forum topic routing support (``-t``/``--topic <id>``) and flexible parameter syntax (accepting source chat via ``-f``/``--from <chat_id>`` or as first positional argument).
+* Added dedicated repository workspace skill in ``.agents/skills/grm/SKILL.md`` mirroring global agent skills.
 
 .. rubric:: Changed
 

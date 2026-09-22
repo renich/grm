@@ -48,6 +48,7 @@ Why grm?
 * **Universal Cross-Domain Search Suite**: Fast multi-entity discovery across chats, supergroups, channels, users, messages, and files (``grm search``).
 * **Chat Folder Management**: Organize and filter chats by custom categories and Telegram chat list folders (``grm folder``).
 * **Supergroup & Forum Topic First**: Complete lifecycle management for Telegram Supergroups, Forum Topics, custom emoji icons, and thread messages.
+* **Message & Media Forwarding Engine**: Full-fidelity message and album forwarding across chats and forum topics with copy mode and caption removal.
 * **File Upload & Download Engine**: Streamlined document, photo, video, and media extractions with MIME detection and progress tracking.
 * **Shell Tab Auto-Completion**: Context-aware Bash tab completion covering commands, subcommands, flags, and options.
 * **Telegram Rich Text & Emoji Customization**: Telegram Markdown V2 entity formatting, inline message replies (``--reply-to``), and custom Supergroup topic emoji icons.
