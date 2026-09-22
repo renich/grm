@@ -9,6 +9,13 @@ The format is based on `Keep a Changelog 1.1.0 <https://keepachangelog.com/en/1.
 [Unreleased]
 ============
 
+.. rubric:: Added
+
+* Implemented published chat message forwarding via ``grm msg forward`` supporting all Telegram message and media types (text, photos, videos, documents, audio notes, media albums) across private chats, basic groups, supergroups, and forum topics.
+* Added ``-c``/``--copy`` flag to ``grm msg forward`` to forward messages as clean copies without original forward header attribution.
+* Added ``--remove-caption`` flag to ``grm msg forward`` to strip existing media captions from forwarded attachments.
+* Added forum topic routing support (``-t``/``--topic <id>``) and flexible parameter syntax (accepting source chat via ``-f``/``--from <chat_id>`` or as first positional argument).
+
 .. rubric:: Changed
 
 * Modernized codebase across all modules to C++23 standards, leveraging ``std::ranges`` algorithms (``sort``, ``reverse``, ``unique``, ``find``), ``std::string::contains``, and allocation-free ``std::from_chars``.
@@ -67,7 +74,7 @@ The format is based on `Keep a Changelog 1.1.0 <https://keepachangelog.com/en/1.
 
 .. rubric:: Added
 
-* Extended Telegram Stories options with interactive sticker overlays: clickable link overlays (``-l`` / ``--link``) and suggested reaction buttons (``-r`` / ``--reaction``) for ``grm story post`` and ``grm story edit``.
+* Extended Telegram Stories options with interactive sticker overlays: clickable link overlays (``-l``/``--link``) and suggested reaction buttons (``-r``/``--reaction``) for ``grm story post`` and ``grm story edit``.
 * Added ``grm story info`` command to inspect full story metadata, interaction counters (views, forwards, reactions), capabilities, and interactive sticker attachments.
 * Added ``grm story viewers`` (alias ``interactions``) command to list viewer history, reaction emojis, and interaction timestamps with query search and pagination limits.
 * Added ``grm story pin`` and ``grm story unpin`` commands to dynamically manage profile and chat page permanent "Posts" tab pinning.
@@ -112,7 +119,7 @@ The format is based on `Keep a Changelog 1.1.0 <https://keepachangelog.com/en/1.
 .. rubric:: Added
 
 * Added ``grm logout`` command to cleanly terminate the active TDLib session, purge local credentials, and exit with an immediate non-blocking status check if already logged out.
-* Added ``-q`` / ``--qr`` flag to ``grm login`` for desktop QR code authentication via the official ``qr-code-styling`` engine opened using FreeDesktop ``xdg-open``.
+* Added ``-q``/``--qr`` flag to ``grm login`` for desktop QR code authentication via the official ``qr-code-styling`` engine opened using FreeDesktop ``xdg-open``.
 * Added automatic desktop fallback from phone-number login to QR code authentication when Telegram returns ``406 UPDATE_APP_TO_LOGIN``, opening the stylized QR page via ``xdg-open`` without terminal ASCII clutter on graphical desktop sessions.
 * Streamlined headless environment handling by generating a secure HTML QR code page with clear, concise instructions to download or open the file in a browser.
 * Added LeakSanitizer suppressions file (``sanitizers/lsan.supp``) for third-party ``libtdjson`` library memory allocations during AddressSanitizer test runs.
@@ -131,8 +138,8 @@ The format is based on `Keep a Changelog 1.1.0 <https://keepachangelog.com/en/1.
 
 .. rubric:: Added
 
-* Added ``-r`` / ``--reply-to <message_id>`` flag to ``grm msg send`` to support direct inline message replies in supergroups, channels, and forum topic threads (GitLab Issue #2).
-* Universal Cross-Domain Search CLI suite (``grm search``, ``grm search chats``, ``supergroups``, ``channels``, ``users``, ``msgs``, ``files``) supporting keyword search, query stemming, offset pagination (``-o`` / ``--offset``), limit controls (``-n`` / ``--limit``), and chat-scoped filtering (``--chat <id>``).
+* Added ``-r``/``--reply-to <message_id>`` flag to ``grm msg send`` to support direct inline message replies in supergroups, channels, and forum topic threads (GitLab Issue #2).
+* Universal Cross-Domain Search CLI suite (``grm search``, ``grm search chats``, ``supergroups``, ``channels``, ``users``, ``msgs``, ``files``) supporting keyword search, query stemming, offset pagination (``-o``/``--offset``), limit controls (``-n``/``--limit``), and chat-scoped filtering (``--chat <id>``).
 * Public Handle Extraction in candidate chat resolution: automatically parses ``@username`` and ``t.me/`` links from global message text to populate directory results for generic terms like ``movie``, ``crypto``, and ``linux``.
 * Deep Alphabet Suffix Probing for public channel and user discovery.
 * Thread-safe ``json_c_get`` and ``json_c_put`` helpers in ``include/grm/json_utils.hpp`` wrapping json-c reference counting in a global mutex to guarantee thread-safe execution across background threads.
@@ -147,7 +154,7 @@ The format is based on `Keep a Changelog 1.1.0 <https://keepachangelog.com/en/1.
 
 .. rubric:: Fixed
 
-* Resolved premature client session teardown in ``grm msg send`` (GitLab Issue #1) by implementing ``App::send_message_and_wait`` to wait for TDLib ``updateMessageSendSucceeded`` / ``updateMessageSendFailed`` before exiting.
+* Resolved premature client session teardown in ``grm msg send`` (GitLab Issue #1) by implementing ``App::send_message_and_wait`` to wait for TDLib ``updateMessageSendSucceeded``/``updateMessageSendFailed`` before exiting.
 * Resolved supergroup/channel resolution error (``TDLib Error [400]: Chat not found``) in ``grm msg edit`` (GitLab Issue #3) by enhancing ``ensure_chat_loaded`` to construct supergroup/channel entities and fixing CLI option flag parsing across message subcommands.
 * Resolved ``free(): double free detected in tcache 2`` runtime crash on exit by thread-guarding json-c reference counts and ordering thread cleanup before client teardown.
 * Fixed missing ``deleteMessages`` API request dispatch in ``App::cmd_msg_delete``, ensuring message deletions are sent to Telegram servers before logging success.
@@ -160,7 +167,7 @@ The format is based on `Keep a Changelog 1.1.0 <https://keepachangelog.com/en/1.
 .. rubric:: Added
 
 * Chat Folder Management CLI suite (``grm folder ls``, ``create``, ``edit``, ``delete``) supporting category filter flags (``--include-groups``, ``--include-channels``, ``--include-bots``, ``--include-contacts``, ``--include-non-contacts``, ``--exclude-muted``, ``--exclude-read``, ``--exclude-archived``) and explicit chat ID inclusions/exclusions/pins.
-* Chat List Folder Filtering via ``grm chat ls --folder <id>`` / ``-F <id>`` flag to inspect chats scoped to a specific ``chatListFolder``.
+* Chat List Folder Filtering via ``grm chat ls --folder <id>``/``-F <id>`` flag to inspect chats scoped to a specific ``chatListFolder``.
 * Automated ``updateChatFolders`` event caching in ``TdClient`` with fallback probing for instant folder discovery.
 * Human TTY color badges, AI Markdown, and AI JSON envelope formatting for chat folder summaries.
 * Development Workflow & Engineering Procedures specification in ``docs/project/development-workflow.rst`` defining step-by-step Feature Addition (9-step protocol) and Bug Repair (7-step protocol) procedures.
@@ -181,9 +188,9 @@ The format is based on `Keep a Changelog 1.1.0 <https://keepachangelog.com/en/1.
 .. rubric:: Added
 
 * Custom Fedora OCI container image (``Containerfile.ci``) pre-baking C++23 build dependencies, documentation validators (``rstcheck``, ``python3-docutils``), and TDLib 1.8.66 libraries/headers for zero-delay CI execution.
-* Server-side search integration across all listing commands: ``grm chat ls --filter`` (via ``searchChats``), ``grm topic ls --filter`` (via ``getForumTopics(query)``), and ``grm msg ls --filter`` / ``grm msg search`` (via ``searchChatMessages``).
+* Server-side search integration across all listing commands: ``grm chat ls --filter`` (via ``searchChats``), ``grm topic ls --filter`` (via ``getForumTopics(query)``), and ``grm msg ls --filter``/``grm msg search`` (via ``searchChatMessages``).
 * Universal ``ListOptions`` parser with default limit 20, relative/ISO duration cutoff (``-S | --since``), multi-field regex filter (``-f | --filter``), and reverse ordering (``-r | --reverse``).
-* Relative and ISO timestamps in verbose (``-v`` / ``--verbose``) human mode, AI Markdown tables, and AI JSON envelope formats for chat and topic listings.
+* Relative and ISO timestamps in verbose (``-v``/``--verbose``) human mode, AI Markdown tables, and AI JSON envelope formats for chat and topic listings.
 * Comprehensive Planned Features & Architectural Roadmap specifications in ``docs/user/grm.rst`` and ``docs/man/grm.1.rst`` covering Chat Folder CRUD (``grm folder``), Universal Cross-Domain Search (``grm search``), Media/File Filtering by Type (``grm file``), Contact CRUD (``grm contact``), Silent & Scheduled Delivery (``grm msg send``), Audio Processing Engine with **libsox** (``grm audio``), and Inline Media vs. Raw Document Attachment modes.
 * Sender name format configuration (``sender_name_format``: ``username`` | ``fullname``) defaulting to ``username`` (with fallback to display name).
 * CLI flags ``-N | --name-format <username|fullname>``, ``-u | --username``, and ``--full-name`` for name format selection.
@@ -194,8 +201,8 @@ The format is based on `Keep a Changelog 1.1.0 <https://keepachangelog.com/en/1.
 .. rubric:: Changed
 
 * Updated ``.gitlab-ci.yml`` pipeline architecture to execute inside the pre-built custom Fedora OCI image (``registry.gitlab.com/renich/grm/ci-fedora:latest``) with global ``PKG_CONFIG_PATH`` and ``LD_LIBRARY_PATH`` environment variables.
-* Upgraded TDLib compatibility layer to support TDLib 1.8.66 / MTProto Layer 228 API specifications.
-* Gated ``[MsgID <id>]`` display prefix in message list output to verbose (``-v`` / ``--verbose``) mode.
+* Upgraded TDLib compatibility layer to support TDLib 1.8.66/MTProto Layer 228 API specifications.
+* Gated ``[MsgID <id>]`` display prefix in message list output to verbose (``-v``/``--verbose``) mode.
 * Flattened ``setTdlibParameters`` request payload structure for modern TDLib release standards.
 
 .. rubric:: Fixed

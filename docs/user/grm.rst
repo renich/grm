@@ -2,9 +2,9 @@
 GRM - Group & Telegram Manager
 ===============================
 
-----------------------------------------------------
-C++23 / TDLib Telegram CLI User & Operator Guide
-----------------------------------------------------
+----------------------------------------------
+C++23/TDLib Telegram CLI User & Operator Guide
+----------------------------------------------
 
 :Authors: Rénich Bon Ćirić & Antigravity AI (Google DeepMind)
 :Contact: renich@evalinux.com
@@ -227,6 +227,21 @@ grm msg delete [--for-everyone] <chat_id> <message_ids...>
    -e, --for-everyone
       Delete message for all participants in group.
 
+grm msg forward [--from <source_chat_id>] [-t|--topic <id>] [-c|--copy] [--remove-caption] <source_chat_id> <target_chat_id> <message_ids...>
+   Forward one or more messages to another chat or forum topic. Supports text, photos, videos, documents, audio, and media albums.
+
+   -f, --from <chat_id>
+      Source chat ID (optional when specified as first positional argument).
+
+   -t, --topic <id>
+      Target forum topic ID in destination chat.
+
+   -c, --copy
+      Send messages as a fresh copy without original forward header attribution.
+
+   --remove-caption
+      Remove media captions from forwarded photos, videos, documents, or audio files.
+
 Forum Topic Management
 ----------------------
 
@@ -300,7 +315,7 @@ grm story post [-f|--file <path>|-p|--photo <path>|-v|--video <path>] [--caption
       Active story duration: ``6h``, ``12h``, ``24h`` (default), or ``48h``.
 
    --pinned
-      Pin story to chat page / profile under the permanent "Posts" tab (sets ``is_posted_to_chat_page: true``).
+      Pin story to chat page/profile under the permanent "Posts" tab (sets ``is_posted_to_chat_page: true``).
 
    --protect
       Protect story content from saving and forwarding.
@@ -414,7 +429,7 @@ grm story ls [-C|--chat <id>] [-n|--limit <N>] [-p|--pinned] [-a|--archived] [-A
       Maximum number of stories to display (default: 20).
 
    -p, --pinned, --posts
-      List stories posted to profile / chat page.
+      List stories posted to profile/chat page.
 
    -a, --archived
       List archived stories.
@@ -540,6 +555,16 @@ Examples
       # Set 3D Animated Laptop badge for 8 hours
       grm status set --emoji 5431376038628171216 --duration 8h
 
+9. Forward messages or media albums to another chat or forum topic:
+
+   .. code-block:: bash
+
+      # Forward message 42 from source chat to target chat
+      grm msg forward --from -100123456789 -100987654321 42
+
+      # Forward as a copy without original forward header into forum topic 5
+      grm msg forward -c -t 5 -100123456789 -100987654321 42 43 44
+
 Planned Features & Architectural Roadmap
 ========================================
 
@@ -592,7 +617,7 @@ Advanced message delivery controls utilizing TDLib's ``messageSendOptions``:
 
 * ``grm msg send <chat_id> "<message>" [--silent] [--schedule-at "<datetime|duration>"] [--send-when-online]``:
 
-  * ``--silent`` / ``-s``: Delivers the message silently without triggering sound or vibration notifications (``disable_notification: true``).
+  * ``--silent``/``-s``: Delivers the message silently without triggering sound or vibration notifications (``disable_notification: true``).
   * ``--schedule-at "<datetime|duration>"``: Schedules delivery at a specific date/time (e.g. ``"2026-08-07T09:00:00Z"``) or natural language relative duration (e.g. ``"in 2 hours"``, ``"tomorrow 9am"``) via ``messageSchedulingStateSendAtDate``.
   * ``--send-when-online``: Delivers private chat messages automatically when the recipient comes online via ``messageSchedulingStateSendWhenOnline``.
 
@@ -605,7 +630,7 @@ Advanced message delivery controls utilizing TDLib's ``messageSendOptions``:
 First-class audio transmission and voice note processing:
 
 * ``grm audio voice <chat_id> <voice_ogg_path> [--convert] [--silent]``: Send voice notes (OGG/Opus format) via ``inputMessageVoiceNote``.
-* **SoX / libsox Engine Integration**: Native integration with **libsox** (or ``sox`` CLI engine) to automatically probe audio metadata, convert arbitrary audio formats to OGG/Opus voice notes, and extract exact 100-bar amplitude waveform arrays for TDLib voice note rendering.
+* **SoX/libsox Engine Integration**: Native integration with **libsox** (or ``sox`` CLI engine) to automatically probe audio metadata, convert arbitrary audio formats to OGG/Opus voice notes, and extract exact 100-bar amplitude waveform arrays for TDLib voice note rendering.
 * ``grm audio info <file_path>``: Inspect audio duration, sample rate, channels, and codec details via libsox.
 
 7. Introspective Shell Completion Engine (``grm completion``)
@@ -636,7 +661,7 @@ Domain-driven, modular command specification architecture (``include/grm/command
 Explicit distinction between visual inline media transmission and uncompressed binary document transfers:
 
 * **Inline Media (``--photo``, ``--video``, ``--animation``)**: Transmitted as compressed visual media (via ``inputMessagePhoto`` or ``inputMessageVideo``) featuring automatic inline thumbnail previews and streaming optimization.
-* **Uncompressed Document (``--file`` / ``--doc``)**: Transmitted as raw binary document attachments (via ``inputMessageDocument``) preserving byte-for-byte fidelity without compression or metadata strip.
+* **Uncompressed Document (``--file``/``--doc``)**: Transmitted as raw binary document attachments (via ``inputMessageDocument``) preserving byte-for-byte fidelity without compression or metadata strip.
 
 Project Roadmap & Status
 ========================
@@ -673,8 +698,8 @@ To register the repository pre-push quality automation hook (runs ``crstlint``, 
 Installation & Setup
 ====================
 
-User / Build Dependencies
--------------------------
+User/Build Dependencies
+-----------------------
 
 **grm** requires the following build toolchain and C++ libraries:
 
@@ -682,7 +707,7 @@ User / Build Dependencies
 * **json-c-devel** (>= 0.15): JSON parser and serialization engine
 * **cmake** (>= 3.25): Build system generator
 * **ninja-build** (>= 1.10): Fast build execution engine
-* **gcc-c++** / **clang**: C++23 compiler suite
+* **gcc-c++**/**clang**: C++23 compiler suite
 * **python3-docutils**: reStructuredText man page compiler (``rst2man``)
 
 Developer Toolchain Dependencies
@@ -693,8 +718,8 @@ Contributors running static analysis or documentation validation also require:
 * **clang-tools-extra** (>= 16.0): ``clang-tidy`` static analyzer and ``clang-format``
 * **rstcheck** (>= 6.0): reStructuredText syntax validator
 
-Local User Installation (Non-Root / No Sudo Required)
-------------------------------------------------------
+Local User Installation (Non-Root/No Sudo Required)
+---------------------------------------------------
 
 Per **FHS 3.0** and the **XDG Base Directory Specification**, install **grm** into your user profile without root privileges (defaults to ``PREFIX_USER ?= ~/.local``):
 

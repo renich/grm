@@ -6,6 +6,7 @@
 #include <format>
 #include <iostream>
 #include <thread>
+#include <unordered_set>
 
 namespace grm {
 
@@ -412,6 +413,219 @@ App::send_message_and_wait(const std::string &payload, double timeout_seconds) {
   return state->final_id;
 }
 
+std::expected<std::vector<int64_t>, std::string>
+App::forward_messages_and_wait(int64_t from_chat_id, int64_t to_chat_id,
+                               const std::vector<int64_t> &message_ids,
+                               int64_t topic_id, bool send_copy,
+                               bool remove_caption, double timeout_seconds) {
+  if (!client_) {
+    return std::unexpected("TDLib client is not initialized");
+  }
+  if (message_ids.empty()) {
+    return std::unexpected("No message IDs specified to forward");
+  }
+
+  struct ForwardResult {
+    std::mutex mutex;
+    std::condition_variable cv;
+    bool finished = false;
+    bool success = true;
+    std::string error;
+    std::unordered_map<int64_t, int64_t> succeeded_ids;
+    std::unordered_map<int64_t, std::string> failed_ids;
+    std::unordered_set<int64_t> pending_ids;
+  };
+
+  auto state = std::make_shared<ForwardResult>();
+
+  client_->on_update([state](const JsonValue &val) {
+    auto type = val.get_type().value_or("");
+    if (type == "updateMessageSendSucceeded") {
+      int64_t old_id = val.get_int("old_message_id").value_or(0);
+      int64_t new_id = 0;
+      if (auto msg_obj = val.get_object("message")) {
+        new_id = msg_obj->get_int("id").value_or(0);
+      }
+      std::scoped_lock lock(state->mutex);
+      if (old_id != 0) {
+        state->succeeded_ids[old_id] = (new_id != 0) ? new_id : old_id;
+      }
+      if (new_id != 0) {
+        state->succeeded_ids[new_id] = new_id;
+      }
+      if (!state->pending_ids.empty()) {
+        bool all_done = true;
+        for (int64_t pid : state->pending_ids) {
+          if (!state->succeeded_ids.contains(pid) &&
+              !state->failed_ids.contains(pid)) {
+            all_done = false;
+            break;
+          }
+        }
+        if (all_done) {
+          state->finished = true;
+          state->cv.notify_one();
+        }
+      }
+    } else if (type == "updateMessageSendFailed") {
+      int64_t old_id = val.get_int("old_message_id").value_or(0);
+      int64_t new_id = 0;
+      std::string err_msg =
+          val.get_string("error_message").value_or("Send failed");
+      int64_t code = val.get_int("error_code").value_or(0);
+      if (auto msg_obj = val.get_object("message")) {
+        new_id = msg_obj->get_int("id").value_or(0);
+      }
+      std::string err_formatted =
+          std::format("TDLib Error [{}]: {}", code, err_msg);
+      std::scoped_lock lock(state->mutex);
+      if (old_id != 0) {
+        state->failed_ids[old_id] = err_formatted;
+      }
+      if (new_id != 0) {
+        state->failed_ids[new_id] = err_formatted;
+      }
+      state->success = false;
+      state->error = err_formatted;
+      if (!state->pending_ids.empty()) {
+        bool all_done = true;
+        for (int64_t pid : state->pending_ids) {
+          if (!state->succeeded_ids.contains(pid) &&
+              !state->failed_ids.contains(pid)) {
+            all_done = false;
+            break;
+          }
+        }
+        if (all_done) {
+          state->finished = true;
+          state->cv.notify_one();
+        }
+      }
+    }
+  });
+
+  std::string topic_part =
+      (topic_id > 0)
+          ? std::format(
+                R"(, "topic_id": {{"@type": "messageTopicForum", "forum_topic_id": {}}})",
+                topic_id)
+          : R"(, "topic_id": null)";
+
+  std::string msg_ids_str;
+  for (size_t i = 0; i < message_ids.size(); ++i) {
+    if (i > 0) {
+      msg_ids_str += ", ";
+    }
+    msg_ids_str += std::to_string(message_ids[i]);
+  }
+
+  std::string payload = std::format(
+      R"({{
+        "@type": "forwardMessages",
+        "chat_id": {},
+        "from_chat_id": {},
+        "message_ids": [{}],
+        "options": null,
+        "send_copy": {},
+        "remove_caption": {}{}
+      }})",
+      to_chat_id, from_chat_id, msg_ids_str, send_copy ? "true" : "false",
+      remove_caption ? "true" : "false", topic_part);
+
+  auto res = client_->send_request("forwardMessages", payload, timeout_seconds);
+  if (!res) {
+    return std::unexpected(res.error());
+  }
+
+  auto msg_array = res->get_array("messages");
+  if (msg_array.empty()) {
+    return std::unexpected(
+        "No messages could be forwarded (chat or messages may be restricted)");
+  }
+
+  std::vector<int64_t> returned_ids;
+  std::vector<int64_t> pending_to_wait;
+  for (const auto &msg_elem : msg_array) {
+    int64_t mid = msg_elem.get_int("id").value_or(0);
+    if (mid != 0) {
+      returned_ids.push_back(mid);
+      if (msg_elem.get_object("sending_state")) {
+        pending_to_wait.push_back(mid);
+      }
+    }
+  }
+
+  if (returned_ids.empty()) {
+    return std::unexpected(
+        "No messages could be forwarded (chat or messages may be restricted)");
+  }
+
+  if (pending_to_wait.empty()) {
+    return returned_ids;
+  }
+
+  {
+    std::scoped_lock lock(state->mutex);
+    for (int64_t pid : pending_to_wait) {
+      state->pending_ids.insert(pid);
+    }
+    bool all_done = true;
+    for (int64_t pid : state->pending_ids) {
+      if (!state->succeeded_ids.contains(pid) &&
+          !state->failed_ids.contains(pid)) {
+        all_done = false;
+        break;
+      }
+    }
+    if (all_done) {
+      state->finished = true;
+    }
+    if (state->finished) {
+      if (!state->success) {
+        return std::unexpected(state->error);
+      }
+      std::vector<int64_t> final_ids;
+      final_ids.reserve(returned_ids.size());
+      for (int64_t mid : returned_ids) {
+        if (auto it = state->succeeded_ids.find(mid);
+            it != state->succeeded_ids.end()) {
+          final_ids.push_back(it->second);
+        } else {
+          final_ids.push_back(mid);
+        }
+      }
+      return final_ids;
+    }
+  }
+
+  std::unique_lock<std::mutex> lock(state->mutex);
+  bool signaled =
+      state->cv.wait_for(lock, std::chrono::duration<double>(timeout_seconds),
+                         [&] { return state->finished; });
+
+  if (!signaled) {
+    grm::log::warn("Timeout waiting for forward completion, proceeding with "
+                   "returned IDs");
+    return returned_ids;
+  }
+
+  if (!state->success) {
+    return std::unexpected(state->error);
+  }
+
+  std::vector<int64_t> final_ids;
+  final_ids.reserve(returned_ids.size());
+  for (int64_t mid : returned_ids) {
+    if (auto it = state->succeeded_ids.find(mid);
+        it != state->succeeded_ids.end()) {
+      final_ids.push_back(it->second);
+    } else {
+      final_ids.push_back(mid);
+    }
+  }
+  return final_ids;
+}
+
 std::expected<int, std::string> App::run(const std::vector<std::string> &args) {
   if (options_.version) {
     print_version();
@@ -522,6 +736,8 @@ std::expected<int, std::string> App::run(const std::vector<std::string> &args) {
       return cmd_msg_search(sub_opts);
     if (sub == "send")
       return cmd_msg_send(sub_opts);
+    if (sub == "forward")
+      return cmd_msg_forward(sub_opts);
     if (sub == "info")
       return cmd_msg_info(sub_opts);
     if (sub == "edit")

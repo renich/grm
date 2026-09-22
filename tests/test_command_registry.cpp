@@ -43,6 +43,15 @@ int main() {
   TEST_ASSERT(msg_unpin_help.contains("Usage: grm msg unpin"));
   TEST_ASSERT(msg_unpin_help.contains("--all"));
 
+  // Test 3a2: Dedicated subcommand help screen rendering for 'msg forward'
+  std::string msg_forward_help =
+      registry.render_subcommand_help("msg", "forward");
+  TEST_ASSERT(!msg_forward_help.empty());
+  TEST_ASSERT(msg_forward_help.contains("Usage: grm msg forward"));
+  TEST_ASSERT(msg_forward_help.contains("--from"));
+  TEST_ASSERT(msg_forward_help.contains("--copy"));
+  TEST_ASSERT(msg_forward_help.contains("--remove-caption"));
+
   // Test 3b: Dedicated subcommand help screen rendering for 'story ls'
   std::string story_ls_help = registry.render_subcommand_help("story", "ls");
   TEST_ASSERT(!story_ls_help.empty());
@@ -102,6 +111,15 @@ int main() {
   TEST_ASSERT(story_post_json.contains("\"command\":\"story\""));
   TEST_ASSERT(story_post_json.contains("\"subcommand\":\"post\""));
   TEST_ASSERT(story_post_json.contains("\"--privacy\""));
+
+  // Test 8c: JSON subcommand help rendering for 'msg forward'
+  std::string msg_forward_json =
+      registry.render_subcommand_help_json("msg", "forward", false);
+  TEST_ASSERT(!msg_forward_json.empty());
+  TEST_ASSERT(msg_forward_json.contains("\"command\":\"msg\""));
+  TEST_ASSERT(msg_forward_json.contains("\"subcommand\":\"forward\""));
+  TEST_ASSERT(msg_forward_json.contains("\"--from\""));
+  TEST_ASSERT(msg_forward_json.contains("\"--copy\""));
 
   // Test 9: JSON all master help rendering (-H / --help=all)
   std::string all_json_compact = registry.render_all_help_json(false);

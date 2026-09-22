@@ -59,7 +59,7 @@ FreeDesktop & XDG Configuration Standards
 **grm** strictly honors the **FreeDesktop XDG Base Directory Specification** and **FHS 3.0**:
 
 =================================================== ====================================================================
-File / Directory                                    Purpose
+File/Directory                                      Purpose
 =================================================== ====================================================================
 ``~/.config/grm/config.json``                       Primary configuration file containing API credentials (``api_id``, ``api_hash``)
 ``~/.local/lib/grm/tdlib_db/``                      Persistent TDLib session database, encryption keys, and cache
@@ -71,8 +71,8 @@ File / Directory                                    Purpose
 Dependencies
 ------------
 
-User / Build Dependencies
-~~~~~~~~~~~~~~~~~~~~~~~~~
+User/Build Dependencies
+~~~~~~~~~~~~~~~~~~~~~~~
 
 To build and run **grm**, end users need the following C++ libraries and build toolchain:
 
@@ -83,7 +83,7 @@ Dependency              Minimum Version    Purpose
 ``json-c-devel``        ``>= 0.15``        C JSON parser and object serialization engine
 ``cmake``               ``>= 3.25``        Cross-platform build system generator
 ``ninja-build``         ``>= 1.10``        Fast build execution engine
-``gcc-c++`` / ``clang`` ``C++23``          C++23 compiler suite (ISO/IEC 14882:2023)
+``gcc-c++/clang``       ``C++23``          C++23 compiler suite (ISO/IEC 14882:2023)
 ``python3-docutils``    ``>= 0.18``        reStructuredText man page compiler (``rst2man``)
 ======================= ================== =========================================================
 
@@ -92,8 +92,8 @@ Dependency              Minimum Version    Purpose
    **Fedora Package Compatibility & Local Bootstrap**:
    Fedora 44 currently ships ``tdlib-1.8.0``. To build **grm** with full Telegram Stories and Emoji Status capabilities, run ``make tdlib-bootstrap`` to compile and install the latest TDLib release into ``~/.local``. **grm**'s build system prioritizes ``~/.local`` and will automatically and seamlessly fall back to Fedora's system package once the official RPM updates.
 
-Installing User Dependencies (Fedora Linux / RHEL)
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Installing User Dependencies (Fedora Linux/RHEL)
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 .. code-block:: bash
 
@@ -121,8 +121,8 @@ Dependency            Minimum Version    Purpose
 ``rstcheck``          ``>= 6.0``         reStructuredText syntax validator
 ===================== ================== =========================================================
 
-Installing Developer Dependencies (Fedora Linux / RHEL)
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Installing Developer Dependencies (Fedora Linux/RHEL)
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 .. code-block:: bash
 
@@ -154,8 +154,8 @@ Building from Source
    # (Optional for developers) Run linters & static analysis
    make lint
 
-Installing Locally (Non-Root User / No Sudo Required)
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Installing Locally (Non-Root User/No Sudo Required)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 Per **FHS 3.0** and the **XDG Base Directory Specification**, install **grm** into your user profile without root privileges:
 
@@ -234,6 +234,9 @@ Usage Highlights
 
    # Send document attachment with custom caption
    grm msg send -a /var/log/syslog -C "System logs" -t 2 -1003750297693
+
+   # Forward messages across chats or into a forum topic (with optional copy mode)
+   grm msg forward --copy -t 5 -100123456789 -100987654321 42 43
 
    # Export topic message history as JSON for AI LLM context
    grm msg export -f json -o history.json -t 2 -1003750297693

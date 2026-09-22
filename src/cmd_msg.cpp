@@ -85,6 +85,35 @@ CommandSpec get_msg_spec() {
                        {}},
             OptionSpec{"-h", "--help", "", "Show send help message", {}}}},
        SubcommandSpec{
+           "forward",
+           "[-f|--from <chat_id>] [-t|--topic <id>] [-c|--copy] "
+           "[--remove-caption] [<source_chat_id>] <target_chat_id> "
+           "<message_ids...>",
+           "Forward one or more messages to another chat or topic",
+           {OptionSpec{
+                "-f",
+                "--from",
+                "<chat_id>",
+                "Source chat ID (if omitted, first positional arg is used)",
+                {}},
+            OptionSpec{"-t",
+                       "--topic",
+                       "<id>",
+                       "Target forum topic thread ID in destination chat",
+                       {}},
+            OptionSpec{
+                "-c",
+                "--copy",
+                "",
+                "Copy message content without reference to original sender",
+                {}},
+            OptionSpec{"",
+                       "--remove-caption",
+                       "",
+                       "Remove media caption when copying message",
+                       {}},
+            OptionSpec{"-h", "--help", "", "Show forward help message", {}}}},
+       SubcommandSpec{
            "info",
            "<chat_id> <message_id>",
            "View message details and metadata",
@@ -1594,6 +1623,131 @@ App::cmd_msg_unpin(const std::vector<std::string> &args) {
 
   grm::log::info("Message " + std::to_string(message_id) + " in chat " +
                  std::to_string(chat_id) + " unpinned successfully.");
+  return 0;
+}
+
+std::expected<int, std::string>
+App::cmd_msg_forward(const std::vector<std::string> &args) {
+  if (is_help_requested(args)) {
+    print_subcommand_help("msg", "forward");
+    return 0;
+  }
+
+  int64_t from_chat_id = 0;
+  int64_t to_chat_id = 0;
+  int64_t topic_id = 0;
+  bool send_copy = false;
+  bool remove_caption = false;
+  std::vector<int64_t> message_ids;
+  std::vector<int64_t> positional_ids;
+
+  for (size_t i = 0; i < args.size(); ++i) {
+    const auto &arg = args[i];
+    if ((arg == "-t" || arg == "--topic") && i + 1 < args.size()) {
+      if (auto tid = parse_int64(args[++i])) {
+        topic_id = *tid;
+      }
+    } else if (arg.starts_with("--topic=")) {
+      if (auto tid = parse_int64(arg.substr(8))) {
+        topic_id = *tid;
+      }
+    } else if ((arg == "-f" || arg == "--from") && i + 1 < args.size()) {
+      if (auto cid = parse_int64(args[++i])) {
+        from_chat_id = *cid;
+      }
+    } else if (arg.starts_with("--from=")) {
+      if (auto cid = parse_int64(arg.substr(7))) {
+        from_chat_id = *cid;
+      }
+    } else if (arg == "-c" || arg == "--copy") {
+      send_copy = true;
+    } else if (arg == "--remove-caption") {
+      remove_caption = true;
+    } else if (!arg.starts_with("-")) {
+      if (auto val = parse_int64(arg)) {
+        positional_ids.push_back(*val);
+      } else {
+        return std::unexpected("Invalid numerical parameter: " + arg);
+      }
+    }
+  }
+
+  if (from_chat_id != 0) {
+    if (positional_ids.size() < 2) {
+      print_subcommand_help("msg", "forward");
+      return std::unexpected(
+          "Usage: grm msg forward --from <source_chat_id> [-t|--topic <id>] "
+          "[-c|--copy] "
+          "[--remove-caption] <target_chat_id> <message_ids...>");
+    }
+    to_chat_id = positional_ids[0];
+    message_ids.assign(positional_ids.begin() + 1, positional_ids.end());
+  } else {
+    if (positional_ids.size() < 3) {
+      print_subcommand_help("msg", "forward");
+      return std::unexpected("Usage: grm msg forward [--from <source_chat_id>] "
+                             "[-t|--topic <id>] [-c|--copy] "
+                             "[--remove-caption] <source_chat_id> "
+                             "<target_chat_id> <message_ids...>");
+    }
+    from_chat_id = positional_ids[0];
+    to_chat_id = positional_ids[1];
+    message_ids.assign(positional_ids.begin() + 2, positional_ids.end());
+  }
+
+  // Deduplicate and sort in strictly increasing order (TDLib requirement)
+  std::ranges::sort(message_ids);
+  auto [first, last] = std::ranges::unique(message_ids);
+  message_ids.erase(first, last);
+
+  if (auto res = ensure_authenticated(); !res) {
+    return std::unexpected(res.error());
+  }
+
+  ensure_chat_loaded(from_chat_id);
+  ensure_chat_loaded(to_chat_id);
+
+  auto res = forward_messages_and_wait(from_chat_id, to_chat_id, message_ids,
+                                       topic_id, send_copy, remove_caption);
+  if (!res) {
+    return std::unexpected("Failed to forward message(s): " + res.error());
+  }
+
+  if (options_.format == fmt::OutputFormat::Json ||
+      options_.format == fmt::OutputFormat::JsonL) {
+    std::string msg_ids_json;
+    for (size_t i = 0; i < message_ids.size(); ++i) {
+      if (i > 0) {
+        msg_ids_json += ",";
+      }
+      msg_ids_json += std::to_string(message_ids[i]);
+    }
+    std::string fwd_ids_json;
+    for (size_t i = 0; i < res->size(); ++i) {
+      if (i > 0) {
+        fwd_ids_json += ",";
+      }
+      fwd_ids_json += std::to_string((*res)[i]);
+    }
+    std::cout
+        << std::format(
+               R"({{"ok":true,"action":"forward","from_chat_id":{},"to_chat_id":{},"topic_id":{},"source_message_ids":[{}],"forwarded_message_ids":[{}]}})",
+               from_chat_id, to_chat_id, topic_id, msg_ids_json, fwd_ids_json)
+        << "\n";
+  } else {
+    std::string new_ids_str;
+    for (size_t i = 0; i < res->size(); ++i) {
+      if (i > 0) {
+        new_ids_str += ", ";
+      }
+      new_ids_str += std::to_string((*res)[i]);
+    }
+    grm::log::info(std::format("Successfully forwarded {} message(s) from chat "
+                               "{} to chat {} (New ID(s): {}).",
+                               res->size(), from_chat_id, to_chat_id,
+                               new_ids_str));
+  }
+
   return 0;
 }
 

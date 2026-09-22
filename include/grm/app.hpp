@@ -144,6 +144,8 @@ private:
   [[nodiscard]] std::expected<int, std::string>
   cmd_msg_send(const std::vector<std::string> &args);
   [[nodiscard]] std::expected<int, std::string>
+  cmd_msg_forward(const std::vector<std::string> &args);
+  [[nodiscard]] std::expected<int, std::string>
   cmd_msg_info(const std::vector<std::string> &args);
   [[nodiscard]] std::expected<int, std::string>
   cmd_msg_edit(const std::vector<std::string> &args);
@@ -221,6 +223,13 @@ private:
   [[nodiscard]] std::expected<int64_t, std::string>
   send_message_and_wait(const std::string &payload,
                         double timeout_seconds = 15.0);
+  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+  [[nodiscard]] std::expected<std::vector<int64_t>, std::string>
+  forward_messages_and_wait(int64_t from_chat_id, int64_t to_chat_id,
+                            const std::vector<int64_t> &message_ids,
+                            int64_t topic_id = 0, bool send_copy = false,
+                            bool remove_caption = false,
+                            double timeout_seconds = 30.0);
   // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
   [[nodiscard]] std::expected<JsonValue, std::string>
   parse_formatted_text(const std::string &text,

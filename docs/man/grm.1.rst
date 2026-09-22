@@ -210,6 +210,21 @@ grm msg delete [-e] *CHAT_ID* *MESSAGE_IDS...*
    -e, --for-everyone
       Delete messages for all chat participants.
 
+grm msg forward [--from *SOURCE_CHAT_ID*] [-t *TOPIC_ID*] [-c] [--remove-caption] *SOURCE_CHAT_ID* *TARGET_CHAT_ID* *MESSAGE_IDS...*
+   Forward one or more messages to another chat or forum topic. Supports text, photos, videos, documents, audio, and media albums.
+
+   -f, --from *CHAT_ID*
+      Source chat ID (optional when specified as first positional argument).
+
+   -t, --topic *TOPIC_ID*
+      Target forum topic ID in destination chat.
+
+   -c, --copy
+      Send messages as a fresh copy without original forward header attribution.
+
+   --remove-caption
+      Remove media captions from forwarded photos, videos, documents, or audio files.
+
 Supergroup Topic Management
 ---------------------------
 
@@ -328,7 +343,7 @@ grm story ls [-C *CHAT_ID*] [-n *LIMIT*] [-p] [-a] [-A]
       Maximum stories to display (default: 20).
 
    -p, --pinned
-      List stories posted to profile / chat page (profile posts).
+      List stories posted to profile/chat page (profile posts).
 
    -a, --archived
       List archived stories.
@@ -385,7 +400,7 @@ grm story viewers -s *STORY_ID* [-n *LIMIT*] [-q *QUERY*] [-C *CHAT_ID*]
       Target chat or channel ID.
 
 grm story pin -s *STORY_ID* [-C *CHAT_ID*]
-   Pin story to chat page / profile under permanent Posts.
+   Pin story to chat page/profile under permanent Posts.
 
    -s, --story-id *ID*
       Story identifier to pin.
@@ -394,7 +409,7 @@ grm story pin -s *STORY_ID* [-C *CHAT_ID*]
       Target chat or channel ID.
 
 grm story unpin -s *STORY_ID* [-C *CHAT_ID*]
-   Unpin story from chat page / profile.
+   Unpin story from chat page/profile.
 
    -s, --story-id *ID*
       Story identifier to unpin.
@@ -527,14 +542,14 @@ The following feature modules represent the planned functional roadmap for **grm
 
 * ``grm audio send <chat_id> <file_path> [--title "<title>"] [--performer "<performer>"] [--silent]``: Send audio files with metadata (TDLib ``inputMessageAudio``).
 * ``grm audio voice <chat_id> <voice_ogg_path> [--convert] [--silent]``: Send OGG/Opus voice notes (TDLib ``inputMessageVoiceNote``).
-* **SoX / libsox Engine Integration**: Native integration with **libsox** to probe audio metadata, convert audio formats to OGG/Opus voice notes, and calculate exact amplitude waveforms.
+* **SoX/libsox Engine Integration**: Native integration with **libsox** to probe audio metadata, convert audio formats to OGG/Opus voice notes, and calculate exact amplitude waveforms.
 * ``grm audio info <file_path>``: Inspect audio duration, sample rate, channels, and codec via libsox.
 
 7. Attachment Transmission: Inline Media vs. Raw Document
 ---------------------------------------------------------
 
 * **Inline Media (``--photo``, ``--video``, ``--animation``)**: Sent as compressed visual media (TDLib ``inputMessagePhoto``, ``inputMessageVideo``) featuring inline previews and streaming optimization.
-* **Uncompressed Document (``--file`` / ``--doc``)**: Sent as raw binary document attachments (TDLib ``inputMessageDocument``) preserving byte-for-byte fidelity without compression.
+* **Uncompressed Document (``--file``/``--doc``)**: Sent as raw binary document attachments (TDLib ``inputMessageDocument``) preserving byte-for-byte fidelity without compression.
 
 ENVIRONMENT
 ===========

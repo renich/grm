@@ -68,6 +68,40 @@ static std::string build_send_message_reply_payload(int64_t chat_id,
       chat_id, reply_to_id, grm::escape_json_string(text));
 }
 
+static std::string
+build_forward_messages_payload(int64_t to_chat_id, int64_t from_chat_id,
+                               const std::vector<int64_t> &message_ids,
+                               int64_t topic_id = 0, bool send_copy = false,
+                               bool remove_caption = false) {
+  std::string topic_part =
+      (topic_id > 0)
+          ? std::format(
+                R"(, "topic_id": {{"@type": "messageTopicForum", "forum_topic_id": {}}})",
+                topic_id)
+          : R"(, "topic_id": null)";
+
+  std::string msg_ids_str;
+  for (size_t i = 0; i < message_ids.size(); ++i) {
+    if (i > 0) {
+      msg_ids_str += ", ";
+    }
+    msg_ids_str += std::to_string(message_ids[i]);
+  }
+
+  return std::format(
+      R"({{
+        "@type": "forwardMessages",
+        "chat_id": {},
+        "from_chat_id": {},
+        "message_ids": [{}],
+        "options": null,
+        "send_copy": {},
+        "remove_caption": {}{}
+      }})",
+      to_chat_id, from_chat_id, msg_ids_str, send_copy ? "true" : "false",
+      remove_caption ? "true" : "false", topic_part);
+}
+
 } // namespace grm::test
 
 void test_edit_message_payload() {
@@ -97,11 +131,25 @@ void test_send_reply_to_payload() {
   std::cout << "[PASS] test_send_reply_to_payload\n";
 }
 
+void test_forward_messages_payload() {
+  std::string payload = grm::test::build_forward_messages_payload(
+      -1001789902965, -1001234567890, {101, 102}, 5, true, true);
+  check(payload.contains("forwardMessages"), "Type match");
+  check(payload.contains("-1001789902965"), "Chat ID match");
+  check(payload.contains("-1001234567890"), "From Chat ID match");
+  check(payload.contains("101, 102"), "Message IDs match");
+  check(payload.contains("\"send_copy\": true"), "Send copy match");
+  check(payload.contains("\"remove_caption\": true"), "Remove caption match");
+  check(payload.contains("\"forum_topic_id\": 5"), "Forum topic match");
+  std::cout << "[PASS] test_forward_messages_payload\n";
+}
+
 int main() {
   std::cout << "Running Message CRUD unit tests...\n";
   test_edit_message_payload();
   test_delete_messages_payload();
   test_send_reply_to_payload();
+  test_forward_messages_payload();
   std::cout << "All Message CRUD unit tests passed successfully.\n";
   return 0;
 }

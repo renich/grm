@@ -64,6 +64,21 @@ int main() {
   TEST_ASSERT(res6b.has_value());
   TEST_ASSERT(*res6b == 0);
 
+  // Test 6c: Msg forward --help returns 0
+  auto res6c = app.run({"msg", "forward", "--help"});
+  TEST_ASSERT(res6c.has_value());
+  TEST_ASSERT(*res6c == 0);
+
+  // Test 6d: Msg forward missing arguments returns unexpected error
+  auto res6d = app.run({"msg", "forward"});
+  TEST_ASSERT(!res6d.has_value());
+  TEST_ASSERT(res6d.error().contains("Usage: grm msg forward"));
+
+  // Test 6e: Msg forward invalid numerical parameter returns unexpected error
+  auto res6e = app.run({"msg", "forward", "abc", "def"});
+  TEST_ASSERT(!res6e.has_value());
+  TEST_ASSERT(res6e.error().contains("Invalid numerical parameter: abc"));
+
   // Test 7: Topic command with invalid subcommand returns unexpected error
   auto res7 = app.run({"topic", "invalid_subcmd"});
   TEST_ASSERT(!res7.has_value());
