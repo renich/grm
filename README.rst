@@ -51,7 +51,7 @@ Why grm?
 * **Message & Media Forwarding Engine**: Full-fidelity message and album forwarding across chats and forum topics with copy mode and caption removal.
 * **File Upload & Download Engine**: Streamlined document, photo, video, and media extractions with MIME detection and progress tracking.
 * **Shell Tab Auto-Completion**: Context-aware Bash tab completion covering commands, subcommands, flags, and options.
-* **Telegram Rich Text & Emoji Customization**: Telegram Markdown V2 entity formatting, inline message replies (``--reply-to``), and custom Supergroup topic emoji icons.
+* **Telegram Rich Text & Emoji Customization**: Native Telegram Markdown entity formatting, inline message replies (``--reply-to``), and custom Supergroup topic emoji icons.
 * **FreeDesktop & XDG Compliant**: Strictly honors FreeDesktop standards for user binaries, man pages, shell completions, and session state.
 
 FreeDesktop & XDG Configuration Standards
@@ -230,7 +230,7 @@ Usage Highlights
    # Create a supergroup forum topic with a custom emoji icon
    grm topic create -e 5368560552786271734 -1003750297693 "DevOps Operations"
 
-   # Send a message with Telegram Markdown V2 formatting
+   # Send a message with native Telegram Markdown formatting
    grm msg send -t 2 -1003750297693 "Deployment **successful** to production!"
 
    # Send document attachment with custom caption

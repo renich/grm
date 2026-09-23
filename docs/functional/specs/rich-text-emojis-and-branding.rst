@@ -10,10 +10,15 @@ Functional Requirements
 [FUNC-010] Telegram Rich Text Entity Formatting
 ------------------------------------------------
 
-- **Requirement**: ``grm msg send`` must parse user text using TDLib's ``parseTextEntities`` function with ``textParseModeMarkdown`` (version 2) or HTML.
+- **Requirement**: ``grm msg send`` and ``grm msg edit`` must parse user text using TDLib's ``parseMarkdown`` function
+  for human-friendly Telegram Markdown, or ``parseTextEntities`` for HTML.
 - **Behavior**:
 
-  - Text input containing Markdown entities (e.g., ``**bold**``, ``*italic*``, ``code``, ``[text](url)``) is transformed into TDLib ``formattedText`` JSON structure containing an ``entities`` array of ``textEntity`` objects (``textEntityTypeBold``, ``textEntityTypeItalic``, ``textEntityTypeCode``, ``textEntityTypeTextUrl``).
+  - Text input containing Markdown entities (e.g., ``**bold**``, ``__italic__``, ``~~strikethrough~~``, ``||spoiler||``,
+    ``code``, ``[text](url)``) is transformed into TDLib ``formattedText`` JSON structure containing an ``entities``
+    array of ``textEntity`` objects (``textEntityTypeBold``, ``textEntityTypeItalic``, ``textEntityTypeStrikethrough``,
+    ``textEntityTypeSpoiler``, ``textEntityTypeCode``, ``textEntityTypeTextUrl``).
+  - Tolerates unescaped punctuation characters without syntax errors.
   - Preserves raw string fallbacks if entity parsing fails.
 
 [FUNC-011] Supergroup Forum Topic Custom Emoji Icons

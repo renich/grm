@@ -17,7 +17,7 @@ struct StatusListOptions {
 
 struct StatusSetOptions {
   std::string custom_emoji_id;
-  int32_t duration_seconds{0}; // 0 = default / permanent
+  int32_t duration_seconds{0}; // 0 = default/permanent
   int64_t chat_id{0};          // 0 for user, or channel/supergroup ID
 };
 

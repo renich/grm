@@ -121,7 +121,7 @@ int main() {
   TEST_ASSERT(msg_forward_json.contains("\"--from\""));
   TEST_ASSERT(msg_forward_json.contains("\"--copy\""));
 
-  // Test 9: JSON all master help rendering (-H / --help=all)
+  // Test 9: JSON all master help rendering (-H/--help=all)
   std::string all_json_compact = registry.render_all_help_json(false);
   TEST_ASSERT(!all_json_compact.empty());
   TEST_ASSERT(all_json_compact.contains("\"program\":\"grm\""));

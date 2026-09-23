@@ -9,6 +9,32 @@ The format is based on `Keep a Changelog 1.1.0 <https://keepachangelog.com/en/1.
 [Unreleased]
 ============
 
+[0.10.1] — 2026-09-22
+=====================
+
+.. rubric:: Fixed
+
+* Fixed Telegram Markdown entity parsing in ``grm msg send`` and ``grm msg edit`` by switching from ``parseTextEntities``
+  (MarkdownV2) to TDLib's native human-friendly ``parseMarkdown`` (Markdown v3) parser. This properly renders ``**bold**``,
+  ``__italic__``, ``~~strikethrough~~``, ``||spoiler||``, inline/fenced code, and hyperlinks without rejecting unescaped
+  punctuation characters (such as ``.``, ``!``, ``-``, ``(``, ``)``).
+* Remediated unbounded heap memory and callback leak in asynchronous message and story operations by introducing move-only
+  ``CallbackGuard`` RAII subscriptions (``subscribe_update``/``unsubscribe_update``) in ``TdClient``.
+* Fixed chronological message ordering and data loss in ``grm msg ls`` when filtering with ``--since`` by properly retaining
+  the newest messages from the queried time window instead of truncating from the tail.
+* Extended media attachment detection in message inspection to recognize ``messageAnimation``, ``messageVoiceNote``,
+  ``messageVideoNote``, and ``messageSticker``.
+* Implemented missing ``--icon-color`` CLI option parsing with hex and decimal RGB decoding in ``grm topic create``, constructing
+  valid ``forumTopicIcon`` TDLib payloads.
+* Cleaned dead ``-t``/``--topic`` parameter handling and synopsis documentation from ``grm msg info``, ``grm msg edit``,
+  ``grm msg delete``, ``grm msg pin``, and ``grm msg unpin``, aligning with TDLib API contracts.
+* Enforced strict integer validation for reply (``-r``) and topic (``-t``) options in ``grm msg send``, and prevented caption
+  conflicts when dispatching file attachments.
+* Added explicit ``"entities": []`` fallback array to formatted text fallback payloads in message sending and editing routines.
+* Purged duplicate legacy functional specifications (``file-uploads.rst`` and ``forum-topics.rst``) from specification index.
+* Migrated legacy ``assert`` usages to ``TEST_ASSERT`` macro across all test suites and added JSON string escaping edge-case tests.
+* Corrected forward slash whitespace formatting violations across documentation, specifications, and code comments.
+
 [0.10.0] — 2026-09-21
 =====================
 

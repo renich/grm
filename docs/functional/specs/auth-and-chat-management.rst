@@ -24,7 +24,7 @@ The system must support interactive terminal-based authentication:
 ---------------------------------------
 The system must provide full CRUD control over private chats, basic groups, supergroups, and channels:
 
-1. **Create Chat / Group / Channel**:
+1. **Create Chat/Group/Channel**:
 
    - `grm chat create group [--private|--public] "<title>"`: Create a new basic group or supergroup.
    - `grm chat create channel [--private|--public] "<title>" ["<description>"]`: Create a new public or private broadcasting channel.
@@ -41,6 +41,6 @@ The system must provide full CRUD control over private chats, basic groups, supe
    - `grm chat pin <chat_id> <message_id>`: Pin a specific message to top of chat.
    - `grm chat unpin <chat_id> [<message_id>]`: Unpin message or clear all pinned messages.
 
-4. **Delete / Leave Chat**:
+4. **Delete/Leave Chat**:
 
    - `grm chat delete <chat_id>`: Leave basic group/supergroup or delete private chat history.

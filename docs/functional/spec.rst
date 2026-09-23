@@ -7,9 +7,7 @@ grm Functional Specification
 
    specs/auth-and-chat-management
    specs/message-crud-and-export
-   specs/file-uploads
    specs/file-uploads-and-downloads
-   specs/forum-topics
    specs/forum-topics-crud
    specs/rich-text-emojis-and-branding
    specs/chat-folder-management
@@ -34,9 +32,10 @@ Core Functional Requirements
 * **[FUNC-007]**: File & Media Upload Dispatch (Documents, Images, Video, Audio).
 * **[FUNC-008]**: File & Media Attachment Download Engine (Single & Bulk Download per Chat/Topic).
 * **[FUNC-009]**: Supergroup Forum Topics CRUD (Create Topic, Read List/Info, Update Edit/Close/Reopen/Pin, Delete Topic).
-* **[FUNC-010]**: Telegram Rich Text Entity Formatting (Markdown V2 / HTML via TDLib ``parseTextEntities``).
+* **[FUNC-010]**: Telegram Rich Text Entity Formatting (Human-friendly Markdown via TDLib ``parseMarkdown``, HTML/MarkdownV2
+  via ``parseTextEntities``).
 * **[FUNC-011]**: Supergroup Forum Topic Custom Emoji Icons (``-e | --emoji``).
-* **[FUNC-012]**: Project Branding & Visual Logo Assets (Crystal Shard / Facet Visual Identity).
+* **[FUNC-012]**: Project Branding & Visual Logo Assets (Crystal Shard/Facet Visual Identity).
 * **[FUNC-013]**: Chat Folder Management (Create/List/Edit/Delete chat folders and filter chat listings by folder).
 * **[FUNC-014]**: Universal Cross-Domain Search (Unified server-side and local search across chats, messages, and contacts).
 * **[FUNC-015]**: Telegram Stories & Custom Emoji Status Management (Full story lifecycle, interactive sticker overlays, viewers analytics, profile pinning, reactions, privacy management, stealth mode, and custom status badges).

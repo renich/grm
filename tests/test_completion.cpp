@@ -1,5 +1,4 @@
 #include "grm/app.hpp"
-#include <cassert>
 #include <iostream>
 #include <string>
 

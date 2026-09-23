@@ -22,16 +22,16 @@ Functional Requirements
   * Creates a new chat folder with custom title and filter criteria.
   * Options:
 
-    * ``--include-groups`` / ``-g``: Include group chats.
-    * ``--include-channels`` / ``-c``: Include channels.
-    * ``--include-bots`` / ``-b``: Include bots.
-    * ``--include-contacts`` / ``-C``: Include contacts.
-    * ``--include-non-contacts`` / ``-N``: Include non-contacts.
+    * ``--include-groups``/``-g``: Include group chats.
+    * ``--include-channels``/``-c``: Include channels.
+    * ``--include-bots``/``-b``: Include bots.
+    * ``--include-contacts``/``-C``: Include contacts.
+    * ``--include-non-contacts``/``-N``: Include non-contacts.
     * ``--exclude-muted``: Exclude muted chats.
     * ``--exclude-read``: Exclude read chats.
     * ``--exclude-archived``: Exclude archived chats.
-    * ``--include-chats <id...>`` / ``-i <id>``: Include explicit chat IDs.
-    * ``--pinned-chats <id...>`` / ``-p <id>``: Pin explicit chat IDs within folder.
+    * ``--include-chats <id...>``/``-i <id>``: Include explicit chat IDs.
+    * ``--pinned-chats <id...>``/``-p <id>``: Pin explicit chat IDs within folder.
 
 * **[FUNC-013.3] Chat Folder Editing**:
 
@@ -39,11 +39,11 @@ Functional Requirements
   * Modifies an existing chat folder's title, filter criteria, or explicit chat inclusions/exclusions.
   * Options:
 
-    * ``--title <title>`` / ``-t <title>``: Update folder title.
-    * ``--add-chat <id>`` / ``-a <id>``: Add a chat ID to included list.
-    * ``--remove-chat <id>`` / ``-r <id>``: Remove a chat ID from included list.
-    * ``--pin-chat <id>`` / ``-P <id>``: Pin a chat ID in folder.
-    * ``--unpin-chat <id>`` / ``-U <id>``: Unpin a chat ID in folder.
+    * ``--title <title>``/``-t <title>``: Update folder title.
+    * ``--add-chat <id>``/``-a <id>``: Add a chat ID to included list.
+    * ``--remove-chat <id>``/``-r <id>``: Remove a chat ID from included list.
+    * ``--pin-chat <id>``/``-P <id>``: Pin a chat ID in folder.
+    * ``--unpin-chat <id>``/``-U <id>``: Unpin a chat ID in folder.
 
 * **[FUNC-013.4] Chat Folder Deletion**:
 

@@ -18,10 +18,10 @@ Component Architecture
 1. Module Layout
 ----------------
 
-* ``include/grm/cmd_story.hpp`` / ``src/cmd_story.cpp``: Story argument parsing, interactive sticker payload builders, metadata prefetching, and execution handlers.
-* ``include/grm/cmd_status.hpp`` / ``src/cmd_status.cpp``: Emoji status parsing, duration calculation, and execution handlers.
-* ``include/grm/json_utils.hpp`` / ``src/json_utils.cpp``: RAII JSON utility wrappers including ``JsonValue::get_double`` and ``JsonValue::as_double``.
-* ``include/grm/command_registry.hpp`` / ``src/command_registry.cpp``: Self-registering subcommand metadata for global help and autocompletions.
+* ``include/grm/cmd_story.hpp``/``src/cmd_story.cpp``: Story argument parsing, interactive sticker payload builders, metadata prefetching, and execution handlers.
+* ``include/grm/cmd_status.hpp``/``src/cmd_status.cpp``: Emoji status parsing, duration calculation, and execution handlers.
+* ``include/grm/json_utils.hpp``/``src/json_utils.cpp``: RAII JSON utility wrappers including ``JsonValue::get_double`` and ``JsonValue::as_double``.
+* ``include/grm/command_registry.hpp``/``src/command_registry.cpp``: Self-registering subcommand metadata for global help and autocompletions.
 
 2. TDLib JSON Dispatching & Preload Protocols
 ---------------------------------------------
@@ -43,7 +43,7 @@ Component Architecture
 * **Story Deletion**: Dispatches ``deleteStory`` with ``story_poster_chat_id``.
 * **Emoji Status Discovery**: Dispatches ``getDefaultEmojiStatuses``, ``getRecentEmojiStatuses``, and ``getInstalledStickerSets`` (incorporating official sticker packs such as ``Animated Emoji``, ``Emoticon Emoji``, and ``Kawaii Emoji``). Custom emojis in Telegram are vector document objects (TGS Lottie, WebM VP9, or WebP) identified by 64-bit ``document_id`` (TDLib ``custom_emoji_id``) with a Unicode fallback ``alt`` string. Document details are resolved in chunks of 50 via ``getCustomEmojiStickers`` (extracting ``custom_emoji_id`` from ``stickerFullTypeCustomEmoji``) and pack titles via ``getStickerSet``.
 * **Emoji Status Setting**: Dispatches ``setEmojiStatus`` (for user profiles) or ``setChatEmojiStatus`` (for supergroups/channels) with ``emojiStatusTypeCustomEmoji``.
-* **Emoji Status Clearing**: Dispatches ``setEmojiStatus`` / ``setChatEmojiStatus`` with ``null`` status payload.
+* **Emoji Status Clearing**: Dispatches ``setEmojiStatus``/``setChatEmojiStatus`` with ``null`` status payload.
 
 3. Local TDLib Dependency Hierarchy & Fallback
 ----------------------------------------------

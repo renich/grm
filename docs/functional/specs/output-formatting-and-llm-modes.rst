@@ -43,15 +43,15 @@ Output Format Matrix
 --------------------
 
 +-----------------------+-----------------------------+---------------------------------+------------------------+
-| Mode / Flag           | Visual Styling              | Type Labels                     | Target Audience        |
+| Mode/Flag             | Visual Styling              | Type Labels                     | Target Audience        |
 +=======================+=============================+=================================+========================+
 | Default (Interactive) | ANSI Colors & Aligned Grid  | Humanized (e.g. ``Supergroup``) | Human Terminal User    |
 +-----------------------+-----------------------------+---------------------------------+------------------------+
-| ``--format markdown`` | GitHub Markdown Tables      | Humanized                       | LLM Context / Docs     |
+| ``--format markdown`` | GitHub Markdown Tables      | Humanized                       | LLM Context/Docs       |
 +-----------------------+-----------------------------+---------------------------------+------------------------+
 | ``--format json``     | Structured JSON Objects     | Standard JSON Keys              | LLM Pipelines & Scripts|
 +-----------------------+-----------------------------+---------------------------------+------------------------+
-| ``--no-color`` / Pipe | Uncolored Aligned Grid      | Humanized                       | Shell Pipes & Logs     |
+| ``--no-color``/Pipe   | Uncolored Aligned Grid      | Humanized                       | Shell Pipes & Logs     |
 +-----------------------+-----------------------------+---------------------------------+------------------------+
 
 Examples

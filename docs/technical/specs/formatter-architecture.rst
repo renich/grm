@@ -49,10 +49,10 @@ The formatter provides lightweight, zero-allocation ANSI styling helpers:
 - **Reset**: ``\033[0m``
 - **Bold**: ``\033[1m``
 - **Dim**: ``\033[2m``
-- **Cyan** (Chat IDs / Accents): ``\033[36m``
-- **Green** (Titles / Success): ``\033[32m``
-- **Yellow** (Topics / Warnings): ``\033[33m``
-- **Blue** (Info / Badges): ``\033[34m``
+- **Cyan** (Chat IDs/Accents): ``\033[36m``
+- **Green** (Titles/Success): ``\033[32m``
+- **Yellow** (Topics/Warnings): ``\033[33m``
+- **Blue** (Info/Badges): ``\033[34m``
 - **Red** (Errors): ``\033[31m``
 
 Type Humanization Mappings

@@ -619,7 +619,7 @@ App::cmd_status_ls(const std::vector<std::string> &args) {
   } else {
     // Human format
     std::cout << std::format("{:<22} {:<8} {}\n", "EMOJI ID", "EMOJI",
-                             "PACK / TITLE");
+                             "PACK/TITLE");
     std::cout << std::string(65, '-') << "\n";
     for (const auto &d : details) {
       std::cout << std::format(

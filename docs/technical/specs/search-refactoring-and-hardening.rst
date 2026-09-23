@@ -114,7 +114,7 @@ Unresolved Architectural Items & Future Optimization Roadmap
 
 .. note::
 
-   **Status: In Progress / Unresolved**
+   **Status: In Progress/Unresolved**
 
    While initial multi-domain search and offset pagination have been integrated, the search subsystem contains active architectural limitations currently undergoing design review:
 

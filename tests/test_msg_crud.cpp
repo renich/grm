@@ -102,6 +102,19 @@ build_forward_messages_payload(int64_t to_chat_id, int64_t from_chat_id,
       remove_caption ? "true" : "false", topic_part);
 }
 
+static std::string build_parse_markdown_payload(const std::string &text) {
+  return std::format(
+      R"({{
+        "@type": "parseMarkdown",
+        "text": {{
+          "@type": "formattedText",
+          "text": "{}",
+          "entities": []
+        }}
+      }})",
+      grm::escape_json_string(text));
+}
+
 } // namespace grm::test
 
 void test_edit_message_payload() {
@@ -144,12 +157,22 @@ void test_forward_messages_payload() {
   std::cout << "[PASS] test_forward_messages_payload\n";
 }
 
+void test_parse_markdown_payload() {
+  std::string payload =
+      grm::test::build_parse_markdown_payload("Hello **bold** and __italic__!");
+  check(payload.contains("parseMarkdown"), "Type match");
+  check(payload.contains("Hello **bold** and __italic__!"), "Text match");
+  check(payload.contains("\"entities\": []"), "Entities initialized match");
+  std::cout << "[PASS] test_parse_markdown_payload\n";
+}
+
 int main() {
   std::cout << "Running Message CRUD unit tests...\n";
   test_edit_message_payload();
   test_delete_messages_payload();
   test_send_reply_to_payload();
   test_forward_messages_payload();
+  test_parse_markdown_payload();
   std::cout << "All Message CRUD unit tests passed successfully.\n";
   return 0;
 }

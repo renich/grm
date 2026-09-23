@@ -26,7 +26,7 @@ Functional Requirements
   * Interactive suggested reaction button (``-r``, ``--reaction <emoji>``).
 
 * **Privacy Controls**: Supports privacy scope (``--privacy everyone|contacts|close_friends``; default: ``everyone``).
-* **Active Duration**: Configurable story expiration (``--period <6h|12h|24h|48h>``; default: ``24h`` / 86400s).
+* **Active Duration**: Configurable story expiration (``--period <6h|12h|24h|48h>``; default: ``24h``/86400s).
 * **Chat Target**: Supports publishing on behalf of personal user account or specified channel/supergroup (``-C``, ``--chat <id>``).
 * **Pinned State**: Supports keeping the story on the chat profile/page under "Posts" after expiration (``--pinned``).
 * **Content Protection**: Prevents story forwarding and saving (``--protect``).

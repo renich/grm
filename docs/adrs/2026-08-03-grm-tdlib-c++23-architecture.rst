@@ -18,7 +18,7 @@ Rationale
 
 1. **Official Engine**: TDLib is authored and maintained directly by Telegram core developers, guaranteeing 100% MTProto feature coverage and day-zero compatibility with server updates.
 2. **Autonomous Peer Resolution**: TDLib's internal state machine handles peer access hashes, connection pooling, and local encrypted SQLite state automatically, eliminating peer resolution bugs.
-3. **Modern C++ Standards**: Adopting C++23 (via GCC 16 / CMake / Ninja) provides strong type safety (``std::expected``, RAII smart pointers, monadic operations) and high runtime performance.
+3. **Modern C++ Standards**: Adopting C++23 (via GCC 16/CMake/Ninja) provides strong type safety (``std::expected``, RAII smart pointers, monadic operations) and high runtime performance.
 
 Consequences
 ============

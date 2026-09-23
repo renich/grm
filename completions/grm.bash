@@ -70,15 +70,15 @@ _grm_completions() {
       elif [[ "${words[2]}" == "forward" ]]; then
         COMPREPLY=($(compgen -W "-h --help -f --from -t --topic -c --copy --remove-caption" -- "${cur}"))
       elif [[ "${words[2]}" == "info" ]]; then
-        COMPREPLY=($(compgen -W "-h --help -t --topic" -- "${cur}"))
+        COMPREPLY=($(compgen -W "-h --help" -- "${cur}"))
       elif [[ "${words[2]}" == "edit" ]]; then
-        COMPREPLY=($(compgen -W "-h --help -t --topic" -- "${cur}"))
+        COMPREPLY=($(compgen -W "-h --help" -- "${cur}"))
       elif [[ "${words[2]}" == "search" ]]; then
         COMPREPLY=($(compgen -W "-h --help -q --query -t --topic -n --limit" -- "${cur}"))
       elif [[ "${words[2]}" == "export" ]]; then
         COMPREPLY=($(compgen -W "-h --help -f --format -o --output -t --topic -n --limit" -- "${cur}"))
       elif [[ "${words[2]}" == "pin" ]]; then
-        COMPREPLY=($(compgen -W "-h --help -t --topic" -- "${cur}"))
+        COMPREPLY=($(compgen -W "-h --help" -- "${cur}"))
       elif [[ "${words[2]}" == "unpin" ]]; then
         COMPREPLY=($(compgen -W "-h --help -a --all" -- "${cur}"))
       elif [[ "${words[2]}" == "delete" ]]; then

@@ -117,22 +117,12 @@ CommandSpec get_msg_spec() {
            "info",
            "<chat_id> <message_id>",
            "View message details and metadata",
-           {OptionSpec{"-t",
-                       "--topic",
-                       "<id>",
-                       "Target specific forum topic thread ID",
-                       {}},
-            OptionSpec{"-h", "--help", "", "Show info help message", {}}}},
+           {OptionSpec{"-h", "--help", "", "Show info help message", {}}}},
        SubcommandSpec{
            "edit",
-           "[-t|--topic <id>] <chat_id> <message_id> \"<new_text>\"",
+           "<chat_id> <message_id> \"<new_text>\"",
            "Edit previously sent text message content",
-           {OptionSpec{"-t",
-                       "--topic",
-                       "<id>",
-                       "Target specific forum topic thread ID",
-                       {}},
-            OptionSpec{"-h", "--help", "", "Show edit help message", {}}}},
+           {OptionSpec{"-h", "--help", "", "Show edit help message", {}}}},
        SubcommandSpec{
            "search",
            "[-t|--topic <id>] [-q|--query \"<query>\"] [-n|--limit <N>] "
@@ -173,14 +163,9 @@ CommandSpec get_msg_spec() {
             OptionSpec{"-h", "--help", "", "Show export help message", {}}}},
        SubcommandSpec{
            "pin",
-           "[-t|--topic <id>] <chat_id> <message_id>",
-           "Pin message in chat or topic",
-           {OptionSpec{"-t",
-                       "--topic",
-                       "<id>",
-                       "Target specific forum topic thread ID",
-                       {}},
-            OptionSpec{"-h", "--help", "", "Show pin help message", {}}}},
+           "<chat_id> <message_id>",
+           "Pin message in chat",
+           {OptionSpec{"-h", "--help", "", "Show pin help message", {}}}},
        SubcommandSpec{
            "unpin",
            "[-a|--all] <chat_id> [<message_ids...>]",
@@ -713,6 +698,18 @@ App::cmd_msg_ls(const std::vector<std::string> &args) {
           } else if (type_str == "messageAudio") {
             has_attach = true;
             attach_type = "audio";
+          } else if (type_str == "messageAnimation") {
+            has_attach = true;
+            attach_type = "animation";
+          } else if (type_str == "messageVoiceNote") {
+            has_attach = true;
+            attach_type = "voice";
+          } else if (type_str == "messageVideoNote") {
+            has_attach = true;
+            attach_type = "video_note";
+          } else if (type_str == "messageSticker") {
+            has_attach = true;
+            attach_type = "sticker";
           }
         }
         items.push_back(fmt::MessageItem{.id = id,
@@ -745,7 +742,8 @@ App::cmd_msg_ls(const std::vector<std::string> &args) {
   items.erase(last.begin(), items.end());
 
   if (items.size() > target_limit) {
-    items.resize(target_limit);
+    items.erase(items.begin(),
+                items.end() - static_cast<std::ptrdiff_t>(target_limit));
   }
 
   if (opts.reverse_order) {
@@ -1100,21 +1098,31 @@ App::cmd_msg_send(const std::vector<std::string> &args) {
     } else if (arg.starts_with("--caption=")) {
       caption = arg.substr(10);
     } else if ((arg == "-t" || arg == "--topic") && i + 1 < args.size()) {
-      if (auto tid = parse_int64(args[++i])) {
-        message_thread_id = *tid;
+      auto tid = parse_int64(args[++i]);
+      if (!tid) {
+        return std::unexpected("Invalid topic ID: " + args[i]);
       }
+      message_thread_id = *tid;
     } else if (arg.starts_with("--topic=")) {
-      if (auto tid = parse_int64(arg.substr(8))) {
-        message_thread_id = *tid;
+      auto tid = parse_int64(arg.substr(8));
+      if (!tid) {
+        return std::unexpected("Invalid topic ID: " +
+                               std::string(arg.substr(8)));
       }
+      message_thread_id = *tid;
     } else if ((arg == "-r" || arg == "--reply-to") && i + 1 < args.size()) {
-      if (auto rid = parse_int64(args[++i])) {
-        reply_to_message_id = *rid;
+      auto rid = parse_int64(args[++i]);
+      if (!rid) {
+        return std::unexpected("Invalid reply-to message ID: " + args[i]);
       }
+      reply_to_message_id = *rid;
     } else if (arg.starts_with("--reply-to=")) {
-      if (auto rid = parse_int64(arg.substr(11))) {
-        reply_to_message_id = *rid;
+      auto rid = parse_int64(arg.substr(11));
+      if (!rid) {
+        return std::unexpected("Invalid reply-to message ID: " +
+                               std::string(arg.substr(11)));
       }
+      reply_to_message_id = *rid;
     } else if (!chat_id_set && parse_int64(arg).has_value()) {
       chat_id = *parse_int64(arg);
       chat_id_set = true;
@@ -1129,6 +1137,12 @@ App::cmd_msg_send(const std::vector<std::string> &args) {
         "Usage: grm msg send [-a|--attach <file>] [-m|--media] [-C|--caption "
         "\"<text>\"] [-t|--topic <id>] [-r|--reply-to <id>] <chat_id> "
         "[\"<message>\"]");
+  }
+
+  if (!attachments.empty() && !caption.empty() && !message_text.empty() &&
+      caption != message_text) {
+    return std::unexpected("Cannot specify both -C/--caption and trailing "
+                           "message text when sending attachment(s).");
   }
 
   if (caption.empty() && !message_text.empty()) {
@@ -1162,9 +1176,11 @@ App::cmd_msg_send(const std::vector<std::string> &args) {
     }
     auto text_obj = parse_formatted_text(message_text, "markdown");
     std::string text_json =
-        text_obj ? text_obj->to_string()
-                 : std::format(R"({{"@type":"formattedText","text":"{}"}})",
-                               escape_json_string(message_text));
+        text_obj
+            ? text_obj->to_string()
+            : std::format(
+                  R"({{"@type":"formattedText","text":"{}","entities":[]}})",
+                  escape_json_string(message_text));
     const std::string payload = std::format(
         R"({{
           "chat_id": {},
@@ -1215,10 +1231,9 @@ App::cmd_msg_send(const std::vector<std::string> &args) {
 
     std::string thread_part_attachment;
     if (message_thread_id > 0) {
-      thread_part_attachment =
-          std::format(
-              R"(, "topic_id": {{"@type": "messageTopicForum", "forum_topic_id": {}}}, "message_thread_id": {})",
-              message_thread_id, message_thread_id);
+      thread_part_attachment = std::format(
+          R"(, "topic_id": {{"@type": "messageTopicForum", "forum_topic_id": {}}}, "message_thread_id": {})",
+          message_thread_id, message_thread_id);
     }
 
     std::string reply_part_attachment;
@@ -1285,21 +1300,12 @@ App::cmd_msg_info(const std::vector<std::string> &args) {
 
   int64_t chat_id = 0;
   int64_t message_id = 0;
-  [[maybe_unused]] int64_t message_thread_id = 0;
   bool chat_set = false;
   bool msg_set = false;
 
-  for (size_t i = 0; i < args.size(); ++i) {
-    std::string_view arg(args[i]);
-    if ((arg == "-t" || arg == "--topic") && i + 1 < args.size()) {
-      if (auto tid = parse_int64(args[++i])) {
-        message_thread_id = *tid;
-      }
-    } else if (arg.starts_with("--topic=")) {
-      if (auto tid = parse_int64(arg.substr(8))) {
-        message_thread_id = *tid;
-      }
-    } else if (!chat_set && parse_int64(arg).has_value()) {
+  for (const auto &raw_arg : args) {
+    std::string_view arg(raw_arg);
+    if (!chat_set && parse_int64(arg).has_value()) {
       chat_id = *parse_int64(arg);
       chat_set = true;
     } else if (chat_set && !msg_set && parse_int64(arg).has_value()) {
@@ -1310,8 +1316,7 @@ App::cmd_msg_info(const std::vector<std::string> &args) {
 
   if (!chat_set || !msg_set) {
     print_subcommand_help("msg", "info");
-    return std::unexpected(
-        "Usage: grm msg info [-t|--topic <id>] <chat_id> <message_id>");
+    return std::unexpected("Usage: grm msg info <chat_id> <message_id>");
   }
 
   if (auto res = ensure_authenticated(); !res)
@@ -1343,22 +1348,13 @@ App::cmd_msg_edit(const std::vector<std::string> &args) {
 
   int64_t chat_id = 0;
   int64_t message_id = 0;
-  [[maybe_unused]] int64_t message_thread_id = 0;
   std::string new_text;
   bool chat_set = false;
   bool msg_set = false;
 
-  for (size_t i = 0; i < args.size(); ++i) {
-    std::string_view arg(args[i]);
-    if ((arg == "-t" || arg == "--topic") && i + 1 < args.size()) {
-      if (auto tid = parse_int64(args[++i])) {
-        message_thread_id = *tid;
-      }
-    } else if (arg.starts_with("--topic=")) {
-      if (auto tid = parse_int64(arg.substr(8))) {
-        message_thread_id = *tid;
-      }
-    } else if (!chat_set && parse_int64(arg).has_value()) {
+  for (const auto &raw_arg : args) {
+    std::string_view arg(raw_arg);
+    if (!chat_set && parse_int64(arg).has_value()) {
       chat_id = *parse_int64(arg);
       chat_set = true;
     } else if (chat_set && !msg_set && parse_int64(arg).has_value()) {
@@ -1366,13 +1362,13 @@ App::cmd_msg_edit(const std::vector<std::string> &args) {
       msg_set = true;
     } else if (chat_set && msg_set && new_text.empty() &&
                !arg.starts_with("-")) {
-      new_text = arg;
+      new_text = raw_arg;
     }
   }
 
   if (!chat_set || !msg_set || new_text.empty()) {
     print_subcommand_help("msg", "edit");
-    return std::unexpected("Usage: grm msg edit [-t|--topic <id>] <chat_id> "
+    return std::unexpected("Usage: grm msg edit <chat_id> "
                            "<message_id> \"<new_text>\"");
   }
 
@@ -1384,8 +1380,9 @@ App::cmd_msg_edit(const std::vector<std::string> &args) {
   auto text_obj = parse_formatted_text(new_text, "markdown");
   std::string text_json =
       text_obj ? text_obj->to_string()
-               : std::format(R"({{"@type":"formattedText","text":"{}"}})",
-                             escape_json_string(new_text));
+               : std::format(
+                     R"({{"@type":"formattedText","text":"{}","entities":[]}})",
+                     escape_json_string(new_text));
 
   const std::string payload = std::format(
       R"({{
@@ -1423,21 +1420,12 @@ App::cmd_msg_delete(const std::vector<std::string> &args) {
   bool revoke = false;
   int64_t chat_id = 0;
   bool chat_set = false;
-  [[maybe_unused]] int64_t message_thread_id = 0;
   std::vector<int64_t> message_ids;
 
-  for (size_t i = 0; i < args.size(); ++i) {
-    std::string_view arg(args[i]);
+  for (const auto &raw_arg : args) {
+    std::string_view arg(raw_arg);
     if (arg == "--for-everyone" || arg == "-e") {
       revoke = true;
-    } else if ((arg == "-t" || arg == "--topic") && i + 1 < args.size()) {
-      if (auto tid = parse_int64(args[++i])) {
-        message_thread_id = *tid;
-      }
-    } else if (arg.starts_with("--topic=")) {
-      if (auto tid = parse_int64(arg.substr(8))) {
-        message_thread_id = *tid;
-      }
     } else if (!chat_set && parse_int64(arg).has_value()) {
       chat_id = *parse_int64(arg);
       chat_set = true;
@@ -1491,21 +1479,12 @@ App::cmd_msg_pin(const std::vector<std::string> &args) {
 
   int64_t chat_id = 0;
   int64_t message_id = 0;
-  [[maybe_unused]] int64_t message_thread_id = 0;
   bool chat_set = false;
   bool msg_set = false;
 
-  for (size_t i = 0; i < args.size(); ++i) {
-    std::string_view arg(args[i]);
-    if ((arg == "-t" || arg == "--topic") && i + 1 < args.size()) {
-      if (auto tid = parse_int64(args[++i])) {
-        message_thread_id = *tid;
-      }
-    } else if (arg.starts_with("--topic=")) {
-      if (auto tid = parse_int64(arg.substr(8))) {
-        message_thread_id = *tid;
-      }
-    } else if (!chat_set && parse_int64(arg).has_value()) {
+  for (const auto &raw_arg : args) {
+    std::string_view arg(raw_arg);
+    if (!chat_set && parse_int64(arg).has_value()) {
       chat_id = *parse_int64(arg);
       chat_set = true;
     } else if (chat_set && !msg_set && parse_int64(arg).has_value()) {
@@ -1516,8 +1495,7 @@ App::cmd_msg_pin(const std::vector<std::string> &args) {
 
   if (!chat_set || !msg_set) {
     print_subcommand_help("msg", "pin");
-    return std::unexpected(
-        "Usage: grm msg pin [-t|--topic <id>] <chat_id> <message_id>");
+    return std::unexpected("Usage: grm msg pin <chat_id> <message_id>");
   }
 
   if (auto res = ensure_authenticated(); !res)
@@ -1553,7 +1531,7 @@ App::cmd_msg_unpin(const std::vector<std::string> &args) {
 
   if (args.empty()) {
     print_subcommand_help("msg", "unpin");
-    return std::unexpected("Usage: grm msg unpin [-a|--all] [-t|--topic <id>] "
+    return std::unexpected("Usage: grm msg unpin [-a|--all] "
                            "<chat_id> [<message_id>]");
   }
 
@@ -1562,20 +1540,11 @@ App::cmd_msg_unpin(const std::vector<std::string> &args) {
   bool chat_set = false;
   int64_t message_id = 0;
   bool msg_set = false;
-  [[maybe_unused]] int64_t message_thread_id = 0;
 
-  for (size_t i = 0; i < args.size(); ++i) {
-    std::string_view arg(args[i]);
+  for (const auto &raw_arg : args) {
+    std::string_view arg(raw_arg);
     if (arg == "-a" || arg == "--all") {
       unpin_all = true;
-    } else if ((arg == "-t" || arg == "--topic") && i + 1 < args.size()) {
-      if (auto tid = parse_int64(args[++i])) {
-        message_thread_id = *tid;
-      }
-    } else if (arg.starts_with("--topic=")) {
-      if (auto tid = parse_int64(arg.substr(8))) {
-        message_thread_id = *tid;
-      }
     } else if (!chat_set && parse_int64(arg).has_value()) {
       chat_id = *parse_int64(arg);
       chat_set = true;
@@ -1587,7 +1556,7 @@ App::cmd_msg_unpin(const std::vector<std::string> &args) {
 
   if (!chat_set) {
     print_subcommand_help("msg", "unpin");
-    return std::unexpected("Usage: grm msg unpin [-a|--all] [-t|--topic <id>] "
+    return std::unexpected("Usage: grm msg unpin [-a|--all] "
                            "<chat_id> [<message_id>]");
   }
 
@@ -1735,7 +1704,8 @@ App::cmd_msg_forward(const std::vector<std::string> &args) {
     }
     std::cout
         << std::format(
-               R"({{"ok":true,"action":"forward","from_chat_id":{},"to_chat_id":{},"topic_id":{},"source_message_ids":[{}],"forwarded_message_ids":[{}]}})",
+               R"({{"ok":true,"action":"forward","from_chat_id":{},"to_chat_id":{},)"
+               R"("topic_id":{},"source_message_ids":[{}],"forwarded_message_ids":[{}]}})",
                from_chat_id, to_chat_id, topic_id, msg_ids_json, fwd_ids_json)
         << "\n";
   } else {

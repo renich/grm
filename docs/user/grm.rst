@@ -201,7 +201,8 @@ grm msg search [-q|--query "<query>"] [-n|--limit <N>] [-t|--topic <id>] [-S|--s
       Filter messages by sender username, display name, or handle (case-insensitive substring or regex).
 
 grm msg send [-a|--attach <file>] [-m|--media] [-C|--caption "<text>"] [-t|--topic <id>] <chat_id> ["<message>"]
-   Send a text message, document, or media file attachment. Supports Telegram Rich Text Markdown V2 formatting.
+   Send a text message, document, or media file attachment. Supports native Telegram Markdown formatting
+   (``**bold**``, ``__italic__``, ``~~strike~~``, ``||spoiler||``, inline/fenced code, links).
 
    -a, --attach <file>
       Path to local file attachment (repeatable).
@@ -218,7 +219,7 @@ grm msg send [-a|--attach <file>] [-m|--media] [-C|--caption "<text>"] [-t|--top
 grm msg info <chat_id> <message_id>
    View detailed message JSON metadata.
 
-grm msg edit [-t|--topic <id>] <chat_id> <message_id> "<new_text>"
+grm msg edit <chat_id> <message_id> "<new_text>"
    Edit sent text message content.
 
 grm msg delete [--for-everyone] <chat_id> <message_ids...>

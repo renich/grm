@@ -32,6 +32,7 @@ make containers-build   # Build rootless Podman image
   (`-Wall -Wextra -Wpedantic -Wconversion -Wshadow -Werror`).
 - **Standard Idioms**: Prefer `std::ranges` (`sort`, `reverse`, `unique`, `find`), `std::string::contains`, `std::scoped_lock`,
   and allocation-free `std::from_chars`. Wrap process-level mutexes in Meyer singletons (`json_c_mutex()`).
+  When truncating ascending time-sorted collections, erase from front (`erase(begin(), end() - N)`) to keep newest items.
 - **Resilient Test Assertions**: Standard `<cassert>` expands to `((void)0)` under `-DNDEBUG` in Release mode, triggering
   `bugprone-unused-local-non-trivial-variable`. Always use `TEST_ASSERT` macro across test suites.
 - **Widening Casts**: Cast operands before arithmetic: `static_cast<size_t>(limit) * 3`, never `static_cast<size_t>(limit * 3)`.
@@ -43,6 +44,15 @@ make containers-build   # Build rootless Podman image
   - `forwardMessages`: requires message IDs strictly sorted in ascending order and deduplicated.
   - Asynchronous Send Tracking: always await `updateMessageSendSucceeded`/`updateMessageSendFailed` via condition variable before
     process exit.
+  - Update Subscriptions: Never use permanent `on_update` callbacks for ephemeral waits; use `subscribe_update` returning
+    an RAII `CallbackGuard` (or explicit `unsubscribe_update`) to eliminate callback and memory leaks.
+  - Forum Topic Schemas: `createForumTopic` takes `icon: forumTopicIcon` (`color: int32`, `custom_emoji_id: int64`),
+    whereas `editForumTopic` takes `edit_icon_custom_emoji: bool` and `icon_custom_emoji_id: int64`.
+  - Text Entity Parsing: `parseMarkdown` is the native client-side human-friendly parser (Markdown v3) matching Telegram
+    Desktop/Mobile (`**bold**`, `__italic__`, `~~strike~~`, `||spoiler||`, `code`, `[links](url)`) which never fails on unescaped
+    punctuation. In contrast, `parseTextEntities` with `textParseModeMarkdown` (version 2) is Bot API MarkdownV2, which rejects
+    any unescaped punctuation character (`.`, `!`, `-`, `(`, `)`) with error 400. Client-facing message posting must use
+    `parseMarkdown`.
 - **Memory Safety & Concurrency**: Clean under ASan/UBSan and TSan. Zero leaks and strict thread safety.
 - **Line Length**: Max 132 chars (`Layout/LineLength: MaxLength: 132` in doc/code standards).
 - **Containers & Scripts**: Podman only (rootless) with systemd Quadlets. Mandatory `.bash` extension with `set -euo pipefail`

@@ -10,7 +10,7 @@ metadata:
 
 # Telegram Manager CLI (`grm`) Standards & Reference
 
-`grm` (Group & Telegram Manager CLI) is a high-performance, asynchronous CLI client for Telegram built in C++23 powered directly by Telegram's official **TDLib** (`libtdjson`) engine (TDLib 1.8.67/MTProto Layer 228). It replaces older wrappers (such as `tgcli`) by providing native protocol fidelity, eliminating access hash resolution bugs, supporting rich Telegram Markdown V2 formatting, Supergroup forum topics, story lifecycle management, custom emoji statuses, chat folders, and deep cross-domain search.
+`grm` (Group & Telegram Manager CLI) is a high-performance, asynchronous CLI client for Telegram built in C++23 powered directly by Telegram's official **TDLib** (`libtdjson`) engine (TDLib 1.8.67/MTProto Layer 228). It replaces older wrappers (such as `tgcli`) by providing native protocol fidelity, eliminating access hash resolution bugs, supporting native Telegram Markdown formatting, Supergroup forum topics, story lifecycle management, custom emoji statuses, chat folders, and deep cross-domain search.
 
 ---
 
@@ -61,8 +61,8 @@ metadata:
    - Supergroups and Channels always carry negative 64-bit IDs, usually prefixed with `-100` (e.g. `-1002312480906`). **Always preserve the leading minus sign**.
    - Basic groups carry negative IDs without the `-100` prefix (e.g. `-456789012`).
    - Private user chats carry positive integers (e.g. `123456789`).
-4. **Rich Text & Markdown V2 Parsing**:
-   Text passed to `grm msg send` and story captions supports Telegram Markdown V2 formatting (`**bold**`, `__italic__`, `[link](https://...)`, ````code````). If Markdown syntax is invalid or fails parsing, `grm` falls back cleanly to plain text.
+4. **Rich Text & Markdown Parsing**:
+   Text passed to `grm msg send`, `grm msg edit`, and story captions supports native Telegram Markdown formatting (`**bold**`, `__italic__`, `~~strikethrough~~`, `||spoiler||`, `[link](https://...)`, ```code```, ```` ```language\npre\n``` ````). Markdown formatting is parsed using TDLib's native human-friendly parser, tolerating unescaped punctuation without errors and falling back cleanly to plain text if needed.
 5. **Reporting on Rénich's Behalf (Communication Directives)**:
    When sending messages, broadcasting updates, or posting to channels/groups (such as `NorTK`, `EVALinux`, etc.) on Rénich's behalf:
    - **Identity Statement**: Explicitly declare reporting on behalf of Rénich (e.g. *"De parte de Rénich..."*).
@@ -178,7 +178,7 @@ grm msg ls --since "1 day ago" -1002312480906
 # Reverse chronological order (newest first)
 grm msg ls -r -n 10 -1002312480906
 
-# Send a plain or Markdown V2 text message
+# Send a plain or native Telegram Markdown text message
 grm msg send -1002312480906 "Deploy completed **successfully** to production!"
 
 # Send message to a specific forum topic thread

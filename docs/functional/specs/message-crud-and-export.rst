@@ -27,7 +27,7 @@ The system must support full CRUD management for messages in chats and forum top
 
 3. **Update/Edit Message**:
 
-   - `grm msg edit [-t|--topic <id>] <chat_id> <message_id> "<new_text>"`: Edit existing text content of an sent message.
+   - `grm msg edit <chat_id> <message_id> "<new_text>"`: Edit existing text content of a sent message.
 
 4. **Delete Message**:
 

@@ -28,7 +28,8 @@ CommandSpec get_topic_spec() {
                 "-h", "--help", "", "Show topic list help message", {}}}},
        SubcommandSpec{
            "create",
-           "[-e|--emoji <id>] <supergroup_id> \"<name>\"",
+           "[-e|--emoji <id>] [--icon-color <color>] <supergroup_id> "
+           "\"<name>\"",
            "Create a new forum topic in supergroup",
            {OptionSpec{
                 "-e", "--emoji", "<id>", "Custom Telegram emoji icon ID", {}},
@@ -87,6 +88,26 @@ static std::expected<int64_t, std::string> parse_int64(std::string_view str) {
   auto [ptr, ec] = std::from_chars(str.data(), str.data() + str.size(), val);
   if (ec != std::errc{} || ptr != str.data() + str.size()) {
     return std::unexpected("Invalid integer: " + std::string(str));
+  }
+  return val;
+}
+
+static std::expected<int32_t, std::string> parse_color(std::string_view str) {
+  int32_t val = 0;
+  if (str.starts_with("0x") || str.starts_with("0X")) {
+    str.remove_prefix(2);
+    auto [ptr, ec] =
+        std::from_chars(str.data(), str.data() + str.size(), val, 16);
+    if (ec != std::errc{} || ptr != str.data() + str.size()) {
+      return std::unexpected("Invalid hex color parameter: 0x" +
+                             std::string(str));
+    }
+  } else {
+    auto [ptr, ec] =
+        std::from_chars(str.data(), str.data() + str.size(), val, 10);
+    if (ec != std::errc{} || ptr != str.data() + str.size()) {
+      return std::unexpected("Invalid color parameter: " + std::string(str));
+    }
   }
   return val;
 }
@@ -232,12 +253,37 @@ App::cmd_topic_create(const std::vector<std::string> &args) {
     return 0;
   }
 
-  std::string icon_emoji_id = "0";
+  int64_t icon_emoji_id = 0;
+  int32_t icon_color = 0x6FB9F0; // Default Telegram topic blue
   std::vector<std::string> positional;
   for (size_t i = 0; i < args.size(); ++i) {
-    if ((args[i] == "-e" || args[i] == "--emoji" || args[i] == "--icon") &&
+    std::string_view arg(args[i]);
+    if ((arg == "-e" || arg == "--emoji" || arg == "--icon") &&
         i + 1 < args.size()) {
-      icon_emoji_id = args[++i];
+      auto eid = parse_int64(args[++i]);
+      if (!eid) {
+        return std::unexpected("Invalid emoji ID: " + args[i]);
+      }
+      icon_emoji_id = *eid;
+    } else if (arg.starts_with("--emoji=")) {
+      auto eid = parse_int64(arg.substr(8));
+      if (!eid) {
+        return std::unexpected("Invalid emoji ID: " +
+                               std::string(arg.substr(8)));
+      }
+      icon_emoji_id = *eid;
+    } else if (arg == "--icon-color" && i + 1 < args.size()) {
+      auto col = parse_color(args[++i]);
+      if (!col) {
+        return std::unexpected(col.error());
+      }
+      icon_color = *col;
+    } else if (arg.starts_with("--icon-color=")) {
+      auto col = parse_color(arg.substr(13));
+      if (!col) {
+        return std::unexpected(col.error());
+      }
+      icon_color = *col;
     } else {
       positional.push_back(args[i]);
     }
@@ -246,7 +292,7 @@ App::cmd_topic_create(const std::vector<std::string> &args) {
   if (positional.size() < 2) {
     print_subcommand_help("topic", "create");
     return std::unexpected(
-        "Usage: grm topic create [-e|--emoji <custom_emoji_id>] "
+        "Usage: grm topic create [-e|--emoji <id>] [--icon-color <color>] "
         "<supergroup_id> \"<topic_name>\"");
   }
 
@@ -263,9 +309,14 @@ App::cmd_topic_create(const std::vector<std::string> &args) {
       R"({{
         "chat_id": {},
         "name": "{}",
-        "icon_custom_emoji_id": "{}"
+        "is_name_implicit": false,
+        "icon": {{
+          "@type": "forumTopicIcon",
+          "color": {},
+          "custom_emoji_id": {}
+        }}
       }})",
-      *cid_res, escape_json_string(name), icon_emoji_id);
+      *cid_res, escape_json_string(name), icon_color, icon_emoji_id);
 
   auto res = client_->send_request("createForumTopic", payload, 10.0);
   if (!res) {

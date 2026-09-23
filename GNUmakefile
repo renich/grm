@@ -15,7 +15,7 @@ MANDIR = $(DATAROOTDIR)/man
 MAN1DIR = $(MANDIR)/man1
 BASH_COMPLETION_DIR = $(DATAROOTDIR)/bash-completion/completions
 DESTDIR ?=
-VERSION ?= 0.10.0
+VERSION ?= 0.10.1
 
 # Build Toolchain & Directories
 BUILD_DIR := build

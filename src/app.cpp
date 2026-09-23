@@ -310,7 +310,7 @@ App::send_message_and_wait(const std::string &payload, double timeout_seconds) {
 
   auto state = std::make_shared<SendResult>();
 
-  client_->on_update([state](const JsonValue &val) {
+  auto update_guard = client_->subscribe_update([state](const JsonValue &val) {
     auto type = val.get_type().value_or("");
     if (type == "updateMessageSendSucceeded") {
       int64_t old_id = val.get_int("old_message_id").value_or(0);
@@ -438,7 +438,7 @@ App::forward_messages_and_wait(int64_t from_chat_id, int64_t to_chat_id,
 
   auto state = std::make_shared<ForwardResult>();
 
-  client_->on_update([state](const JsonValue &val) {
+  auto update_guard = client_->subscribe_update([state](const JsonValue &val) {
     auto type = val.get_type().value_or("");
     if (type == "updateMessageSendSucceeded") {
       int64_t old_id = val.get_int("old_message_id").value_or(0);
@@ -825,40 +825,78 @@ std::expected<int, std::string> App::run(const std::vector<std::string> &args) {
 std::expected<JsonValue, std::string>
 App::parse_formatted_text(const std::string &text, const std::string &mode) {
   // NOLINTEND(bugprone-easily-swappable-parameters)
-  if (text.empty()) {
-    std::string empty_payload =
-        R"({"@type": "formattedText", "text": "", "entities": []})";
-    return *JsonValue::parse(empty_payload);
+  const std::string plain_payload = std::format(
+      R"({{
+        "@type": "formattedText",
+        "text": "{}",
+        "entities": []
+      }})",
+      escape_json_string(text));
+
+  if (text.empty() || !client_) {
+    return JsonValue::parse(plain_payload);
   }
 
-  std::string parse_mode_type = "textParseModeMarkdown";
   if (mode == "html" || mode == "HTML") {
-    parse_mode_type = "textParseModeHTML";
+    const std::string payload = std::format(
+        R"({{
+          "@type": "parseTextEntities",
+          "text": "{}",
+          "parse_mode": {{
+            "@type": "textParseModeHTML"
+          }}
+        }})",
+        escape_json_string(text));
+
+    auto res = client_->send_request("parseTextEntities", payload, 5.0);
+    if (!res) {
+      grm::log::debug("parseTextEntities HTML failed: " + res.error() +
+                      ", falling back to plain formattedText");
+      return JsonValue::parse(plain_payload);
+    }
+    return *res;
   }
 
+  if (mode == "markdownv2" || mode == "markdown_v2" || mode == "MarkdownV2") {
+    const std::string payload = std::format(
+        R"({{
+          "@type": "parseTextEntities",
+          "text": "{}",
+          "parse_mode": {{
+            "@type": "textParseModeMarkdown",
+            "version": 2
+          }}
+        }})",
+        escape_json_string(text));
+
+    auto res = client_->send_request("parseTextEntities", payload, 5.0);
+    if (!res) {
+      grm::log::debug("parseTextEntities markdownv2 failed: " + res.error() +
+                      ", falling back to plain formattedText");
+      return JsonValue::parse(plain_payload);
+    }
+    return *res;
+  }
+
+  // Default: Human-friendly Markdown (v3) matching Telegram Desktop/Mobile
+  // clients. Tolerates unescaped punctuation and parses **bold**, __italic__,
+  // ~~strike~~, ||spoiler||, `code`, and URLs.
   const std::string payload = std::format(
       R"({{
-        "@type": "parseTextEntities",
-        "text": "{}",
-        "parse_mode": {{
-          "@type": "{}",
-          "version": 2
-        }}
-      }})",
-      escape_json_string(text), parse_mode_type);
-
-  auto res = client_->send_request("parseTextEntities", payload, 5.0);
-  if (!res) {
-    grm::log::debug("parseTextEntities failed: " + res.error() +
-                    ", falling back to plain formattedText");
-    const std::string plain_payload = std::format(
-        R"({{
+        "@type": "parseMarkdown",
+        "text": {{
           "@type": "formattedText",
           "text": "{}",
           "entities": []
-        }})",
-        escape_json_string(text));
-    return *JsonValue::parse(plain_payload);
+        }}
+      }})",
+      escape_json_string(text));
+
+  auto res = client_->send_request("parseMarkdown", payload, 5.0);
+  if (!res) {
+    grm::log::debug("parseMarkdown failed: " + res.error() +
+                    ", falling back to plain formattedText");
+    return JsonValue::parse(plain_payload);
   }
 
   return *res;

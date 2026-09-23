@@ -23,7 +23,7 @@ Requirements
 
 * **Human TTY View**: Formats search results in clear tables with term highlighting where appropriate.
 * **Markdown View**: Generates AI-parseable GitHub Flavored Markdown tables.
-* **JSON / JSONL View**: Programmatic JSON objects with ISO-8601 timestamps and count metadata.
+* **JSON/JSONL View**: Programmatic JSON objects with ISO-8601 timestamps and count metadata.
 
 3. Options & Limits
 -------------------
@@ -33,11 +33,11 @@ Requirements
 * `-c, --chat <chat_id>`: Restricts message search to a specific chat.
 * `-v, --verbose`: Includes extended metadata (e.g., chat IDs, message IDs, user handles).
 
-Specification Status: In Progress / Unresolved
+Specification Status: In Progress/Unresolved
 ==============================================
 
 .. note::
 
-   **Status: In Progress / Unresolved**
+   **Status: In Progress/Unresolved**
 
    This specification remains active and unclosed. While initial candidate gathering, multi-domain search, and offset pagination have been implemented, performance optimization (Asynchronous Parallel RPC Gathering) and output streaming (Progressive Output Streaming) remain active open items. The spec MUST NOT be marked fully complete until sub-second time-to-first-result and explosive result volume (100+ public chats) are achieved.

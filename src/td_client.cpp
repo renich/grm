@@ -88,16 +88,33 @@ std::string TdClient::generate_extra_id() {
   return "req_" + std::to_string(count);
 }
 
+TdClient::CallbackGuard::~CallbackGuard() { reset(); }
+
+void TdClient::CallbackGuard::reset() {
+  if (client_ && id_ != 0) {
+    client_->unsubscribe_update(id_);
+    client_ = nullptr;
+    id_ = 0;
+  }
+}
+
 void TdClient::send_async(const std::string &type,
                           std::string_view payload_json) const {
   if (client_id_ < 0)
     return;
 
-  json_object *raw_obj = json_tokener_parse(std::string(payload_json).c_str());
-  if (!raw_obj || !json_object_is_type(raw_obj, json_type_object)) {
-    if (raw_obj)
-      json_c_put(raw_obj);
+  json_object *raw_obj = nullptr;
+  if (payload_json.empty() || payload_json == "{}") {
     raw_obj = json_object_new_object();
+  } else {
+    raw_obj = json_tokener_parse(std::string(payload_json).c_str());
+    if (!raw_obj || !json_object_is_type(raw_obj, json_type_object)) {
+      if (raw_obj)
+        json_c_put(raw_obj);
+      grm::log::error(std::format(
+          "Failed to parse JSON payload for async request '{}'", type));
+      return;
+    }
   }
 
   json_object_object_add(raw_obj, "@type",
@@ -125,11 +142,21 @@ TdClient::send_request(const std::string &type, std::string_view payload_json,
     fut = pending_promises_[extra_id].get_future();
   }
 
-  json_object *raw_obj = json_tokener_parse(std::string(payload_json).c_str());
-  if (!raw_obj || !json_object_is_type(raw_obj, json_type_object)) {
-    if (raw_obj)
-      json_c_put(raw_obj);
+  json_object *raw_obj = nullptr;
+  if (payload_json.empty() || payload_json == "{}") {
     raw_obj = json_object_new_object();
+  } else {
+    raw_obj = json_tokener_parse(std::string(payload_json).c_str());
+    if (!raw_obj || !json_object_is_type(raw_obj, json_type_object)) {
+      if (raw_obj)
+        json_c_put(raw_obj);
+      {
+        std::scoped_lock lock(promises_mutex_);
+        pending_promises_.erase(extra_id);
+      }
+      return std::unexpected(
+          std::format("Failed to parse JSON payload for request '{}'", type));
+    }
   }
 
   json_object_object_add(raw_obj, "@type",
@@ -167,9 +194,20 @@ TdClient::send_request(const std::string &type, std::string_view payload_json,
   }
 }
 
-void TdClient::on_update(UpdateCallback callback) {
+TdClient::CallbackGuard TdClient::subscribe_update(UpdateCallback callback) {
   std::scoped_lock lock(callback_mutex_);
-  callbacks_.push_back(std::move(callback));
+  uint64_t id = next_callback_id_++;
+  callbacks_[id] = std::move(callback);
+  return {this, id};
+}
+
+void TdClient::unsubscribe_update(uint64_t id) {
+  std::scoped_lock lock(callback_mutex_);
+  callbacks_.erase(id);
+}
+
+void TdClient::on_update(UpdateCallback callback) {
+  subscribe_update(std::move(callback)).release();
 }
 
 void TdClient::receiver_loop() {
@@ -228,7 +266,10 @@ void TdClient::handle_incoming(const JsonValue &value) {
   std::vector<UpdateCallback> callbacks_copy;
   {
     std::scoped_lock lock(callback_mutex_);
-    callbacks_copy = callbacks_;
+    callbacks_copy.reserve(callbacks_.size());
+    for (const auto &[id, cb] : callbacks_) {
+      callbacks_copy.push_back(cb);
+    }
   }
 
   for (const auto &cb : callbacks_copy) {

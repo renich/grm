@@ -195,7 +195,7 @@ void Formatter::print_chats(const std::vector<ChatItem> &chats,
     return;
   }
 
-  // Human / Plain mode
+  // Human/Plain mode
   if (verbose) {
     if (use_color) {
       out << std::format("{}{:<20} {:<15} {:<30} {:<8} {}{}\n", COLOR_BOLD,
@@ -299,7 +299,7 @@ void Formatter::print_topics(const std::vector<TopicItem> &topics,
     return;
   }
 
-  // Human / Plain mode
+  // Human/Plain mode
   if (verbose) {
     if (use_color) {
       out << std::format("{}{:<15} {:<30} {:<15} {}{}\n", COLOR_BOLD,
@@ -411,7 +411,8 @@ void Formatter::print_messages(const std::vector<MessageItem> &messages,
   if (fmt == OutputFormat::JsonL) {
     for (const auto &m : messages) {
       out << std::format(
-          R"({{"id":{},"chat_id":{},"date":{},"date_iso":"{}","sender":"{}","text":"{}","has_attachment":{},"attachment_type":"{}"}})"
+          R"({{"id":{},"chat_id":{},"date":{},"date_iso":"{}","sender":"{}",)"
+          R"("text":"{}","has_attachment":{},"attachment_type":"{}"}})"
           "\n",
           m.id, m.chat_id, m.date, format_iso8601(m.date),
           escape_json_string(m.sender), escape_json_string(m.text),
@@ -432,7 +433,7 @@ void Formatter::print_messages(const std::vector<MessageItem> &messages,
     return;
   }
 
-  // Human / Plain mode
+  // Human/Plain mode
   for (const auto &m : messages) {
     auto lines = split_lines(m.text);
     if (lines.empty()) {
@@ -568,7 +569,7 @@ void Formatter::print_folders(const std::vector<ChatFolderSummary> &folders,
       cats = "[Custom]";
 
     std::string counts =
-        std::format("{} pinned / {} incl", f.pinned_chat_ids.size(),
+        std::format("{} pinned/{} incl", f.pinned_chat_ids.size(),
                     f.included_chat_ids.size());
 
     if (use_color) {

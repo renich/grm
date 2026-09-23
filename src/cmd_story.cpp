@@ -64,7 +64,7 @@ CommandSpec get_story_spec() {
             OptionSpec{"",
                        "--pinned",
                        "",
-                       "Post story to chat page / profile after expiration",
+                       "Post story to chat page/profile after expiration",
                        {}},
             OptionSpec{"",
                        "--protect",
@@ -166,7 +166,7 @@ CommandSpec get_story_spec() {
        SubcommandSpec{
            "pin",
            "-s|--story-id <id> [-C|--chat <id>]",
-           "Pin story to profile / chat page under permanent Posts",
+           "Pin story to profile/chat page under permanent Posts",
            {OptionSpec{
                 "-s", "--story-id", "<id>", "Story identifier to pin", {}},
             OptionSpec{"-C",
@@ -178,7 +178,7 @@ CommandSpec get_story_spec() {
        SubcommandSpec{
            "unpin",
            "-s|--story-id <id> [-C|--chat <id>]",
-           "Unpin story from profile / chat page",
+           "Unpin story from profile/chat page",
            {OptionSpec{
                 "-s", "--story-id", "<id>", "Story identifier to unpin", {}},
             OptionSpec{"-C",
@@ -243,7 +243,7 @@ CommandSpec get_story_spec() {
             OptionSpec{"-p",
                        "--pinned",
                        "",
-                       "List stories posted to profile / chat page",
+                       "List stories posted to profile/chat page",
                        {}},
             OptionSpec{"-a", "--archived", "", "List archived stories", {}},
             OptionSpec{"-A",
@@ -1217,13 +1217,15 @@ std::string build_post_story_json(const StoryPostOptions &opts,
     std::filesystem::path p(opts.photo_path);
     std::string abs_path = std::filesystem::absolute(p).string();
     content_json = std::format(
-        R"({{"@type":"inputStoryContentPhoto","photo":{{"@type":"inputFileLocal","path":"{}"}},"added_sticker_file_ids":[],"is_animation":false}})",
+        R"({{"@type":"inputStoryContentPhoto","photo":{{"@type":"inputFileLocal","path":"{}"}},)"
+        R"("added_sticker_file_ids":[],"is_animation":false}})",
         escape_json_string(abs_path));
   } else {
     std::filesystem::path p(opts.video_path);
     std::string abs_path = std::filesystem::absolute(p).string();
     content_json = std::format(
-        R"({{"@type":"inputStoryContentVideo","video":{{"@type":"inputFileLocal","path":"{}"}},"added_sticker_file_ids":[],"is_animation":false}})",
+        R"({{"@type":"inputStoryContentVideo","video":{{"@type":"inputFileLocal","path":"{}"}},)"
+        R"("added_sticker_file_ids":[],"is_animation":false}})",
         escape_json_string(abs_path));
   }
 
@@ -1261,13 +1263,15 @@ std::string build_edit_story_json(int64_t chat_id, int32_t story_id,
     std::filesystem::path p(opts.photo_path);
     std::string abs_path = std::filesystem::absolute(p).string();
     content_json = std::format(
-        R"({{"@type":"inputStoryContentPhoto","photo":{{"@type":"inputFileLocal","path":"{}"}},"added_sticker_file_ids":[],"is_animation":false}})",
+        R"({{"@type":"inputStoryContentPhoto","photo":{{"@type":"inputFileLocal","path":"{}"}},)"
+        R"("added_sticker_file_ids":[],"is_animation":false}})",
         escape_json_string(abs_path));
   } else if (!opts.video_path.empty()) {
     std::filesystem::path p(opts.video_path);
     std::string abs_path = std::filesystem::absolute(p).string();
     content_json = std::format(
-        R"({{"@type":"inputStoryContentVideo","video":{{"@type":"inputFileLocal","path":"{}"}},"added_sticker_file_ids":[],"is_animation":false}})",
+        R"({{"@type":"inputStoryContentVideo","video":{{"@type":"inputFileLocal","path":"{}"}},)"
+        R"("added_sticker_file_ids":[],"is_animation":false}})",
         escape_json_string(abs_path));
   }
 
@@ -1591,9 +1595,10 @@ App::cmd_story_post(const std::vector<std::string> &args) {
   auto send_state = std::make_shared<StorySendState>();
   send_state->chat_id = target_chat_id;
 
-  client_->on_update([send_state](const JsonValue &update) {
-    process_story_send_update(*send_state, update);
-  });
+  auto update_guard =
+      client_->subscribe_update([send_state](const JsonValue &update) {
+        process_story_send_update(*send_state, update);
+      });
 
   std::string post_req =
       build_post_story_json(opts, target_chat_id, formatted_caption_json);
@@ -1748,60 +1753,61 @@ App::cmd_story_edit(const std::vector<std::string> &args) {
   edit_state->story_id = opts.story_id;
   edit_state->chat_id = target_chat_id;
 
-  client_->on_update([edit_state](const JsonValue &update) {
-    auto type_opt = update.get_type();
-    if (!type_opt)
-      return;
-    const std::string &type = *type_opt;
+  auto update_guard =
+      client_->subscribe_update([edit_state](const JsonValue &update) {
+        auto type_opt = update.get_type();
+        if (!type_opt)
+          return;
+        const std::string &type = *type_opt;
 
-    if (type == "updateStory") {
-      if (auto story_obj = update.get_object("story")) {
-        int64_t sid = story_obj->get_int("id").value_or(0);
-        int64_t poster_chat_id =
-            story_obj->get_int("poster_chat_id")
-                .value_or(story_obj->get_int("sender_chat_id").value_or(0));
-        bool is_being_edited =
-            story_obj->get_bool("is_being_edited").value_or(false);
+        if (type == "updateStory") {
+          if (auto story_obj = update.get_object("story")) {
+            int64_t sid = story_obj->get_int("id").value_or(0);
+            int64_t poster_chat_id =
+                story_obj->get_int("poster_chat_id")
+                    .value_or(story_obj->get_int("sender_chat_id").value_or(0));
+            bool is_being_edited =
+                story_obj->get_bool("is_being_edited").value_or(false);
 
-        std::scoped_lock lock(edit_state->mutex);
-        if (edit_state->story_id == sid &&
-            (edit_state->chat_id == 0 || poster_chat_id == 0 ||
-             edit_state->chat_id == poster_chat_id)) {
-          if (!is_being_edited) {
-            edit_state->final_story_json = *story_obj;
-            edit_state->completed = true;
+            std::scoped_lock lock(edit_state->mutex);
+            if (edit_state->story_id == sid &&
+                (edit_state->chat_id == 0 || poster_chat_id == 0 ||
+                 edit_state->chat_id == poster_chat_id)) {
+              if (!is_being_edited) {
+                edit_state->final_story_json = *story_obj;
+                edit_state->completed = true;
+                edit_state->cv.notify_all();
+              }
+            }
+          }
+        } else if (type == "updateStoryPostFailed" ||
+                   type == "updateStorySendFailed") {
+          int64_t sid = 0;
+          int64_t poster_chat_id = 0;
+          if (auto story_obj = update.get_object("story")) {
+            sid = story_obj->get_int("id").value_or(0);
+            poster_chat_id =
+                story_obj->get_int("poster_chat_id")
+                    .value_or(story_obj->get_int("sender_chat_id").value_or(0));
+          }
+          std::scoped_lock lock(edit_state->mutex);
+          if (edit_state->story_id == sid &&
+              (edit_state->chat_id == 0 || poster_chat_id == 0 ||
+               edit_state->chat_id == poster_chat_id)) {
+            edit_state->failed = true;
+            if (auto err_obj = update.get_object("error")) {
+              int64_t code = err_obj->get_int("code").value_or(0);
+              std::string msg =
+                  err_obj->get_string("message").value_or("Story edit failed");
+              edit_state->error_message =
+                  std::format("TDLib Error [{}]: {}", code, msg);
+            } else {
+              edit_state->error_message = "Story edit failed";
+            }
             edit_state->cv.notify_all();
           }
         }
-      }
-    } else if (type == "updateStoryPostFailed" ||
-               type == "updateStorySendFailed") {
-      int64_t sid = 0;
-      int64_t poster_chat_id = 0;
-      if (auto story_obj = update.get_object("story")) {
-        sid = story_obj->get_int("id").value_or(0);
-        poster_chat_id =
-            story_obj->get_int("poster_chat_id")
-                .value_or(story_obj->get_int("sender_chat_id").value_or(0));
-      }
-      std::scoped_lock lock(edit_state->mutex);
-      if (edit_state->story_id == sid &&
-          (edit_state->chat_id == 0 || poster_chat_id == 0 ||
-           edit_state->chat_id == poster_chat_id)) {
-        edit_state->failed = true;
-        if (auto err_obj = update.get_object("error")) {
-          int64_t code = err_obj->get_int("code").value_or(0);
-          std::string msg =
-              err_obj->get_string("message").value_or("Story edit failed");
-          edit_state->error_message =
-              std::format("TDLib Error [{}]: {}", code, msg);
-        } else {
-          edit_state->error_message = "Story edit failed";
-        }
-        edit_state->cv.notify_all();
-      }
-    }
-  });
+      });
 
   std::string edit_req = build_edit_story_json(target_chat_id, opts.story_id,
                                                opts, formatted_caption_json);
@@ -2459,7 +2465,7 @@ App::cmd_story_pin(const std::vector<std::string> &args) {
       options_.format == fmt::OutputFormat::JsonL) {
     std::cout << res->to_string() << "\n";
   } else {
-    std::cout << std::format("✓ Story {} pinned to profile / chat page.\n",
+    std::cout << std::format("✓ Story {} pinned to profile/chat page.\n",
                              opts.story_id);
   }
   return 0;
@@ -2518,7 +2524,7 @@ App::cmd_story_unpin(const std::vector<std::string> &args) {
       options_.format == fmt::OutputFormat::JsonL) {
     std::cout << res->to_string() << "\n";
   } else {
-    std::cout << std::format("✓ Story {} unpinned from profile / chat page.\n",
+    std::cout << std::format("✓ Story {} unpinned from profile/chat page.\n",
                              opts.story_id);
   }
   return 0;

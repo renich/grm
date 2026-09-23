@@ -95,7 +95,7 @@ int main() {
   TEST_ASSERT(!res9.has_value());
   TEST_ASSERT(res9.error().contains("Unknown command: unknown_command"));
 
-  // Test 10: -H / --help=all master help returns 0
+  // Test 10: -H/--help=all master help returns 0
   auto res10a = app.run({"-H"});
   TEST_ASSERT(res10a.has_value());
   TEST_ASSERT(*res10a == 0);

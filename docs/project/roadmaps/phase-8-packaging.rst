@@ -9,7 +9,7 @@ Phase 8 — Automated Release Pipeline & FHS 3.0 Packaging
 Executive Summary
 =================
 
-Phase 8 implements automated continuous integration, tag-triggered release pipelines, cross-platform binary releases, and standard FHS 3.0 / XDG Base Directory local user packaging for **grm**.
+Phase 8 implements automated continuous integration, tag-triggered release pipelines, cross-platform binary releases, and standard FHS 3.0/XDG Base Directory local user packaging for **grm**.
 
 Deliverables & Scope
 ====================
