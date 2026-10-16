@@ -4,6 +4,8 @@
 #include "grm/json_utils.hpp"
 #include "grm/list_options.hpp"
 #include "grm/logger.hpp"
+#include "grm/payloads.hpp"
+#include "grm/string_utils.hpp"
 #include "grm/uploader.hpp"
 
 #include <algorithm>
@@ -17,192 +19,6 @@
 #include <thread>
 
 namespace grm {
-
-CommandSpec get_msg_spec() {
-  return CommandSpec{
-      "msg",
-      "Inspect, send, edit, search, pin, and export messages",
-      {SubcommandSpec{
-           "ls",
-           "[-t|--topic <id>] [-n|--limit <N>] <chat_id>",
-           "List recent messages from chat or topic thread",
-           {OptionSpec{"-t",
-                       "--topic",
-                       "<id>",
-                       "Target specific forum topic thread ID",
-                       {}},
-            OptionSpec{"-n",
-                       "--limit",
-                       "<N>",
-                       "Maximum messages to fetch (default: 20)",
-                       {}},
-            OptionSpec{"-S",
-                       "--since",
-                       "<time>",
-                       "Filter messages since duration or ISO date",
-                       {}},
-            OptionSpec{"-f",
-                       "--filter",
-                       "<pattern>",
-                       "Filter messages by regex pattern filter",
-                       {}},
-            OptionSpec{"-r",
-                       "--reverse",
-                       "",
-                       "Display messages in reverse chronological order",
-                       {}},
-            OptionSpec{
-                "-h", "--help", "", "Show message list help message", {}}}},
-       SubcommandSpec{
-           "send",
-           "[-a|--attach <file>] [-m|--media] [-C|--caption \"<text>\"] "
-           "[-t|--topic <id>] [-r|--reply-to <id>] <chat_id> [\"<message>\"]",
-           "Send text message or file attachment(s)",
-           {OptionSpec{"-a",
-                       "--attach",
-                       "<file>",
-                       "Attach file or document path to message",
-                       {}},
-            OptionSpec{"-m",
-                       "--media",
-                       "",
-                       "Send attachment as inline visual media",
-                       {}},
-            OptionSpec{"-C",
-                       "--caption",
-                       "<text>",
-                       "Set caption for file attachment",
-                       {}},
-            OptionSpec{"-t",
-                       "--topic",
-                       "<id>",
-                       "Target specific forum topic thread ID",
-                       {}},
-            OptionSpec{"-r",
-                       "--reply-to",
-                       "<id>",
-                       "Reply to specific message ID in chat",
-                       {}},
-            OptionSpec{"-h", "--help", "", "Show send help message", {}}}},
-       SubcommandSpec{
-           "forward",
-           "[-f|--from <chat_id>] [-t|--topic <id>] [-c|--copy] "
-           "[--remove-caption] [<source_chat_id>] <target_chat_id> "
-           "<message_ids...>",
-           "Forward one or more messages to another chat or topic",
-           {OptionSpec{
-                "-f",
-                "--from",
-                "<chat_id>",
-                "Source chat ID (if omitted, first positional arg is used)",
-                {}},
-            OptionSpec{"-t",
-                       "--topic",
-                       "<id>",
-                       "Target forum topic thread ID in destination chat",
-                       {}},
-            OptionSpec{
-                "-c",
-                "--copy",
-                "",
-                "Copy message content without reference to original sender",
-                {}},
-            OptionSpec{"",
-                       "--remove-caption",
-                       "",
-                       "Remove media caption when copying message",
-                       {}},
-            OptionSpec{"-h", "--help", "", "Show forward help message", {}}}},
-       SubcommandSpec{
-           "info",
-           "<chat_id> <message_id>",
-           "View message details and metadata",
-           {OptionSpec{"-h", "--help", "", "Show info help message", {}}}},
-       SubcommandSpec{
-           "edit",
-           "<chat_id> <message_id> \"<new_text>\"",
-           "Edit previously sent text message content",
-           {OptionSpec{"-h", "--help", "", "Show edit help message", {}}}},
-       SubcommandSpec{
-           "search",
-           "[-t|--topic <id>] [-q|--query \"<query>\"] [-n|--limit <N>] "
-           "<chat_id>",
-           "Search chat history using query pattern filter",
-           {OptionSpec{"-q",
-                       "--query",
-                       "<query>",
-                       "Search query substring or regex pattern",
-                       {}},
-            OptionSpec{"-t",
-                       "--topic",
-                       "<id>",
-                       "Target specific forum topic thread ID",
-                       {}},
-            OptionSpec{
-                "-n", "--limit", "<N>", "Maximum search results to return", {}},
-            OptionSpec{"-h", "--help", "", "Show search help message", {}}}},
-       SubcommandSpec{
-           "export",
-           "[-f|--format csv|json] [-o|--output <file>] [-t|--topic <id>] "
-           "<chat_id>",
-           "Export chat history to CSV or JSON file",
-           {OptionSpec{"-f",
-                       "--format",
-                       "<fmt>",
-                       "Export format: csv or json (default: json)",
-                       {"csv", "json"}},
-            OptionSpec{
-                "-o", "--output", "<file>", "Destination export filepath", {}},
-            OptionSpec{"-t",
-                       "--topic",
-                       "<id>",
-                       "Target specific forum topic thread ID",
-                       {}},
-            OptionSpec{
-                "-n", "--limit", "<N>", "Maximum messages to export", {}},
-            OptionSpec{"-h", "--help", "", "Show export help message", {}}}},
-       SubcommandSpec{
-           "pin",
-           "<chat_id> <message_id>",
-           "Pin message in chat",
-           {OptionSpec{"-h", "--help", "", "Show pin help message", {}}}},
-       SubcommandSpec{
-           "unpin",
-           "[-a|--all] <chat_id> [<message_ids...>]",
-           "Unpin message(s) or unpin all pinned messages in chat",
-           {OptionSpec{
-                "-a", "--all", "", "Unpin all pinned messages in chat", {}},
-            OptionSpec{"-h", "--help", "", "Show unpin help message", {}}}},
-       SubcommandSpec{
-           "delete",
-           "[-e|--for-everyone] <chat_id> <message_ids...>",
-           "Delete message(s) from chat",
-           {OptionSpec{"-e",
-                       "--for-everyone",
-                       "",
-                       "Delete message for all members",
-                       {}},
-            OptionSpec{"-h", "--help", "", "Show delete help message", {}}}}},
-      {}};
-}
-
-static std::expected<int64_t, std::string> parse_int64(std::string_view str) {
-  int64_t val = 0;
-  auto [ptr, ec] = std::from_chars(str.data(), str.data() + str.size(), val);
-  if (ec != std::errc{} || ptr != str.data() + str.size()) {
-    return std::unexpected("Invalid integer parameter: " + std::string(str));
-  }
-  return val;
-}
-
-static std::expected<int, std::string> parse_int32(std::string_view str) {
-  int val = 0;
-  auto [ptr, ec] = std::from_chars(str.data(), str.data() + str.size(), val);
-  if (ec != std::errc{} || ptr != str.data() + str.size()) {
-    return std::unexpected("Invalid integer parameter: " + std::string(str));
-  }
-  return val;
-}
 
 static std::string extract_message_text(const JsonValue &m) {
   auto content = m.get_object("content");
@@ -561,10 +377,11 @@ App::cmd_msg_ls(const std::vector<std::string> &args) {
               "from_message_id": {},
               "offset": 0,
               "limit": {},
+              "topic_id": {{"@type": "messageTopicForum", "forum_topic_id": {}}},
               "message_thread_id": {}
             }})",
             chat_id, escape_json_string(search_query), from_msg_id, fetch_limit,
-            topic_id);
+            topic_id, topic_id);
       } else {
         payload = std::format(
             R"({{
@@ -578,11 +395,11 @@ App::cmd_msg_ls(const std::vector<std::string> &args) {
             fetch_limit);
       }
     } else if (topic_id > 0) {
-      method_name = "getMessageThreadHistory";
+      method_name = "getForumTopicHistory";
       payload = std::format(
           R"({{
             "chat_id": {},
-            "message_thread_id": {},
+            "forum_topic_id": {},
             "from_message_id": {},
             "offset": 0,
             "limit": {}
@@ -618,11 +435,11 @@ App::cmd_msg_ls(const std::vector<std::string> &args) {
     if (batch.empty() && method_name == "searchChatMessages") {
       // Fallback to getChatHistory if searchChatMessages returns empty
       if (topic_id > 0) {
-        method_name = "getMessageThreadHistory";
+        method_name = "getForumTopicHistory";
         payload = std::format(
             R"({{
               "chat_id": {},
-              "message_thread_id": {},
+              "forum_topic_id": {},
               "from_message_id": {},
               "offset": 0,
               "limit": {}
@@ -765,6 +582,7 @@ App::cmd_msg_export(const std::vector<std::string> &args) {
 
   int64_t chat_id = 0;
   bool chat_id_set = false;
+  int64_t topic_id = 0;
 
   std::string format_type = "json";
   std::filesystem::path out_path;
@@ -780,6 +598,14 @@ App::cmd_msg_export(const std::vector<std::string> &args) {
       out_path = args[++i];
     } else if (arg.starts_with("--output=")) {
       out_path = arg.substr(9);
+    } else if ((arg == "-t" || arg == "--topic") && i + 1 < args.size()) {
+      if (auto tid = parse_int64(args[++i])) {
+        topic_id = *tid;
+      }
+    } else if (arg.starts_with("--topic=")) {
+      if (auto tid = parse_int64(arg.substr(8))) {
+        topic_id = *tid;
+      }
     } else if ((arg == "-n" || arg == "--limit") && i + 1 < args.size()) {
       if (auto lim = parse_int32(args[++i])) {
         export_limit = *lim;
@@ -800,8 +626,8 @@ App::cmd_msg_export(const std::vector<std::string> &args) {
 
   if (!chat_id_set) {
     print_subcommand_help("msg", "export");
-    return std::unexpected("Usage: grm msg export [-f json|markdown] [-o file] "
-                           "[-n limit] <chat_id>");
+    return std::unexpected("Usage: grm msg export [-f csv|json] [-o file] "
+                           "[-t topic_id] [-n limit] <chat_id>");
   }
 
   if (auto res = ensure_authenticated(); !res) {
@@ -815,17 +641,29 @@ App::cmd_msg_export(const std::vector<std::string> &args) {
   int empty_retries = 0;
 
   while (items.size() < static_cast<size_t>(export_limit)) {
-    const std::string payload = std::format(
-        R"({{
-          "chat_id": {},
-          "from_message_id": {},
-          "offset": 0,
-          "limit": 100,
-          "only_local": false
-        }})",
-        chat_id, from_msg_id);
+    const std::string method_name =
+        (topic_id > 0) ? "getForumTopicHistory" : "getChatHistory";
+    const std::string payload = (topic_id > 0)
+                                    ? std::format(
+                                          R"({{
+                    "chat_id": {},
+                    "forum_topic_id": {},
+                    "from_message_id": {},
+                    "offset": 0,
+                    "limit": 100
+                  }})",
+                                          chat_id, topic_id, from_msg_id)
+                                    : std::format(
+                                          R"({{
+                    "chat_id": {},
+                    "from_message_id": {},
+                    "offset": 0,
+                    "limit": 100,
+                    "only_local": false
+                  }})",
+                                          chat_id, from_msg_id);
 
-    auto res = client_->send_request("getChatHistory", payload, 10.0);
+    auto res = client_->send_request(method_name, payload, 10.0);
     if (!res) {
       if (items.empty()) {
         return std::unexpected("Failed to get chat history: " + res.error());
@@ -849,12 +687,28 @@ App::cmd_msg_export(const std::vector<std::string> &args) {
       if (id != 0) {
         from_msg_id = id;
       }
+      int64_t msg_topic_id = m.get_int("message_thread_id").value_or(0);
+      if (msg_topic_id == 0) {
+        if (auto top_obj = m.get_object("topic_id")) {
+          msg_topic_id = top_obj->get_int("forum_topic_id")
+                             .or_else([&] {
+                               return top_obj->get_int("message_thread_id");
+                             })
+                             .value_or(0);
+        }
+      }
+      if (msg_topic_id == 0 && topic_id > 0) {
+        msg_topic_id = topic_id;
+      }
+      if (topic_id > 0 && msg_topic_id != topic_id) {
+        continue;
+      }
       std::string text = extract_message_text(m);
       if (!text.empty()) {
         int64_t msg_date = m.get_int("date").value_or(0);
         items.push_back(fmt::MessageItem{.id = id,
                                          .chat_id = chat_id,
-                                         .topic_id = 0,
+                                         .topic_id = msg_topic_id,
                                          .date = msg_date,
                                          .sender = resolve_sender_name(m),
                                          .text = text,
@@ -870,7 +724,7 @@ App::cmd_msg_export(const std::vector<std::string> &args) {
   std::ofstream out_file;
   std::ostream *out_stream = &std::cout;
   if (!out_path.empty()) {
-    out_file.open(out_path);
+    out_file.open(out_path, std::ios::trunc);
     if (!out_file.is_open()) {
       return std::unexpected("Failed to open output file: " +
                              out_path.string());
@@ -878,14 +732,26 @@ App::cmd_msg_export(const std::vector<std::string> &args) {
     out_stream = &out_file;
   }
 
-  fmt::OutputFormat format = fmt::OutputFormat::Json;
-  if (format_type == "markdown") {
-    format = fmt::OutputFormat::Markdown;
+  if (format_type == "csv") {
+    std::vector<MessageRecord> records;
+    records.reserve(items.size());
+    for (const auto &item : items) {
+      records.push_back(MessageRecord{.id = item.id,
+                                      .chat_id = item.chat_id,
+                                      .date = item.date,
+                                      .sender = item.sender,
+                                      .text = item.text});
+    }
+    Exporter::write_csv(records, *out_stream);
+  } else {
+    fmt::OutputFormat format = fmt::OutputFormat::Json;
+    if (format_type == "markdown") {
+      format = fmt::OutputFormat::Markdown;
+    }
+    fmt::Formatter::render(
+        items, "msg.export", format, options_.color_mode, *out_stream,
+        (options_.verbosity >= log::VerbosityLevel::Verbose));
   }
-
-  fmt::Formatter::render(items, "msg.export", format, options_.color_mode,
-                         *out_stream,
-                         (options_.verbosity >= log::VerbosityLevel::Verbose));
   grm::log::info(std::format("Exported {} messages.", items.size()));
   return 0;
 }
@@ -899,6 +765,7 @@ App::cmd_msg_search(const std::vector<std::string> &args) {
 
   int64_t chat_id = 0;
   bool chat_id_set = false;
+  int64_t topic_id = 0;
 
   std::string query;
   int search_limit = 100;
@@ -912,6 +779,14 @@ App::cmd_msg_search(const std::vector<std::string> &args) {
       query = args[++i];
     } else if (arg.starts_with("--query=")) {
       query = arg.substr(8);
+    } else if ((arg == "-t" || arg == "--topic") && i + 1 < args.size()) {
+      if (auto tid = parse_int64(args[++i])) {
+        topic_id = *tid;
+      }
+    } else if (arg.starts_with("--topic=")) {
+      if (auto tid = parse_int64(arg.substr(8))) {
+        topic_id = *tid;
+      }
     } else if ((arg == "-n" || arg == "--limit") && i + 1 < args.size()) {
       if (auto lim = parse_int32(args[++i])) {
         search_limit = *lim;
@@ -949,7 +824,8 @@ App::cmd_msg_search(const std::vector<std::string> &args) {
   if (!chat_id_set || query.empty()) {
     print_subcommand_help("msg", "search");
     return std::unexpected(
-        "Usage: grm msg search <chat_id> [-q|--query \"<query>\"] [-n|--limit "
+        "Usage: grm msg search <chat_id> [-t|--topic <id>] [-q|--query "
+        "\"<query>\"] [-n|--limit "
         "<N>] [--since <duration|date>] [-f|--filter <pattern>]...");
   }
 
@@ -985,9 +861,15 @@ App::cmd_msg_search(const std::vector<std::string> &args) {
 
   ensure_chat_loaded(chat_id);
 
+  std::string topic_part =
+      (topic_id > 0)
+          ? std::format(
+                R"(, "topic_id": {{"@type": "messageTopicForum", "forum_topic_id": {}}})",
+                topic_id)
+          : "";
   const std::string payload = std::format(
-      R"({{"chat_id": {}, "query": "{}", "from_message_id": 0, "offset": 0, "limit": {}}})",
-      chat_id, escape_json_string(query), search_limit);
+      R"({{"chat_id": {}, "query": "{}", "from_message_id": 0, "offset": 0, "limit": {}{}}})",
+      chat_id, escape_json_string(query), search_limit, topic_part);
 
   auto res = client_->send_request("searchChatMessages", payload, 15.0);
   if (!res) {
@@ -1384,16 +1266,8 @@ App::cmd_msg_edit(const std::vector<std::string> &args) {
                      R"({{"@type":"formattedText","text":"{}","entities":[]}})",
                      escape_json_string(new_text));
 
-  const std::string payload = std::format(
-      R"({{
-        "chat_id": {},
-        "message_id": {},
-        "input_message_content": {{
-          "@type": "inputMessageText",
-          "text": {}
-        }}
-      }})",
-      chat_id, message_id, text_json);
+  const std::string payload =
+      payloads::build_edit_message_payload(chat_id, message_id, text_json);
 
   auto res = client_->send_request("editMessageText", payload, 10.0);
   if (!res) {
@@ -1445,21 +1319,8 @@ App::cmd_msg_delete(const std::vector<std::string> &args) {
 
   ensure_chat_loaded(chat_id);
 
-  std::string ids_json = "[";
-  for (size_t idx = 0; idx < message_ids.size(); ++idx) {
-    ids_json += std::to_string(message_ids[idx]);
-    if (idx + 1 < message_ids.size())
-      ids_json += ", ";
-  }
-  ids_json += "]";
-
-  const std::string payload = std::format(
-      R"({{
-        "chat_id": {},
-        "message_ids": {},
-        "revoke": {}
-      }})",
-      chat_id, ids_json, revoke ? "true" : "false");
+  const std::string payload =
+      payloads::build_delete_messages_payload(chat_id, message_ids, revoke);
 
   auto res = client_->send_request("deleteMessages", payload, 5.0);
   if (!res) {
@@ -1503,14 +1364,8 @@ App::cmd_msg_pin(const std::vector<std::string> &args) {
 
   ensure_chat_loaded(chat_id);
 
-  const std::string payload = std::format(
-      R"({{
-        "chat_id": {},
-        "message_id": {},
-        "disable_notification": false,
-        "only_for_self": false
-      }})",
-      chat_id, message_id);
+  const std::string payload =
+      payloads::build_pin_chat_message_payload(chat_id, message_id);
 
   auto res = client_->send_request("pinChatMessage", payload, 5.0);
   if (!res) {
@@ -1566,11 +1421,8 @@ App::cmd_msg_unpin(const std::vector<std::string> &args) {
   ensure_chat_loaded(chat_id);
 
   if (unpin_all || !msg_set) {
-    const std::string payload = std::format(
-        R"({{
-          "chat_id": {}
-        }})",
-        chat_id);
+    const std::string payload =
+        payloads::build_unpin_all_chat_messages_payload(chat_id);
 
     auto res = client_->send_request("unpinAllChatMessages", payload, 5.0);
     if (!res) {
@@ -1582,12 +1434,8 @@ App::cmd_msg_unpin(const std::vector<std::string> &args) {
     return 0;
   }
 
-  const std::string payload = std::format(
-      R"({{
-        "chat_id": {},
-        "message_id": {}
-      }})",
-      chat_id, message_id);
+  const std::string payload =
+      payloads::build_unpin_chat_message_payload(chat_id, message_id);
 
   auto res = client_->send_request("unpinChatMessage", payload, 5.0);
   if (!res) {
@@ -1636,16 +1484,29 @@ App::cmd_msg_forward(const std::vector<std::string> &args) {
       send_copy = true;
     } else if (arg == "--remove-caption") {
       remove_caption = true;
-    } else if (!arg.starts_with("-")) {
-      if (auto val = parse_int64(arg)) {
-        positional_ids.push_back(*val);
-      } else {
-        return std::unexpected("Invalid numerical parameter: " + arg);
+    } else if (arg == "--to" && i + 1 < args.size()) {
+      if (auto cid = parse_int64(args[++i])) {
+        to_chat_id = *cid;
       }
+    } else if (arg.starts_with("--to=")) {
+      if (auto cid = parse_int64(arg.substr(5))) {
+        to_chat_id = *cid;
+      }
+    } else if (auto val = parse_int64(arg)) {
+      positional_ids.push_back(*val);
+    } else {
+      return std::unexpected("Invalid numerical parameter: " + arg);
     }
   }
 
-  if (from_chat_id != 0) {
+  if (to_chat_id != 0 && from_chat_id != 0) {
+    if (positional_ids.empty()) {
+      print_subcommand_help("msg", "forward");
+      return std::unexpected("Usage: grm msg forward --from <source_chat_id> "
+                             "--to <target_chat_id> <message_ids...>");
+    }
+    message_ids = positional_ids;
+  } else if (from_chat_id != 0) {
     if (positional_ids.size() < 2) {
       print_subcommand_help("msg", "forward");
       return std::unexpected(

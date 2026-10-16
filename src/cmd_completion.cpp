@@ -8,31 +8,6 @@
 
 namespace grm {
 
-CommandSpec get_completion_spec() {
-  return CommandSpec{
-      "completion",
-      "Generate shell autocompletion script for bash, zsh, or fish",
-      {SubcommandSpec{
-           "bash",
-           "",
-           "Output context-aware Bash autocompletion script",
-           {OptionSpec{
-               "-h", "--help", "", "Show completion bash help message", {}}}},
-       SubcommandSpec{
-           "zsh",
-           "",
-           "Output Zsh autocompletion function script",
-           {OptionSpec{
-               "-h", "--help", "", "Show completion zsh help message", {}}}},
-       SubcommandSpec{
-           "fish",
-           "",
-           "Output Fish autocompletion definitions",
-           {OptionSpec{
-               "-h", "--help", "", "Show completion fish help message", {}}}}},
-      {}};
-}
-
 std::expected<int, std::string>
 App::cmd_completion(const std::vector<std::string> &args) const {
   if (args.empty() || (args.size() == 1 && is_help_requested(args))) {

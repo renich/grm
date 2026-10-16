@@ -1,6 +1,6 @@
 #pragma once
 
-#include "grm/command_registry.hpp"
+#include "grm/command_specs.hpp"
 #include "grm/json_utils.hpp"
 #include <condition_variable>
 #include <cstdint>
@@ -97,8 +97,6 @@ struct StoryPrivacyOptions {
   std::string privacy{"everyone"};
   int64_t chat_id{0};
 };
-
-[[nodiscard]] CommandSpec get_story_spec();
 
 [[nodiscard]] std::expected<int32_t, std::string>
 parse_period_string(std::string_view str);

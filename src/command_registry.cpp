@@ -1,7 +1,5 @@
 #include "grm/command_registry.hpp"
-#include "grm/app.hpp"
-#include "grm/cmd_status.hpp"
-#include "grm/cmd_story.hpp"
+#include "grm/command_specs.hpp"
 #include "grm/version.hpp"
 #include <algorithm>
 #include <format>
@@ -19,7 +17,7 @@ CommandRegistry::CommandRegistry() {
   commands_.push_back(get_topic_spec());
   commands_.push_back(get_file_spec());
   commands_.push_back(get_folder_spec());
-  commands_.push_back(App::get_search_spec());
+  commands_.push_back(get_search_spec());
   commands_.push_back(get_story_spec());
   commands_.push_back(get_status_spec());
   commands_.push_back(get_completion_spec());

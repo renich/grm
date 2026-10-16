@@ -156,7 +156,7 @@ Building from Source
    make lint
 
 Installing Locally (Non-Root User/No Sudo Required)
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 Per **FHS 3.0** and the **XDG Base Directory Specification**, install **grm** into your user profile without root privileges:
 

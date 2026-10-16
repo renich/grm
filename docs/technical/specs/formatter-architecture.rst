@@ -1,6 +1,6 @@
-==========================================================
+=======================================================
 Technical Architecture: Formatter & Output Distribution
-==========================================================
+=======================================================
 
 Overview
 --------
@@ -19,7 +19,7 @@ Data Types & Enums
 ------------------
 
 Output Format & Color Mode Enums
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 .. code-block:: cpp
 
@@ -66,7 +66,7 @@ Raw TDLib JSON type strings are mapped using non-allocating ``std::string_view``
    std::string_view humanize_auth_code_type(std::string_view tdlib_type);
 
 Table & List Rendering Interface
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 The ``Formatter`` class presents clean static and instance methods for rendering data structures:
 

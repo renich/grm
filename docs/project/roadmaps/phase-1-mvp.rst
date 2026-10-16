@@ -37,7 +37,7 @@ Milestone 1.2: TDLib Client & RAII Memory Wrappers
   * *Unblocks*: Task 1.3.1
 
 Milestone 1.3: Application Controller & CLI Commands
------------------------------------------------------
+----------------------------------------------------
 
 * **Task 1.3.1**: Implement ``grm login`` interactive authentication state machine (``[FUNC-001]``).
 

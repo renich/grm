@@ -1,0 +1,7 @@
+.git
+build/
+build-*/
+.grm/
+scratch/
+*.tar.gz
+*.rpm

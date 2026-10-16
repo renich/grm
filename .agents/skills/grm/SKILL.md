@@ -38,7 +38,7 @@ metadata:
 
 ### Environment Variables
 
-- `GRM_FORMAT`: Output format default (`human`, `markdown`, `json`, `plain`). Default is `auto`.
+- `GRM_FORMAT`: Output format default (`human`, `markdown`, `json`, `jsonl`, `ndjson`, `plain`). Default is `auto`.
 - `GRM_COLOR`: ANSI color mode (`auto`, `always`, `never`).
 - `NO_COLOR`: When set and non-empty, suppresses all ANSI color escapes.
 
@@ -87,7 +87,7 @@ grm [GLOBAL_OPTIONS] <COMMAND> [<SUBCOMMAND>] [OPTIONS] [ARGS]
 - `-q, --quiet`: Suppress non-error informational messages.
 - `-c, --config <file>`: Override configuration file path.
 - `-T, --test-dc`: Connect to Telegram Test Data Center environment.
-- `-F, --format <fmt>`: Output format (`human`, `markdown`, `json`, `plain`).
+- `-F, --format <fmt>`: Output format (`human`, `markdown`, `json`, `jsonl`, `ndjson`, `plain`).
 - `-p, -P, --pretty`: Pretty-print JSON output when combined with `-F json`.
 - `-N, --name-format <fmt>`: Sender name format (`username` [default] or `fullname`).
 - `-u, --username` or `--full-name`: Shortcuts for sender name format.
@@ -194,7 +194,7 @@ grm msg send -a /var/log/app.log -C "System failure log extract" -1002312480906
 grm msg send -a /tmp/chart.png -m -C "Weekly traffic metrics" -1002312480906
 
 # Forward message(s) to another chat or forum topic
-grm msg forward --from -1002312480906 -1002549279967 3801088000 3801088005
+grm msg forward --from -1002312480906 --to -1002549279967 3801088000 3801088005
 
 # Forward as a copy without original forward header attribution
 grm msg forward -c -1002312480906 -1002549279967 3801088000
@@ -222,7 +222,7 @@ grm msg pin -1002312480906 3801088000
 grm msg unpin -1002312480906 3801088000
 
 # Unpin all messages in a chat
-grm msg unpin --all -1002312480906
+grm msg unpin-all -1002312480906
 
 # Delete message (alias: rm; optional: --for-everyone)
 grm msg delete --for-everyone -1002312480906 3801088000
@@ -273,7 +273,7 @@ grm file get -o ~/Downloads -1002312480906 3801088000 3801088005
 grm file get --all --type doc -o ~/Downloads/docs -1002312480906
 
 # Bulk download photos from a specific forum topic
-grm file get -a -t 2 --type photo -o ~/Downloads/photos -1003950065700
+grm file get -A -t 2 --type photo -o ~/Downloads/photos -1003950065700
 ```
 
 ---

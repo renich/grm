@@ -1,13 +1,71 @@
-====================
+===============
 Changelog — grm
-====================
+===============
 
 All notable changes to the **grm** (Group & Telegram Manager CLI) project will be documented in this file.
 
-The format is based on `Keep a Changelog 1.1.0 <https://keepachangelog.com/en/1.1.0/>`_, and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0.html>`_.
+The format is based on `Keep a Changelog 1.1.0 <https://keepachangelog.com/en/1.1.0/>`__, and this project adheres to `Semantic Versioning <https://semver.org/spec/v2.0.0.html>`__.
 
 [Unreleased]
 ============
+
+[0.10.2] — 2026-10-15
+=====================
+
+.. rubric:: Added
+
+* Extracted pure TDLib JSON payload generation for chats, channels, forum topics, messages, and markdown parsing into a
+  dedicated ``grm::payloads`` module (``include/grm/payloads.hpp`` and ``src/payloads.cpp``), eliminating duplicated payload logic
+  across CLI commands and enabling isolated, non-tautological unit testing.
+* Decoupled ``CommandRegistry`` from ``App`` and ``libtdjson`` by introducing ``include/grm/command_specs.hpp`` and
+  ``src/command_specs.cpp``, accelerating build times and isolating CLI specification registration.
+* Extracted common string and integer parsing utilities (``parse_int64``, ``parse_int32``, ``trim``) into
+  ``include/grm/string_utils.hpp``, replacing ad-hoc parsing across command handlers.
+* Added stream-based ``Exporter::write_json`` and ``Exporter::write_csv`` routines in ``include/grm/exporter.hpp`` and
+  ``src/exporter.cpp`` for direct output stream serialization without intermediate string buffering.
+* Added ``--to <chat_id>`` option to ``grm msg forward`` ``SubcommandSpec`` and comma-separated chat ID list parsing for
+  ``-i``/``--include-chats`` and ``-p``/``--pinned-chats`` in ``grm folder create``.
+* Added POSIX ``sigaction`` signal handler (``SIGINT``, ``SIGTERM``) in ``src/main.cpp`` using a Meyer singleton ``signal_state()``
+  to safely restore terminal state (``termios``) before re-raising signals, preventing terminal corruption on user interruption.
+* Added ``.containerignore`` to prevent build artifacts and VCS data from leaking into container build contexts.
+* Added complete CLI reference documentation for ``grm folder``, ``grm search``, and ``grm completion`` in ``docs/user/grm.rst``
+  and ``docs/man/grm.1.rst``.
+
+.. rubric:: Changed
+
+* Consolidated shared C++23 core translation units into a single ``grm_core`` static library in ``CMakeLists.txt`` linked by ``grm``
+  and all 20 unit test executables, reducing compiled translation units per build from 190 to 43 and eliminating duplicate entries
+  in ``compile_commands.json``.
+* Streamlined ``.gitlab-ci.yml`` into a lean 4-stage DAG pipeline reusing pre-installed dependencies in ``ci-fedora:latest``.
+* Refactored ``tests/test_chat_crud.cpp``, ``tests/test_topic_crud.cpp``, and ``tests/test_msg_crud.cpp`` to directly verify
+  production ``grm::payloads`` routines rather than tautological local mocks.
+* Rewrote ``tests/test_config.cpp`` to use hermetic isolated temporary directories, completely preventing host user config
+  pollution.
+* Hardened GNU Make build scripts (``GNUmakefile``, ``docs/GNUmakefile``, ``containers/GNUmakefile``) with ``.DELETE_ON_ERROR:``,
+  ``.SUFFIXES:``, ``--warn-undefined-variables``, and ``--no-builtin-rules``.
+* Hardened rootless Podman Quadlet configuration (``containers/grm.container``) with ``NoNewPrivileges=true``, ``Network=host``,
+  and dedicated data mounts for TDLib database (``~/.local/lib/grm``) and cache (``~/.local/share/grm``), and copied ``libtdjson``
+  into the runtime stage of ``containers/Containerfile``.
+* Hardened RPM packaging specification (``packaging/grm.spec``) with ``pkgconfig(tdjson)``, ``python3-docutils`` man page compilation,
+  and bash completion installation.
+* Updated requirement traceability in ``docs/technical/spec.rst`` to accurately map functional requirements (``[FUNC-007]``,
+  ``[FUNC-008]``, ``[FUNC-009]``, ``[FUNC-011]``).
+
+.. rubric:: Fixed
+
+* Fixed ``grm msg export -f csv`` to serialize RFC 4180 CSV via ``Exporter::write_csv`` instead of ignoring the format flag, and
+  fixed topic-scoped message exports to query ``getForumTopicHistory`` and extract ``forum_topic_id`` from ``topic_id`` objects.
+* Updated ``grm folder create`` and ``grm folder edit`` payloads for TDLib 1.8.67 compatibility (emitting ``chatFolderName`` objects
+  for folder ``name`` and preserving existing title and ``excluded_chat_ids`` during folder edits).
+* Fixed ``searchChatMessages`` in ``grm msg ls`` with ``-t``/``--topic`` to pass ``messageTopicForum`` objects, ``getForumTopic`` in
+  ``grm file get`` to include ``forum_topic_id``, and ``getForumTopics`` in ``grm topic ls`` to include ``offset_forum_topic_id``.
+* Deduplicated ``forwardMessages`` payload construction in ``App::forward_messages_and_wait`` by delegating to
+  ``payloads::build_forward_messages_payload``.
+* Replaced unsafe ``try``/``catch`` with ``std::stoi`` in ``src/config.cpp`` with allocation-free, exception-free ``parse_int32``.
+* Fixed redundant member initialization of ``std::string api_hash`` in ``include/grm/config.hpp`` and ``bugprone-branch-clone`` in
+  ``src/config.cpp``.
+* Synchronized ``grm folder`` CLI options and cleaned ``PLANNED FEATURES & ROADMAP`` in ``docs/man/grm.1.rst`` and
+  ``docs/user/grm.rst``.
 
 [0.10.1] — 2026-09-22
 =====================

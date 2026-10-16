@@ -20,10 +20,10 @@ Audit Sources of Truth:
 * **The Reality**: Source code in ``src/``, headers in ``include/grm/``, tests in ``tests/``, build automation in ``GNUmakefile`` and ``CMakeLists.txt``, and container infrastructure in ``Containerfile.ci``.
 
 Bidirectional Traceability Verification
-========================================
+=======================================
 
 Spec-to-Code Traceability (Requirement Fulfillment)
-----------------------------------------------------
+---------------------------------------------------
 
 * **[FUNC-001] User Authentication**:
 
@@ -86,7 +86,7 @@ Spec-to-Code Traceability (Requirement Fulfillment)
   * Tests: Covered in ``tests/test_command_registry.cpp``, ``tests/test_completion.cpp``, and ``tests/test_cli_routing.cpp``.
 
 Code-to-Spec Traceability (Scope Verification)
------------------------------------------------
+----------------------------------------------
 
 All physical source files in ``src/`` map directly to approved functional requirements and architectural specifications. No un-specced or unauthorized third-party integrations were detected.
 

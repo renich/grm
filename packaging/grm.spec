@@ -1,5 +1,5 @@
 Name:           grm
-Version:        0.10.1
+Version:        0.10.2
 Release:        %autorelease
 Summary:        Fast native Telegram CLI client powered by TDLib and C++23
 
@@ -10,8 +10,10 @@ Source0:        %{url}/-/archive/v%{version}/%{name}-v%{version}.tar.gz
 BuildRequires:  clang >= 18
 BuildRequires:  cmake >= 3.25
 BuildRequires:  ninja-build
+BuildRequires:  python3-docutils
 BuildRequires:  pkgconfig(json-c)
 BuildRequires:  pkgconfig(openssl)
+BuildRequires:  pkgconfig(tdjson)
 BuildRequires:  pkgconfig(zlib)
 
 %description
@@ -20,14 +22,17 @@ and powered by TDLib. Supports full CRUD operations across chats, messages,
 forum topics, media uploads/downloads, folders, stories, and emoji statuses.
 
 %prep
-%autosetup -p1
+%autosetup -n %{name}-v%{version} -p1
 
 %build
 %cmake -G Ninja -DCMAKE_BUILD_TYPE=Release
 %cmake_build
+rst2man docs/man/grm.1.rst %{name}.1
 
 %install
 %cmake_install
+install -Dpm 0644 %{name}.1 %{buildroot}%{_mandir}/man1/%{name}.1
+install -Dpm 0644 completions/grm.bash %{buildroot}%{_datadir}/bash-completion/completions/%{name}
 
 %check
 %ctest
@@ -37,6 +42,7 @@ forum topics, media uploads/downloads, folders, stories, and emoji statuses.
 %doc README.rst CHANGELOG.rst
 %{_bindir}/%{name}
 %{_mandir}/man1/%{name}.1*
+%{_datadir}/bash-completion/completions/%{name}
 
 %changelog
 %autochangelog

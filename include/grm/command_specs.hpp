@@ -1,0 +1,19 @@
+#pragma once
+
+#include "grm/command_registry.hpp"
+
+namespace grm {
+
+[[nodiscard]] CommandSpec get_login_spec();
+[[nodiscard]] CommandSpec get_logout_spec();
+[[nodiscard]] CommandSpec get_chat_spec();
+[[nodiscard]] CommandSpec get_msg_spec();
+[[nodiscard]] CommandSpec get_topic_spec();
+[[nodiscard]] CommandSpec get_file_spec();
+[[nodiscard]] CommandSpec get_folder_spec();
+[[nodiscard]] CommandSpec get_search_spec();
+[[nodiscard]] CommandSpec get_story_spec();
+[[nodiscard]] CommandSpec get_status_spec();
+[[nodiscard]] CommandSpec get_completion_spec();
+
+} // namespace grm

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(grm VERSION 0.10.1 LANGUAGES CXX)
+project(grm VERSION 0.10.2 LANGUAGES CXX)
 
 
 set(CMAKE_CXX_STANDARD 23)
@@ -141,8 +141,7 @@ include_directories(
     ${JSONC_INCLUDE_DIRS}
 )
 
-add_executable(grm
-    src/main.cpp
+add_library(grm_core STATIC
     src/config.cpp
     src/logger.cpp
     src/json_utils.cpp
@@ -159,7 +158,8 @@ add_executable(grm
     src/cmd_status.cpp
     src/cmd_completion.cpp
     src/command_registry.cpp
-
+    src/command_specs.cpp
+    src/payloads.cpp
     src/list_options.cpp
     src/exporter.cpp
     src/uploader.cpp
@@ -167,305 +167,46 @@ add_executable(grm
     src/formatter.cpp
 )
 
-target_link_libraries(grm PRIVATE
+target_link_libraries(grm_core PUBLIC
     ${TDJSON_LDFLAGS}
     ${JSONC_LIBRARIES}
 )
 
+add_executable(grm src/main.cpp)
+target_link_libraries(grm PRIVATE grm_core)
+
 include(CTest)
 if(BUILD_TESTING)
+    set(GRM_TESTS
+        test_json_utils
+        test_cli_routing
+        test_completion
+        test_command_registry
+        test_folder
+        test_search
+        test_export
+        test_file
+        test_topic
+        test_formatter
+        test_render_engine
+        test_downloader
+        test_chat_crud
+        test_topic_crud
+        test_msg_crud
+        test_td_client_flush
+        test_cli_options
+        test_config
+        test_story
+        test_status
+    )
 
-add_executable(test_json_utils
-    tests/test_json_utils.cpp
-    src/json_utils.cpp
-)
-target_link_libraries(test_json_utils PRIVATE ${JSONC_LIBRARIES})
-add_test(NAME test_json_utils COMMAND test_json_utils)
+    foreach(test_name IN LISTS GRM_TESTS)
+        add_executable(${test_name} tests/${test_name}.cpp)
+        target_link_libraries(${test_name} PRIVATE grm_core)
+        add_test(NAME ${test_name} COMMAND ${test_name})
+    endforeach()
 
-add_executable(test_cli_routing
-    tests/test_cli_routing.cpp
-    src/app.cpp
-    src/td_client.cpp
-    src/cmd_auth.cpp
-    src/cmd_chat.cpp
-    src/cmd_msg.cpp
-    src/cmd_topic.cpp
-    src/cmd_file.cpp
-    src/cmd_folder.cpp
-    src/cmd_search.cpp
-    src/cmd_story.cpp
-    src/cmd_status.cpp
-    src/cmd_completion.cpp
-    src/command_registry.cpp
-    src/list_options.cpp
-    src/exporter.cpp
-    src/uploader.cpp
-    src/downloader.cpp
-    src/formatter.cpp
-    src/config.cpp
-    src/logger.cpp
-    src/json_utils.cpp
-)
-target_link_libraries(test_cli_routing PRIVATE ${TDJSON_LIBRARIES} ${JSONC_LIBRARIES})
-add_test(NAME test_cli_routing COMMAND test_cli_routing)
-
-add_executable(test_completion
-    tests/test_completion.cpp
-    src/app.cpp
-    src/td_client.cpp
-    src/cmd_auth.cpp
-    src/cmd_chat.cpp
-    src/cmd_msg.cpp
-    src/cmd_topic.cpp
-    src/cmd_file.cpp
-    src/cmd_folder.cpp
-    src/cmd_search.cpp
-    src/cmd_story.cpp
-    src/cmd_status.cpp
-    src/cmd_completion.cpp
-    src/command_registry.cpp
-    src/list_options.cpp
-    src/exporter.cpp
-    src/uploader.cpp
-    src/downloader.cpp
-    src/formatter.cpp
-    src/config.cpp
-    src/logger.cpp
-    src/json_utils.cpp
-)
-target_link_libraries(test_completion PRIVATE ${TDJSON_LIBRARIES} ${JSONC_LIBRARIES})
-add_test(NAME test_completion COMMAND test_completion)
-
-add_executable(test_command_registry
-    tests/test_command_registry.cpp
-    src/command_registry.cpp
-    src/app.cpp
-    src/td_client.cpp
-    src/cmd_auth.cpp
-    src/cmd_chat.cpp
-    src/cmd_msg.cpp
-    src/cmd_topic.cpp
-    src/cmd_file.cpp
-    src/cmd_folder.cpp
-    src/cmd_search.cpp
-    src/cmd_story.cpp
-    src/cmd_status.cpp
-    src/cmd_completion.cpp
-    src/list_options.cpp
-    src/exporter.cpp
-    src/uploader.cpp
-    src/downloader.cpp
-    src/formatter.cpp
-    src/config.cpp
-    src/logger.cpp
-    src/json_utils.cpp
-)
-target_link_libraries(test_command_registry PRIVATE ${TDJSON_LIBRARIES} ${JSONC_LIBRARIES})
-add_test(NAME test_command_registry COMMAND test_command_registry)
-
-
-add_executable(test_folder
-    tests/test_folder.cpp
-    src/cmd_folder.cpp
-    src/cmd_search.cpp
-    src/cmd_story.cpp
-    src/cmd_status.cpp
-    src/command_registry.cpp
-    src/app.cpp
-    src/td_client.cpp
-    src/cmd_auth.cpp
-    src/cmd_chat.cpp
-    src/cmd_msg.cpp
-    src/cmd_topic.cpp
-    src/cmd_file.cpp
-    src/cmd_completion.cpp
-    src/list_options.cpp
-    src/exporter.cpp
-    src/uploader.cpp
-    src/downloader.cpp
-    src/formatter.cpp
-    src/config.cpp
-    src/logger.cpp
-    src/json_utils.cpp
-)
-target_link_libraries(test_folder PRIVATE ${TDJSON_LIBRARIES} ${JSONC_LIBRARIES})
-add_test(NAME test_folder COMMAND test_folder)
-
-add_executable(test_search
-    tests/test_search.cpp
-    src/cmd_search.cpp
-    src/cmd_folder.cpp
-    src/cmd_story.cpp
-    src/cmd_status.cpp
-    src/command_registry.cpp
-    src/app.cpp
-    src/td_client.cpp
-    src/cmd_auth.cpp
-    src/cmd_chat.cpp
-    src/cmd_msg.cpp
-    src/cmd_topic.cpp
-    src/cmd_file.cpp
-    src/cmd_completion.cpp
-    src/list_options.cpp
-    src/exporter.cpp
-    src/uploader.cpp
-    src/downloader.cpp
-    src/formatter.cpp
-    src/config.cpp
-    src/logger.cpp
-    src/json_utils.cpp
-)
-target_link_libraries(test_search PRIVATE ${TDJSON_LIBRARIES} ${JSONC_LIBRARIES})
-add_test(NAME test_search COMMAND test_search)
-
-
-add_executable(test_export
-    tests/test_export.cpp
-    src/exporter.cpp
-    src/json_utils.cpp
-)
-target_link_libraries(test_export PRIVATE ${JSONC_LIBRARIES})
-add_test(NAME test_export COMMAND test_export)
-
-
-add_executable(test_file
-    tests/test_file.cpp
-    src/uploader.cpp
-    src/json_utils.cpp
-)
-target_link_libraries(test_file PRIVATE ${JSONC_LIBRARIES})
-add_test(NAME test_file COMMAND test_file)
-
-
-add_executable(test_topic
-    tests/test_topic.cpp
-    src/uploader.cpp
-    src/json_utils.cpp
-)
-target_link_libraries(test_topic PRIVATE ${JSONC_LIBRARIES})
-add_test(NAME test_topic COMMAND test_topic)
-
-add_executable(test_formatter
-    tests/test_formatter.cpp
-    src/formatter.cpp
-    src/json_utils.cpp
-)
-target_link_libraries(test_formatter PRIVATE ${JSONC_LIBRARIES})
-add_test(NAME test_formatter COMMAND test_formatter)
-
-add_executable(test_render_engine
-    tests/test_render_engine.cpp
-    src/formatter.cpp
-    src/json_utils.cpp
-)
-target_link_libraries(test_render_engine PRIVATE ${JSONC_LIBRARIES})
-add_test(NAME test_render_engine COMMAND test_render_engine)
-
-add_executable(test_downloader
-    tests/test_downloader.cpp
-    src/downloader.cpp
-)
-add_test(NAME test_downloader COMMAND test_downloader)
-
-add_executable(test_chat_crud
-    tests/test_chat_crud.cpp
-    src/json_utils.cpp
-)
-target_link_libraries(test_chat_crud PRIVATE ${JSONC_LIBRARIES})
-add_test(NAME test_chat_crud COMMAND test_chat_crud)
-
-add_executable(test_topic_crud
-    tests/test_topic_crud.cpp
-    src/json_utils.cpp
-)
-target_link_libraries(test_topic_crud PRIVATE ${JSONC_LIBRARIES})
-add_test(NAME test_topic_crud COMMAND test_topic_crud)
-
-add_executable(test_msg_crud
-    tests/test_msg_crud.cpp
-    src/json_utils.cpp
-)
-target_link_libraries(test_msg_crud PRIVATE ${JSONC_LIBRARIES})
-add_test(NAME test_msg_crud COMMAND test_msg_crud)
-
-add_executable(test_td_client_flush
-    tests/test_td_client_flush.cpp
-    src/td_client.cpp
-    src/config.cpp
-    src/logger.cpp
-    src/json_utils.cpp
-)
-target_link_libraries(test_td_client_flush PRIVATE ${TDJSON_LIBRARIES} ${JSONC_LIBRARIES})
-add_test(NAME test_td_client_flush COMMAND test_td_client_flush)
-set_tests_properties(test_td_client_flush PROPERTIES RUN_SERIAL TRUE)
-
-add_executable(test_cli_options
-    tests/test_cli_options.cpp
-)
-add_test(NAME test_cli_options COMMAND test_cli_options)
-
-add_executable(test_config
-    tests/test_config.cpp
-    src/config.cpp
-    src/json_utils.cpp
-)
-target_link_libraries(test_config PRIVATE ${JSONC_LIBRARIES})
-add_test(NAME test_config COMMAND test_config)
-
-add_executable(test_story
-    tests/test_story.cpp
-    src/cmd_story.cpp
-    src/app.cpp
-    src/td_client.cpp
-    src/cmd_auth.cpp
-    src/cmd_chat.cpp
-    src/cmd_msg.cpp
-    src/cmd_topic.cpp
-    src/cmd_file.cpp
-    src/cmd_folder.cpp
-    src/cmd_search.cpp
-    src/cmd_status.cpp
-    src/cmd_completion.cpp
-    src/command_registry.cpp
-    src/list_options.cpp
-    src/exporter.cpp
-    src/uploader.cpp
-    src/downloader.cpp
-    src/formatter.cpp
-    src/config.cpp
-    src/logger.cpp
-    src/json_utils.cpp
-)
-target_link_libraries(test_story PRIVATE ${TDJSON_LIBRARIES} ${JSONC_LIBRARIES})
-add_test(NAME test_story COMMAND test_story)
-
-add_executable(test_status
-    tests/test_status.cpp
-    src/cmd_status.cpp
-    src/app.cpp
-    src/td_client.cpp
-    src/cmd_auth.cpp
-    src/cmd_chat.cpp
-    src/cmd_msg.cpp
-    src/cmd_topic.cpp
-    src/cmd_file.cpp
-    src/cmd_folder.cpp
-    src/cmd_search.cpp
-    src/cmd_story.cpp
-    src/cmd_completion.cpp
-    src/command_registry.cpp
-    src/list_options.cpp
-    src/exporter.cpp
-    src/uploader.cpp
-    src/downloader.cpp
-    src/formatter.cpp
-    src/config.cpp
-    src/logger.cpp
-    src/json_utils.cpp
-)
-target_link_libraries(test_status PRIVATE ${TDJSON_LIBRARIES} ${JSONC_LIBRARIES})
-add_test(NAME test_status COMMAND test_status)
-
+    set_tests_properties(test_td_client_flush PROPERTIES RUN_SERIAL TRUE)
 endif()
 
 install(TARGETS grm DESTINATION bin)

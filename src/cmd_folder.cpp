@@ -2,112 +2,12 @@
 #include "grm/formatter.hpp"
 #include "grm/json_utils.hpp"
 #include "grm/logger.hpp"
+#include "grm/string_utils.hpp"
 #include <charconv>
 #include <format>
 #include <iostream>
 
 namespace grm {
-
-CommandSpec get_folder_spec() {
-  return CommandSpec{
-      "folder",
-      "Manage Telegram chat folders and organization filters",
-      {SubcommandSpec{
-           "ls",
-           "[-v|--verbose]",
-           "List all configured chat folders and organization filters",
-           {OptionSpec{"-v",
-                       "--verbose",
-                       "",
-                       "Display verbose folder details and chat ID lists",
-                       {}},
-            OptionSpec{
-                "-h", "--help", "", "Show folder list help message", {}}}},
-       SubcommandSpec{
-           "create",
-           "<title> [options...]",
-           "Create a new chat folder filter",
-           {OptionSpec{"-g",
-                       "--include-groups",
-                       "",
-                       "Include group chats in folder",
-                       {}},
-            OptionSpec{"-c",
-                       "--include-channels",
-                       "",
-                       "Include channels in folder",
-                       {}},
-            OptionSpec{
-                "-b", "--include-bots", "", "Include bots in folder", {}},
-            OptionSpec{"-C",
-                       "--include-contacts",
-                       "",
-                       "Include contacts in folder",
-                       {}},
-            OptionSpec{"-N",
-                       "--include-non-contacts",
-                       "",
-                       "Include non-contacts in folder",
-                       {}},
-            OptionSpec{"", "--exclude-muted", "", "Exclude muted chats", {}},
-            OptionSpec{"", "--exclude-read", "", "Exclude read chats", {}},
-            OptionSpec{
-                "", "--exclude-archived", "", "Exclude archived chats", {}},
-            OptionSpec{"-i",
-                       "--include-chats",
-                       "<ids...>",
-                       "Comma-separated chat IDs to include",
-                       {}},
-            OptionSpec{"-p",
-                       "--pinned-chats",
-                       "<ids...>",
-                       "Comma-separated chat IDs to pin",
-                       {}},
-            OptionSpec{
-                "-h", "--help", "", "Show folder create help message", {}}}},
-       SubcommandSpec{
-           "edit",
-           "<folder_id> [options...]",
-           "Modify an existing chat folder title, filters, or chats",
-           {OptionSpec{"-t", "--title", "<title>", "Update folder title", {}},
-            OptionSpec{
-                "-a", "--add-chat", "<id>", "Add chat ID to included list", {}},
-            OptionSpec{"-r",
-                       "--remove-chat",
-                       "<id>",
-                       "Remove chat ID from included list",
-                       {}},
-            OptionSpec{"-P", "--pin-chat", "<id>", "Pin chat ID in folder", {}},
-            OptionSpec{
-                "-U", "--unpin-chat", "<id>", "Unpin chat ID in folder", {}},
-            OptionSpec{
-                "-h", "--help", "", "Show folder edit help message", {}}}},
-       SubcommandSpec{
-           "delete",
-           "<folder_id>",
-           "Remove a chat folder filter by ID",
-           {OptionSpec{
-               "-h", "--help", "", "Show folder delete help message", {}}}}},
-      {}};
-}
-
-static std::expected<int32_t, std::string> parse_int32(std::string_view str) {
-  int32_t val = 0;
-  auto [ptr, ec] = std::from_chars(str.data(), str.data() + str.size(), val);
-  if (ec != std::errc{} || ptr != str.data() + str.size()) {
-    return std::unexpected("Invalid integer: " + std::string(str));
-  }
-  return val;
-}
-
-static std::expected<int64_t, std::string> parse_int64(std::string_view str) {
-  int64_t val = 0;
-  auto [ptr, ec] = std::from_chars(str.data(), str.data() + str.size(), val);
-  if (ec != std::errc{} || ptr != str.data() + str.size()) {
-    return std::unexpected("Invalid chat ID integer: " + std::string(str));
-  }
-  return val;
-}
 
 void App::print_folder_help(fmt::OutputFormat format) {
   if (format == fmt::OutputFormat::Json || format == fmt::OutputFormat::JsonL) {
@@ -302,6 +202,24 @@ App::cmd_folder_ls(const std::vector<std::string> &args) {
   return 0;
 }
 
+static void append_csv_ids(std::string_view raw, std::vector<int64_t> &out) {
+  while (!raw.empty()) {
+    auto pos = raw.find(',');
+    std::string_view token =
+        (pos == std::string_view::npos) ? raw : raw.substr(0, pos);
+    token = trim(token);
+    if (!token.empty()) {
+      if (auto cid = parse_int64(token)) {
+        out.push_back(*cid);
+      }
+    }
+    if (pos == std::string_view::npos) {
+      break;
+    }
+    raw.remove_prefix(pos + 1);
+  }
+}
+
 std::expected<int, std::string>
 App::cmd_folder_create(const std::vector<std::string> &args) {
   if (is_help_requested(args)) {
@@ -347,14 +265,10 @@ App::cmd_folder_create(const std::vector<std::string> &args) {
       exc_archived = true;
     } else if ((arg == "-i" || arg == "--include-chats") &&
                i + 1 < args.size()) {
-      if (auto cid = parse_int64(args[++i])) {
-        included_ids.push_back(*cid);
-      }
+      append_csv_ids(args[++i], included_ids);
     } else if ((arg == "-p" || arg == "--pinned-chats") &&
                i + 1 < args.size()) {
-      if (auto cid = parse_int64(args[++i])) {
-        pinned_ids.push_back(*cid);
-      }
+      append_csv_ids(args[++i], pinned_ids);
     }
   }
 
@@ -378,10 +292,16 @@ App::cmd_folder_create(const std::vector<std::string> &args) {
   }
   pin_json += "]";
 
+  const std::string escaped_title = escape_json_string(title);
   const std::string payload = std::format(
       R"({{
     "folder": {{
       "@type": "chatFolder",
+      "name": {{
+        "@type": "chatFolderName",
+        "text": {{"@type": "formattedText", "text": "{}", "entities": []}},
+        "animate_custom_emoji": true
+      }},
       "title": "{}",
       "icon": {{"@type": "chatFolderIcon", "name": "Custom"}},
       "color_id": -1,
@@ -398,7 +318,7 @@ App::cmd_folder_create(const std::vector<std::string> &args) {
       "include_channels": {}
     }}
   }})",
-      escape_json_string(title), pin_json, inc_json,
+      escaped_title, escaped_title, pin_json, inc_json,
       exc_muted ? "true" : "false", exc_read ? "true" : "false",
       exc_archived ? "true" : "false", inc_contacts ? "true" : "false",
       inc_non_contacts ? "true" : "false", inc_bots ? "true" : "false",
@@ -415,7 +335,7 @@ App::cmd_folder_create(const std::vector<std::string> &args) {
       options_.format == fmt::OutputFormat::JsonL) {
     std::cout << std::format(
                      R"({{"ok":true,"action":"create","id":{},"title":"{}"}})",
-                     new_id, escape_json_string(title))
+                     new_id, escaped_title)
               << "\n";
   } else {
     std::cout << std::format(
@@ -456,8 +376,10 @@ App::cmd_folder_edit(const std::vector<std::string> &args) {
         std::format("Folder ID {} not found: {}", fid, curr_res.error()));
   }
 
-  std::string title =
-      curr_res->get_string("title").value_or("Folder " + std::to_string(fid));
+  std::string title = extract_folder_title(*curr_res);
+  if (title.empty()) {
+    title = "Folder " + std::to_string(fid);
+  }
   bool inc_groups = curr_res->get_bool("include_groups").value_or(false);
   bool inc_channels = curr_res->get_bool("include_channels").value_or(false);
   bool inc_bots = curr_res->get_bool("include_bots").value_or(false);
@@ -479,6 +401,10 @@ App::cmd_folder_edit(const std::vector<std::string> &args) {
   for (const auto &val : curr_res->get_array("pinned_chat_ids")) {
     if (auto id = val.as_int64())
       pinned_ids.push_back(*id);
+  }
+  for (const auto &val : curr_res->get_array("excluded_chat_ids")) {
+    if (auto id = val.as_int64())
+      excluded_ids.push_back(*id);
   }
 
   for (size_t i = 1; i < args.size(); ++i) {
@@ -518,17 +444,31 @@ App::cmd_folder_edit(const std::vector<std::string> &args) {
   }
   pin_json += "]";
 
+  std::string exc_json = "[";
+  for (size_t i = 0; i < excluded_ids.size(); ++i) {
+    if (i > 0)
+      exc_json += ",";
+    exc_json += std::to_string(excluded_ids[i]);
+  }
+  exc_json += "]";
+
+  const std::string escaped_title = escape_json_string(title);
   const std::string payload = std::format(
       R"({{
     "chat_folder_id": {},
     "folder": {{
       "@type": "chatFolder",
+      "name": {{
+        "@type": "chatFolderName",
+        "text": {{"@type": "formattedText", "text": "{}", "entities": []}},
+        "animate_custom_emoji": true
+      }},
       "title": "{}",
       "icon": {{"@type": "chatFolderIcon", "name": "Custom"}},
       "color_id": -1,
       "pinned_chat_ids": {},
       "included_chat_ids": {},
-      "excluded_chat_ids": [],
+      "excluded_chat_ids": {},
       "exclude_muted": {},
       "exclude_read": {},
       "exclude_archived": {},
@@ -539,7 +479,7 @@ App::cmd_folder_edit(const std::vector<std::string> &args) {
       "include_channels": {}
     }}
   }})",
-      fid, escape_json_string(title), pin_json, inc_json,
+      fid, escaped_title, escaped_title, pin_json, inc_json, exc_json,
       exc_muted ? "true" : "false", exc_read ? "true" : "false",
       exc_archived ? "true" : "false", inc_contacts ? "true" : "false",
       inc_non_contacts ? "true" : "false", inc_bots ? "true" : "false",
@@ -554,7 +494,7 @@ App::cmd_folder_edit(const std::vector<std::string> &args) {
       options_.format == fmt::OutputFormat::JsonL) {
     std::cout << std::format(
                      R"({{"ok":true,"action":"edit","id":{},"title":"{}"}})",
-                     fid, escape_json_string(title))
+                     fid, escaped_title)
               << "\n";
   } else {
     std::cout << std::format(

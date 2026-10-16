@@ -34,7 +34,7 @@ void info(std::string_view msg) {
   auto &state = get_state();
   std::scoped_lock lock(state.mutex);
   if (state.verbosity >= VerbosityLevel::Normal) {
-    std::cout << "[INFO] " << msg << '\n';
+    std::cerr << "[INFO] " << msg << '\n';
   }
 }
 
@@ -58,7 +58,7 @@ void auth(std::string_view msg) {
   auto &state = get_state();
   std::scoped_lock lock(state.mutex);
   if (state.verbosity >= VerbosityLevel::Normal) {
-    std::cout << "[AUTH] " << msg << '\n';
+    std::cerr << "[AUTH] " << msg << '\n';
   }
 }
 
@@ -66,7 +66,7 @@ void verbose(std::string_view msg) {
   auto &state = get_state();
   std::scoped_lock lock(state.mutex);
   if (state.verbosity >= VerbosityLevel::Verbose) {
-    std::cout << "[VERBOSE] " << msg << '\n';
+    std::cerr << "[VERBOSE] " << msg << '\n';
   }
 }
 
@@ -74,7 +74,7 @@ void debug(std::string_view msg) {
   auto &state = get_state();
   std::scoped_lock lock(state.mutex);
   if (state.verbosity >= VerbosityLevel::Debug) {
-    std::cout << "[DEBUG] " << msg << '\n';
+    std::cerr << "[DEBUG] " << msg << '\n';
   }
 }
 

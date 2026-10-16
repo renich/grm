@@ -2,6 +2,7 @@
 
 #include <expected>
 #include <filesystem>
+#include <ostream>
 #include <string>
 #include <vector>
 
@@ -17,6 +18,11 @@ struct MessageRecord {
 
 class Exporter {
 public:
+  static void write_json(const std::vector<MessageRecord> &messages,
+                         std::ostream &out);
+  static void write_csv(const std::vector<MessageRecord> &messages,
+                        std::ostream &out);
+
   [[nodiscard]] static std::expected<void, std::string>
   to_json(const std::vector<MessageRecord> &messages,
           const std::filesystem::path &out_path);

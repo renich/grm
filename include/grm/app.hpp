@@ -1,6 +1,6 @@
 #pragma once
 
-#include "grm/command_registry.hpp"
+#include "grm/command_specs.hpp"
 #include "grm/config.hpp"
 #include "grm/logger.hpp"
 #include "grm/td_client.hpp"
@@ -14,16 +14,6 @@
 #include <vector>
 
 namespace grm {
-
-// Feature module self-registration spec accessors
-CommandSpec get_login_spec();
-CommandSpec get_logout_spec();
-CommandSpec get_chat_spec();
-CommandSpec get_msg_spec();
-CommandSpec get_topic_spec();
-CommandSpec get_file_spec();
-CommandSpec get_folder_spec();
-CommandSpec get_completion_spec();
 
 struct SenderInfo {
   std::string chosen_name;
@@ -61,7 +51,9 @@ public:
   print_login_help(fmt::OutputFormat format = fmt::OutputFormat::Auto);
   static void
   print_logout_help(fmt::OutputFormat format = fmt::OutputFormat::Auto);
-  [[nodiscard]] static CommandSpec get_search_spec();
+  [[nodiscard]] static CommandSpec get_search_spec() {
+    return grm::get_search_spec();
+  }
   static void
   print_search_help(fmt::OutputFormat format = fmt::OutputFormat::Auto);
   static void

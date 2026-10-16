@@ -1,6 +1,6 @@
 #pragma once
 
-#include "grm/command_registry.hpp"
+#include "grm/command_specs.hpp"
 #include <cstdint>
 #include <expected>
 #include <string>
@@ -24,8 +24,6 @@ struct StatusSetOptions {
 struct StatusClearOptions {
   int64_t chat_id{0}; // 0 for user, or channel/supergroup ID
 };
-
-[[nodiscard]] CommandSpec get_status_spec();
 
 [[nodiscard]] bool parse_status_ls_args(const std::vector<std::string> &args,
                                         StatusListOptions &opts,

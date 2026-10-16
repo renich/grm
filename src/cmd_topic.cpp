@@ -3,6 +3,8 @@
 #include "grm/json_utils.hpp"
 #include "grm/list_options.hpp"
 #include "grm/logger.hpp"
+#include "grm/payloads.hpp"
+#include "grm/string_utils.hpp"
 #include <algorithm>
 #include <charconv>
 #include <format>
@@ -10,87 +12,6 @@
 #include <regex>
 
 namespace grm {
-
-CommandSpec get_topic_spec() {
-  return CommandSpec{
-      "topic",
-      "Manage supergroup forum topics",
-      {SubcommandSpec{
-           "ls",
-           "[-n|--limit <N>] <supergroup_id>",
-           "List forum topics in supergroup",
-           {OptionSpec{"-n",
-                       "--limit",
-                       "<N>",
-                       "Maximum topics to display (default: 100)",
-                       {}},
-            OptionSpec{
-                "-h", "--help", "", "Show topic list help message", {}}}},
-       SubcommandSpec{
-           "create",
-           "[-e|--emoji <id>] [--icon-color <color>] <supergroup_id> "
-           "\"<name>\"",
-           "Create a new forum topic in supergroup",
-           {OptionSpec{
-                "-e", "--emoji", "<id>", "Custom Telegram emoji icon ID", {}},
-            OptionSpec{"",
-                       "--icon-color",
-                       "<color>",
-                       "RGB icon color (e.g. 0x6FB9F0)",
-                       {}},
-            OptionSpec{
-                "-h", "--help", "", "Show create topic help message", {}}}},
-       SubcommandSpec{
-           "info",
-           "<supergroup_id> <topic_id>",
-           "View topic metadata and settings",
-           {OptionSpec{
-               "-h", "--help", "", "Show topic info help message", {}}}},
-       SubcommandSpec{
-           "edit",
-           "[-e|--emoji <id>] <supergroup_id> <topic_id> [\"<name>\"]",
-           "Edit topic title or icon",
-           {OptionSpec{
-                "-e", "--emoji", "<id>", "Custom Telegram emoji icon ID", {}},
-            OptionSpec{
-                "-h", "--help", "", "Show edit topic help message", {}}}},
-       SubcommandSpec{
-           "close",
-           "<supergroup_id> <topic_id>",
-           "Close forum topic thread",
-           {OptionSpec{"-h", "--help", "", "Show close help message", {}}}},
-       SubcommandSpec{
-           "reopen",
-           "<supergroup_id> <topic_id>",
-           "Reopen closed forum topic thread",
-           {OptionSpec{"-h", "--help", "", "Show reopen help message", {}}}},
-       SubcommandSpec{
-           "pin",
-           "<supergroup_id> <topic_id>",
-           "Pin topic to top of topic list",
-           {OptionSpec{"-h", "--help", "", "Show pin help message", {}}}},
-       SubcommandSpec{
-           "unpin",
-           "<supergroup_id> <topic_id>",
-           "Unpin topic from topic list",
-           {OptionSpec{"-h", "--help", "", "Show unpin help message", {}}}},
-       SubcommandSpec{
-           "delete",
-           "<supergroup_id> <topic_id>",
-           "Delete topic and message thread history",
-           {OptionSpec{
-               "-h", "--help", "", "Show delete topic help message", {}}}}},
-      {}};
-}
-
-static std::expected<int64_t, std::string> parse_int64(std::string_view str) {
-  int64_t val = 0;
-  auto [ptr, ec] = std::from_chars(str.data(), str.data() + str.size(), val);
-  if (ec != std::errc{} || ptr != str.data() + str.size()) {
-    return std::unexpected("Invalid integer: " + std::string(str));
-  }
-  return val;
-}
 
 static std::expected<int32_t, std::string> parse_color(std::string_view str) {
   int32_t val = 0;
@@ -157,6 +78,7 @@ App::cmd_topic_ls(const std::vector<std::string> &args) {
         "query": "{}",
         "offset_date": 0,
         "offset_message_id": 0,
+        "offset_forum_topic_id": 0,
         "offset_message_thread_id": 0,
         "limit": 100
       }})",
@@ -305,18 +227,8 @@ App::cmd_topic_create(const std::vector<std::string> &args) {
     return std::unexpected(res.error());
   ensure_chat_loaded(*cid_res);
 
-  const std::string payload = std::format(
-      R"({{
-        "chat_id": {},
-        "name": "{}",
-        "is_name_implicit": false,
-        "icon": {{
-          "@type": "forumTopicIcon",
-          "color": {},
-          "custom_emoji_id": {}
-        }}
-      }})",
-      *cid_res, escape_json_string(name), icon_color, icon_emoji_id);
+  const std::string payload = payloads::build_create_topic_payload(
+      *cid_res, name, icon_color, icon_emoji_id);
 
   auto res = client_->send_request("createForumTopic", payload, 10.0);
   if (!res) {
@@ -372,13 +284,26 @@ App::cmd_topic_edit(const std::vector<std::string> &args) {
     return 0;
   }
 
-  std::string icon_emoji_id = "0";
+  int64_t icon_emoji_id = 0;
   bool has_icon = false;
   std::vector<std::string> positional;
   for (size_t i = 0; i < args.size(); ++i) {
-    if ((args[i] == "-e" || args[i] == "--emoji" || args[i] == "--icon") &&
+    const auto &arg = args[i];
+    if ((arg == "-e" || arg == "--emoji" || arg == "--icon") &&
         i + 1 < args.size()) {
-      icon_emoji_id = args[++i];
+      auto eid = parse_int64(args[++i]);
+      if (!eid) {
+        return std::unexpected("Invalid emoji ID: " + args[i]);
+      }
+      icon_emoji_id = *eid;
+      has_icon = true;
+    } else if (arg.starts_with("--emoji=")) {
+      auto eid = parse_int64(arg.substr(8));
+      if (!eid) {
+        return std::unexpected("Invalid emoji ID: " +
+                               std::string(arg.substr(8)));
+      }
+      icon_emoji_id = *eid;
       has_icon = true;
     } else {
       positional.push_back(args[i]);
@@ -401,17 +326,8 @@ App::cmd_topic_edit(const std::vector<std::string> &args) {
   if (auto res = ensure_authenticated(); !res)
     return std::unexpected(res.error());
 
-  const std::string payload = std::format(
-      R"({{
-        "chat_id": {},
-        "message_thread_id": {},
-        "forum_topic_id": {},
-        "name": "{}",
-        "edit_icon_custom_emoji": {},
-        "icon_custom_emoji_id": "{}"
-      }})",
-      *cid_res, *tid_res, *tid_res, escape_json_string(new_name),
-      has_icon ? "true" : "false", icon_emoji_id.empty() ? "0" : icon_emoji_id);
+  const std::string payload = payloads::build_edit_topic_payload(
+      *cid_res, *tid_res, new_name, has_icon, icon_emoji_id);
 
   auto res = client_->send_request("editForumTopic", payload, 10.0);
   if (!res) {
@@ -443,14 +359,8 @@ App::cmd_topic_toggle_close(const std::vector<std::string> &args, bool close) {
   if (auto res = ensure_authenticated(); !res)
     return std::unexpected(res.error());
 
-  const std::string payload = std::format(
-      R"({{
-        "chat_id": {},
-        "message_thread_id": {},
-        "forum_topic_id": {},
-        "is_closed": {}
-      }})",
-      *cid_res, *tid_res, *tid_res, close ? "true" : "false");
+  const std::string payload =
+      payloads::build_toggle_topic_close_payload(*cid_res, *tid_res, close);
 
   auto res = client_->send_request("toggleForumTopicIsClosed", payload, 10.0);
   if (!res) {
@@ -523,13 +433,8 @@ App::cmd_topic_delete(const std::vector<std::string> &args) {
   if (auto res = ensure_authenticated(); !res)
     return std::unexpected(res.error());
 
-  const std::string payload = std::format(
-      R"({{
-        "chat_id": {},
-        "message_thread_id": {},
-        "forum_topic_id": {}
-      }})",
-      *cid_res, *tid_res, *tid_res);
+  const std::string payload =
+      payloads::build_delete_topic_payload(*cid_res, *tid_res);
 
   auto res = client_->send_request("deleteForumTopic", payload, 10.0);
   if (!res) {

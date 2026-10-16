@@ -1,6 +1,6 @@
-======================================================
+==================================================
 [TECH-010] Release Procedure & Versioning Playbook
-======================================================
+==================================================
 
 Overview
 --------
@@ -11,7 +11,7 @@ Requirement Mapping
 Fulfills `[FUNC-001]`.
 
 Multi-File Version Alignment Checklist
----------------------------------------
+--------------------------------------
 Prior to tagging any release, the version string (e.g. ``0.8.1``) must be aligned across the codebase:
 
 #. **`CMakeLists.txt <CMakeLists.txt>`_**:

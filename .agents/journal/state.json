@@ -1,7 +1,7 @@
 {
   "current_phase": "Phase 9 - Stories & Status Management (Completed)",
   "journal_version": "0.2.0",
-  "objective": "Comprehensive codebase polish and zero-trust audit",
+  "objective": "Release v0.10.2 and lean GitLab CI pipeline",
   "pjp_version": "0.8.0",
-  "version": "v0.10.1"
+  "version": "v0.10.2"
 }

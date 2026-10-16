@@ -20,10 +20,10 @@ Audit Sources of Truth:
 * **The Reality**: Source code in ``src/``, headers in ``include/grm/``, tests in ``tests/``, build automation in ``GNUmakefile`` and ``CMakeLists.txt``, manual pages in ``docs/man/``, and user guide in ``docs/user/``.
 
 Bidirectional Traceability Verification
-========================================
+=======================================
 
 Spec-to-Code Traceability (Requirement Fulfillment)
-----------------------------------------------------
+---------------------------------------------------
 
 * **[FUNC-001] User Authentication**:
 
@@ -109,7 +109,7 @@ Spec-to-Code Traceability (Requirement Fulfillment)
   * Status: **VERIFIED** (Core & hardening complete; asynchronous parallel RPC and progressive streaming documented as pending future optimizations).
 
 Code-to-Spec Traceability (Scope Verification)
------------------------------------------------
+----------------------------------------------
 
 All physical source files in ``src/`` map directly to approved functional specifications and technical architecture documents. Zero unauthorized external library dependencies or un-specced commands were detected.
 

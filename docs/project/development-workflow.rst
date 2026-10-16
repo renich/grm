@@ -82,7 +82,7 @@ When introducing a new CLI subcommand, flag, or core subsystem to **grm**, follo
 * Verify the installed binary (`~/.local/bin/grm`) directly in your user shell environment.
 
 8. Static Analysis & Code Formatting
--------------------------------------
+------------------------------------
 
 * Run strict linting and formatting targets:
 

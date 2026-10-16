@@ -58,7 +58,7 @@ Examples
 --------
 
 Human Interactive Output (Default):
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 .. code-block:: text
 
@@ -68,7 +68,7 @@ Human Interactive Output (Default):
    777000               Private Chat    Telegram
 
 Markdown Output for LLM Prompting (``grm chat ls --format markdown``):
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 .. code-block:: markdown
 

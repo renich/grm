@@ -2,12 +2,12 @@
 grm
 ===
 
--------------------------------
+----------------------------
 Group & Telegram Manager CLI
--------------------------------
+----------------------------
 
 :Author: Rénich Bon Ćirić <renich@evalinux.com>
-:Date: 2026-08-05
+:Date: 2026-10-15
 :Manual section: 1
 :Manual group: User Commands
 
@@ -46,7 +46,7 @@ GLOBAL OPTIONS
    Connect to Telegram Test Data Center (DC) environment.
 
 -F, --format *FMT*
-   Set output format: ``human``, ``markdown``, ``json``, or ``plain`` (default: ``auto``).
+   Set output format: ``human``, ``markdown``, ``json``, ``jsonl`` (or ``ndjson``), or ``plain`` (default: ``auto``).
 
 -N, --name-format *FMT*
    Set sender name display format: ``username`` (default, e.g. ``@username``) or ``fullname`` (e.g. ``First Last``).
@@ -211,11 +211,14 @@ grm msg delete [-e] *CHAT_ID* *MESSAGE_IDS...*
    -e, --for-everyone
       Delete messages for all chat participants.
 
-grm msg forward [--from *SOURCE_CHAT_ID*] [-t *TOPIC_ID*] [-c] [--remove-caption] *SOURCE_CHAT_ID* *TARGET_CHAT_ID* *MESSAGE_IDS...*
+grm msg forward [--from *SOURCE_CHAT_ID*] [--to *TARGET_CHAT_ID*] [-t *TOPIC_ID*] [-c] [--remove-caption] *SOURCE_CHAT_ID* *TARGET_CHAT_ID* *MESSAGE_IDS...*
    Forward one or more messages to another chat or forum topic. Supports text, photos, videos, documents, audio, and media albums.
 
    -f, --from *CHAT_ID*
       Source chat ID (optional when specified as first positional argument).
+
+   --to *CHAT_ID*
+      Target chat ID (optional when specified as second positional argument).
 
    -t, --topic *TOPIC_ID*
       Target forum topic ID in destination chat.
@@ -484,6 +487,120 @@ grm status clear [-C *CHAT_ID*]
    -C, --chat *CHAT_ID*
       Target supergroup or channel ID.
 
+folder
+------
+
+grm folder ls [-v]
+   List all custom chat folders.
+
+   -v, --verbose
+      Display detailed folder metadata and included chat ID lists.
+
+grm folder create [-g] [-c] [-b] [-C] [-N] [--exclude-muted] [--exclude-read] [--exclude-archived] [-i *CHAT_IDS*] [-p *CHAT_IDS*] "*TITLE*"
+   Create a new chat folder.
+
+   -g, --include-groups
+      Include group and supergroup chats.
+
+   -c, --include-channels
+      Include broadcast channels.
+
+   -b, --include-bots
+      Include bot conversations.
+
+   -C, --include-contacts
+      Include contact conversations.
+
+   -N, --include-non-contacts
+      Include non-contact conversations.
+
+   --exclude-muted
+      Exclude muted chats.
+
+   --exclude-read
+      Exclude read chats.
+
+   --exclude-archived
+      Exclude archived chats.
+
+   -i, --include-chats *CHAT_IDS*
+      Specific chat IDs to include (comma-separated or repeatable).
+
+   -p, --pinned-chats *CHAT_IDS*
+      Specific chat IDs to pin in the folder (comma-separated or repeatable).
+
+grm folder edit [-t "*TITLE*"] [-a *CHAT_ID*] [-r *CHAT_ID*] [-P *CHAT_ID*] [-U *CHAT_ID*] *FOLDER_ID*
+   Edit an existing chat folder configuration.
+
+   -t, --title "*TITLE*"
+      New display title for the folder.
+
+   -a, --add-chat *CHAT_ID*
+      Add chat ID to folder included list (repeatable).
+
+   -r, --remove-chat *CHAT_ID*
+      Remove chat ID from folder included list (repeatable).
+
+   -P, --pin-chat *CHAT_ID*
+      Pin chat ID in folder (repeatable).
+
+   -U, --unpin-chat *CHAT_ID*
+      Unpin chat ID from folder (repeatable).
+
+grm folder delete *FOLDER_ID*
+   Delete a chat folder by its numeric identifier.
+
+search
+------
+
+grm search *QUERY* [-n *LIMIT*] [-o *OFFSET*] [-v]
+   Execute an aggregated multi-domain search across chats, users, messages, and files.
+
+   -n, --limit *LIMIT*
+      Maximum search results per domain category (default: 20).
+
+   -o, --offset *OFFSET*
+      Offset starting result index (default: 0).
+
+   -v, --verbose
+      Display verbose entity metadata.
+
+grm search chats *QUERY* [-n *LIMIT*] [-o *OFFSET*] [-v]
+   Search public and private chats, supergroups, and broadcast channels.
+
+grm search supergroups *QUERY* [-n *LIMIT*] [-o *OFFSET*] [-v]
+   Search supergroups specifically, including forum supergroups.
+
+grm search channels *QUERY* [-n *LIMIT*] [-o *OFFSET*] [-v]
+   Search broadcast channels specifically.
+
+grm search msgs *QUERY* [-c *CHAT_ID*] [-n *LIMIT*] [-o *OFFSET*] [-v]
+   Search message history globally across all chats or scoped to a specific chat.
+
+   -c, --chat *CHAT_ID*
+      Restrict message search to target chat ID.
+
+grm search users *QUERY* [-n *LIMIT*] [-o *OFFSET*] [-v]
+   Search contacts, direct messages, and public user profiles.
+
+grm search files *QUERY* [-t *TYPE*] [-n *LIMIT*] [-o *OFFSET*] [-v]
+   Search file attachments and media across chats.
+
+   -t, --type *TYPE*
+      Filter attachment type: ``doc``, ``photo``, ``video``, ``audio``, or ``all`` (default: ``doc``).
+
+completion
+----------
+
+grm completion bash
+   Generate dynamic, context-aware autocompletion rules for Bash.
+
+grm completion zsh
+   Generate native completion function script for Zsh.
+
+grm completion fish
+   Generate completion definitions for Fish shell.
+
 EXIT STATUS
 ===========
 
@@ -501,56 +618,27 @@ PLANNED FEATURES & ROADMAP
 
 The following feature modules represent the planned functional roadmap for **grm**:
 
-1. Chat Folder Management (grm folder)
---------------------------------------
-
-* ``grm folder ls``: List defined chat folders, included chat types, and pinned chats (TDLib ``getChatFolder``).
-* ``grm folder create <title> [--include-groups] [--include-channels] [--include-chats <ids...>]``: Create custom chat folder (TDLib ``createChatFolder``).
-* ``grm folder edit <folder_id> [--title <title>] [--add-chat <id>] [--remove-chat <id>]``: Edit folder configuration (TDLib ``editChatFolder``).
-* ``grm folder delete <folder_id>``: Remove chat folder (TDLib ``deleteChatFolder``).
-
-2. Universal Cross-Domain Search (grm search)
----------------------------------------------
-
-* ``grm search chats <query>``: Global search across chats, channels, and supergroups (TDLib ``searchChats``, ``searchPublicChats``).
-* ``grm search msgs <query> [-c <chat_id>] [-t <type>]``: Search message contents, senders, and captions (TDLib ``searchMessages``, ``searchChatMessages``).
-* ``grm search users <query|phone|handle>``: Search user profiles and contacts (TDLib ``searchContacts``, ``searchUserByUsername``).
-
-3. Media & File Filtering/CRUD by Type (grm file)
--------------------------------------------------
-
-* ``grm file ls <chat_id> [--type photo|video|doc|audio|voice|url|all] [-n limit]``: List media attachments filtered by type (TDLib ``SearchMessagesFilter``).
-* ``grm file download <chat_id> <file_id|msg_id> [-o <path>]``: Download specific document or media attachment.
-* ``grm file download-all <chat_id> [--type photo|video|doc|audio|all] [-o <dir>]``: Bulk download matching media attachments.
-
-4. Contact Management (grm contact)
------------------------------------
+Contact Management
+------------------
 
 * ``grm contact ls``: List saved contacts and online availability status (TDLib ``getContacts``).
 * ``grm contact info <user_id|phone|handle>``: Inspect user profile details and bio (TDLib ``getUser``, ``getUserFullInfo``).
 * ``grm contact add <phone> <first_name> [last_name] [--share-phone]``: Import or add new contact (TDLib ``addContact``, ``importContacts``).
 * ``grm contact delete <user_id>``: Remove user from contacts (TDLib ``removeContacts``).
 
-5. Silent & Scheduled Messages (grm msg)
-----------------------------------------
+Silent & Scheduled Messages
+---------------------------
 
 * ``grm msg send <chat_id> "<message>" [--silent] [--schedule-at "<datetime|duration>"] [--send-when-online]``: Send silent notifications (TDLib ``disable_notification``), schedule delivery at date/time (TDLib ``messageSchedulingStateSendAtDate``), or deliver when online (TDLib ``messageSchedulingStateSendWhenOnline``).
 * ``grm msg scheduled ls <chat_id>``: View pending scheduled messages.
 * ``grm msg scheduled delete <chat_id> <message_id>``: Cancel pending scheduled message.
 
-6. Audio CRUD & Media Processing Engine (grm audio)
----------------------------------------------------
+Audio & Voice Note Engine
+-------------------------
 
 * ``grm audio send <chat_id> <file_path> [--title "<title>"] [--performer "<performer>"] [--silent]``: Send audio files with metadata (TDLib ``inputMessageAudio``).
 * ``grm audio voice <chat_id> <voice_ogg_path> [--convert] [--silent]``: Send OGG/Opus voice notes (TDLib ``inputMessageVoiceNote``).
-* **SoX/libsox Engine Integration**: Native integration with **libsox** to probe audio metadata, convert audio formats to OGG/Opus voice notes, and calculate exact amplitude waveforms.
 * ``grm audio info <file_path>``: Inspect audio duration, sample rate, channels, and codec via libsox.
-
-7. Attachment Transmission: Inline Media vs. Raw Document
----------------------------------------------------------
-
-* **Inline Media (``--photo``, ``--video``, ``--animation``)**: Sent as compressed visual media (TDLib ``inputMessagePhoto``, ``inputMessageVideo``) featuring inline previews and streaming optimization.
-* **Uncompressed Document (``--file``/``--doc``)**: Sent as raw binary document attachments (TDLib ``inputMessageDocument``) preserving byte-for-byte fidelity without compression.
 
 ENVIRONMENT
 ===========

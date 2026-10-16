@@ -1,7 +1,10 @@
 #include "grm/app.hpp"
 #include "grm/command_registry.hpp"
+#include "grm/command_specs.hpp"
 #include "grm/formatter.hpp"
+#include "grm/json_utils.hpp"
 #include "grm/list_options.hpp"
+#include "grm/string_utils.hpp"
 #include <algorithm>
 #include <charconv>
 #include <chrono>
@@ -11,141 +14,6 @@
 #include <thread>
 
 namespace grm {
-
-namespace {
-
-std::expected<int64_t, std::string> parse_int64(std::string_view str) {
-  int64_t val = 0;
-  auto [ptr, ec] = std::from_chars(str.data(), str.data() + str.size(), val);
-  if (ec != std::errc{} || ptr != str.data() + str.size()) {
-    return std::unexpected(std::format("Invalid integer: '{}'", str));
-  }
-  return val;
-}
-
-std::expected<int32_t, std::string> parse_int32(std::string_view str) {
-  int32_t val = 0;
-  auto [ptr, ec] = std::from_chars(str.data(), str.data() + str.size(), val);
-  if (ec != std::errc{} || ptr != str.data() + str.size()) {
-    return std::unexpected(std::format("Invalid integer: '{}'", str));
-  }
-  return val;
-}
-
-} // namespace
-
-CommandSpec App::get_search_spec() {
-  CommandSpec spec;
-  spec.name = "search";
-  spec.description = "Universal cross-domain search across chats, supergroups, "
-                     "channels, users, messages, and files";
-
-  spec.subcommands = {
-      {"chats",
-       "<query> [-n|--limit <count>] [-o|--offset <count>] [-v|--verbose]",
-       "Search public and private chats, supergroups, and channels",
-       {{"-n",
-         "--limit",
-         "<count>",
-         "Maximum search results (default: 20)",
-         {}},
-        {"-o",
-         "--offset",
-         "<count>",
-         "Offset starting result index (default: 0)",
-         {}},
-        {"-v", "--verbose", "", "Show verbose search metadata", {}},
-        {"-h", "--help", "", "Show search chats help message", {}}}},
-      {"supergroups",
-       "<query> [-n|--limit <count>] [-o|--offset <count>] [-v|--verbose]",
-       "Search supergroups specifically (including forum supergroups)",
-       {{"-n",
-         "--limit",
-         "<count>",
-         "Maximum search results (default: 20)",
-         {}},
-        {"-o",
-         "--offset",
-         "<count>",
-         "Offset starting result index (default: 0)",
-         {}},
-        {"-v", "--verbose", "", "Show verbose search metadata", {}},
-        {"-h", "--help", "", "Show search supergroups help message", {}}}},
-      {"channels",
-       "<query> [-n|--limit <count>] [-o|--offset <count>] [-v|--verbose]",
-       "Search broadcast channels specifically",
-       {{"-n",
-         "--limit",
-         "<count>",
-         "Maximum search results (default: 20)",
-         {}},
-        {"-o",
-         "--offset",
-         "<count>",
-         "Offset starting result index (default: 0)",
-         {}},
-        {"-v", "--verbose", "", "Show verbose search metadata", {}},
-        {"-h", "--help", "", "Show search channels help message", {}}}},
-      {"msgs",
-       "<query> [-c|--chat <chat_id>] [-n|--limit <count>] [-o|--offset "
-       "<count>] [-v|--verbose]",
-       "Search message history across all chats or scoped to a target chat",
-       {{"-c",
-         "--chat",
-         "<chat_id>",
-         "Restrict message search to target chat",
-         {}},
-        {"-n",
-         "--limit",
-         "<count>",
-         "Maximum search results (default: 20)",
-         {}},
-        {"-o",
-         "--offset",
-         "<count>",
-         "Offset starting result index (default: 0)",
-         {}},
-        {"-v", "--verbose", "", "Show verbose search metadata", {}},
-        {"-h", "--help", "", "Show search msgs help message", {}}}},
-      {"users",
-       "<query> [-n|--limit <count>] [-o|--offset <count>] [-v|--verbose]",
-       "Search contacts, DMs, and public user profiles",
-       {{"-n",
-         "--limit",
-         "<count>",
-         "Maximum search results (default: 20)",
-         {}},
-        {"-o",
-         "--offset",
-         "<count>",
-         "Offset starting result index (default: 0)",
-         {}},
-        {"-v", "--verbose", "", "Show verbose search metadata", {}},
-        {"-h", "--help", "", "Show search users help message", {}}}},
-      {"files",
-       "<query> [-t|--type <doc|photo|video|audio|all>] [-n|--limit <count>] "
-       "[-o|--offset <count>] [-v|--verbose]",
-       "Search file and media attachments",
-       {{"-t",
-         "--type",
-         "<type>",
-         "Filter attachment type: doc, photo, video, audio, all (default: doc)",
-         {"doc", "photo", "video", "audio", "all"}},
-        {"-n",
-         "--limit",
-         "<count>",
-         "Maximum search results (default: 20)",
-         {}},
-        {"-o",
-         "--offset",
-         "<count>",
-         "Offset starting result index (default: 0)",
-         {}},
-        {"-v", "--verbose", "", "Show verbose search metadata", {}},
-        {"-h", "--help", "", "Show search files help message", {}}}}};
-
-  return spec;
-}
 
 void App::print_search_help(fmt::OutputFormat format) {
   if (format == fmt::OutputFormat::Json || format == fmt::OutputFormat::JsonL) {
@@ -288,6 +156,7 @@ App::cmd_search(const std::vector<std::string> &args) {
   }
 
   const std::string &query = sargs.query;
+  const std::string escaped_query = escape_json_string(query);
   int limit = sargs.limit;
   bool verbose =
       sargs.verbose || (options_.verbosity == log::VerbosityLevel::Verbose ||
@@ -298,8 +167,8 @@ App::cmd_search(const std::vector<std::string> &args) {
 
   // 1. Search chats & supergroups
   std::vector<int64_t> candidate_chat_ids;
-  const std::string chat_req =
-      std::format(R"({{"query": "{}", "limit": {}}})", query, limit * 2);
+  const std::string chat_req = std::format(R"({{"query": "{}", "limit": {}}})",
+                                           escaped_query, limit * 2);
   if (auto chat_res = client_->send_request("searchChats", chat_req, 5.0)) {
     for (const auto &id_val : chat_res->get_array("chat_ids")) {
       if (auto id = id_val.as_int64()) {
@@ -307,7 +176,8 @@ App::cmd_search(const std::vector<std::string> &args) {
       }
     }
   }
-  const std::string pub_req = std::format(R"({{"query": "{}"}})", query);
+  const std::string pub_req =
+      std::format(R"({{"query": "{}"}})", escaped_query);
   if (auto pub_res = client_->send_request("searchPublicChats", pub_req, 5.0)) {
     for (const auto &id_val : pub_res->get_array("chat_ids")) {
       if (auto id = id_val.as_int64()) {
@@ -365,7 +235,7 @@ App::cmd_search(const std::vector<std::string> &args) {
 
   // 2. Search users & contacts
   const std::string user_req =
-      std::format(R"({{"query": "{}", "limit": {}}})", query, limit);
+      std::format(R"({{"query": "{}", "limit": {}}})", escaped_query, limit);
   if (auto user_res = client_->send_request("searchContacts", user_req, 5.0)) {
     for (const auto &user_val : user_res->get_array("users")) {
       if (auto uid = user_val.as_int64()) {
@@ -385,7 +255,7 @@ App::cmd_search(const std::vector<std::string> &args) {
 
   // 3. Search messages
   const std::string msg_req =
-      std::format(R"({{"query": "{}", "limit": {}}})", query, limit);
+      std::format(R"({{"query": "{}", "limit": {}}})", escaped_query, limit);
   if (auto msg_res = client_->send_request("searchMessages", msg_req, 5.0)) {
     for (const auto &m : msg_res->get_array("messages")) {
       fmt::MessageItem item;
@@ -409,7 +279,7 @@ App::cmd_search(const std::vector<std::string> &args) {
   // 4. Search files & document attachments
   const std::string file_req = std::format(
       R"({{"query": "{}", "filter": {{"@type": "searchMessagesFilterDocument"}}, "limit": {}}})",
-      query, limit);
+      escaped_query, limit);
   if (auto file_res = client_->send_request("searchMessages", file_req, 5.0)) {
     for (const auto &m : file_res->get_array("messages")) {
       fmt::MessageItem item;

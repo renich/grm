@@ -1,6 +1,6 @@
-========================
+===================
 Contributing to grm
-========================
+===================
 
 Thank you for your interest in contributing to **grm** (Group & Telegram Manager)! We welcome contributions from developers, sysadmins, and AI pair-programming systems.
 
@@ -44,7 +44,7 @@ Getting Started
       make check
 
 Development Workflow & Engineering Procedures
-================================================
+=============================================
 
 For complete step-by-step procedures, refer to the authoritative specification: `docs/project/development-workflow.rst <docs/project/development-workflow.rst>`_.
 
@@ -82,7 +82,7 @@ All feature additions, refactorings, and bug fixes **must** be accompanied by un
 3. **Refactor** while ensuring all CTest targets continue to pass 100%.
 
 Git Pre-Push Hook & Quality Automation
----------------------------------------
+--------------------------------------
 
 `grm` provides a version-controlled Git pre-push hook (`.githooks/pre-push.bash`) that allows local work-in-progress (`WiP`) commits while guaranteeing remote code quality, document syntax, formatting, and test pass rates prior to pushing upstream.
 

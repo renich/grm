@@ -68,7 +68,7 @@ _grm_completions() {
       elif [[ "${words[2]}" == "send" ]]; then
         COMPREPLY=($(compgen -W "-h --help -a --attach -m --media -C --caption -t --topic -r --reply-to" -- "${cur}"))
       elif [[ "${words[2]}" == "forward" ]]; then
-        COMPREPLY=($(compgen -W "-h --help -f --from -t --topic -c --copy --remove-caption" -- "${cur}"))
+        COMPREPLY=($(compgen -W "-h --help -f --from --to -t --topic -c --copy --remove-caption" -- "${cur}"))
       elif [[ "${words[2]}" == "info" ]]; then
         COMPREPLY=($(compgen -W "-h --help" -- "${cur}"))
       elif [[ "${words[2]}" == "edit" ]]; then

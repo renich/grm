@@ -7,9 +7,11 @@ Image=localhost/grm:latest
 ContainerName=grm
 Volume=%h/.config/grm:/home/grmuser/.config/grm:z
 Volume=%h/.local/share/grm:/home/grmuser/.local/share/grm:z
+Volume=%h/.local/lib/grm:/home/grmuser/.local/lib/grm:z
 Environment=LOG_LEVEL=INFO
 AutoUpdate=registry
-Network=host.network
+Network=host
+NoNewPrivileges=true
 
 [Service]
 Restart=on-failure

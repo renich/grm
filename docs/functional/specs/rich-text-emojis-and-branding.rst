@@ -8,7 +8,7 @@ Functional Requirements
 =======================
 
 [FUNC-010] Telegram Rich Text Entity Formatting
-------------------------------------------------
+-----------------------------------------------
 
 - **Requirement**: ``grm msg send`` and ``grm msg edit`` must parse user text using TDLib's ``parseMarkdown`` function
   for human-friendly Telegram Markdown, or ``parseTextEntities`` for HTML.

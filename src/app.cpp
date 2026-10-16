@@ -1,5 +1,6 @@
 #include "grm/app.hpp"
 #include "grm/command_registry.hpp"
+#include "grm/payloads.hpp"
 #include "grm/version.hpp"
 #include <algorithm>
 #include <chrono>
@@ -504,33 +505,9 @@ App::forward_messages_and_wait(int64_t from_chat_id, int64_t to_chat_id,
     }
   });
 
-  std::string topic_part =
-      (topic_id > 0)
-          ? std::format(
-                R"(, "topic_id": {{"@type": "messageTopicForum", "forum_topic_id": {}}})",
-                topic_id)
-          : R"(, "topic_id": null)";
-
-  std::string msg_ids_str;
-  for (size_t i = 0; i < message_ids.size(); ++i) {
-    if (i > 0) {
-      msg_ids_str += ", ";
-    }
-    msg_ids_str += std::to_string(message_ids[i]);
-  }
-
-  std::string payload = std::format(
-      R"({{
-        "@type": "forwardMessages",
-        "chat_id": {},
-        "from_chat_id": {},
-        "message_ids": [{}],
-        "options": null,
-        "send_copy": {},
-        "remove_caption": {}{}
-      }})",
-      to_chat_id, from_chat_id, msg_ids_str, send_copy ? "true" : "false",
-      remove_caption ? "true" : "false", topic_part);
+  const std::string payload = payloads::build_forward_messages_payload(
+      to_chat_id, from_chat_id, message_ids, topic_id, send_copy,
+      remove_caption);
 
   auto res = client_->send_request("forwardMessages", payload, timeout_seconds);
   if (!res) {

@@ -1,7 +1,12 @@
 # GNUmakefile for grm (Group & Telegram Manager CLI)
 # Copyleft (C) 2026 Rénich Bon Ćirić <renich@evalinux.com>
 
-SHELL := /bin/bash
+.DELETE_ON_ERROR:
+.SUFFIXES:
+MAKEFLAGS += --warn-undefined-variables
+MAKEFLAGS += --no-builtin-rules
+
+SHELL := /usr/bin/bash
 .SHELLFLAGS := -euo pipefail -c
 .DEFAULT_GOAL := all
 
@@ -15,7 +20,7 @@ MANDIR = $(DATAROOTDIR)/man
 MAN1DIR = $(MANDIR)/man1
 BASH_COMPLETION_DIR = $(DATAROOTDIR)/bash-completion/completions
 DESTDIR ?=
-VERSION ?= 0.10.1
+VERSION ?= 0.10.2
 
 # Build Toolchain & Directories
 BUILD_DIR := build
@@ -34,6 +39,7 @@ TEST_FILES := $(shell find tests -type f -name '*.cpp' 2>/dev/null)
 RST_FILES := $(wildcard *.rst) $(shell find docs -type f -name '*.rst' 2>/dev/null)
 
 # Fallback search order: ~/.local first, then system paths
+PKG_CONFIG_PATH ?=
 export PKG_CONFIG_PATH := $(PREFIX_USER)/lib64/pkgconfig:$(PREFIX_USER)/lib/pkgconfig:$(shell pkg-config --variable=pc_path pkg-config 2>/dev/null):$(PKG_CONFIG_PATH)
 
 .PHONY: all build release static rpm srpm check test spec format lint analyze doc-check \
@@ -44,20 +50,15 @@ export PKG_CONFIG_PATH := $(PREFIX_USER)/lib64/pkgconfig:$(PREFIX_USER)/lib/pkgc
 all: build
 
 # Development build
-build: $(BUILD_DIR)/grm
-
-$(BUILD_DIR)/grm: $(SRC_FILES) CMakeLists.txt
+build:
 	$(CMAKE) -B $(BUILD_DIR) -G Ninja -DCMAKE_BUILD_TYPE=Debug -DENABLE_ASAN=OFF -DENABLE_TSAN=OFF
 	$(CMAKE) --build $(BUILD_DIR)
 
 # Production release build (stripped)
-release: $(BUILD_DIR)/grm-release
-
-$(BUILD_DIR)/grm-release: $(SRC_FILES) CMakeLists.txt
+release:
 	$(CMAKE) -B $(BUILD_DIR) -G Ninja -DCMAKE_BUILD_TYPE=Release -DENABLE_ASAN=OFF -DENABLE_TSAN=OFF
 	$(CMAKE) --build $(BUILD_DIR)
 	$(STRIP) --strip-unneeded $(BUILD_DIR)/grm
-	@touch $@
 	@echo "==> Built optimized release binary: $(BUILD_DIR)/grm"
 
 # Static / containerized build via Podman
@@ -69,19 +70,16 @@ static:
 rpm: $(SRC_FILES) packaging/grm.spec
 	@echo "==> Building RPM package locally..."
 	mkdir -p rpmbuild/{BUILD,RPMS,SOURCES,SPECS,SRPMS}
-	tar --exclude='./rpmbuild' --exclude='./build' --exclude='./.git' -czf rpmbuild/SOURCES/grm-$(VERSION).tar.gz .
+	tar --transform='s,^\.,grm-v$(VERSION),' --exclude='./rpmbuild' --exclude='./build' --exclude='./.git' -czf rpmbuild/SOURCES/grm-v$(VERSION).tar.gz .
 	rpmbuild --define "_topdir $$(pwd)/rpmbuild" -ba packaging/grm.spec
 	@echo "==> RPM build complete in rpmbuild/RPMS/"
 
 srpm: $(SRC_FILES) packaging/grm.spec
 	@echo "==> Building SRPM package locally..."
 	mkdir -p rpmbuild/{BUILD,RPMS,SOURCES,SPECS,SRPMS}
-	tar --exclude='./rpmbuild' --exclude='./build' --exclude='./.git' -czf rpmbuild/SOURCES/grm-$(VERSION).tar.gz .
+	tar --transform='s,^\.,grm-v$(VERSION),' --exclude='./rpmbuild' --exclude='./build' --exclude='./.git' -czf rpmbuild/SOURCES/grm-v$(VERSION).tar.gz .
 	rpmbuild --define "_topdir $$(pwd)/rpmbuild" -bs packaging/grm.spec
 	@echo "==> SRPM build complete in rpmbuild/SRPMS/"
-
-$(BUILD_DIR):
-	@mkdir -p $@
 
 # Testing targets
 test: check

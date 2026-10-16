@@ -1,8 +1,10 @@
 #include "grm/cmd_status.hpp"
 #include "grm/app.hpp"
+#include "grm/command_specs.hpp"
 #include "grm/formatter.hpp"
 #include "grm/json_utils.hpp"
 #include "grm/logger.hpp"
+#include "grm/string_utils.hpp"
 #include <charconv>
 #include <chrono>
 #include <format>
@@ -12,65 +14,6 @@
 #include <unordered_set>
 
 namespace grm {
-
-CommandSpec get_status_spec() {
-  return CommandSpec{
-      "status",
-      "Manage Telegram custom emoji statuses",
-      {SubcommandSpec{
-           "ls",
-           "[-f|--filter <query>] [--recent] [--packs] [query]",
-           "List and search available default, recent, and custom status "
-           "emojis",
-           {OptionSpec{"-f",
-                       "--filter",
-                       "<query>",
-                       "Filter emojis by unicode character, description, pack "
-                       "name, or ID",
-                       {}},
-            OptionSpec{
-                "-r", "--recent", "", "Show recent custom emoji statuses", {}},
-            OptionSpec{
-                "-p", "--packs", "", "Show installed custom emoji packs", {}},
-            OptionSpec{"-h", "--help", "", "Show status ls help message", {}}}},
-       SubcommandSpec{
-           "set",
-           "--emoji <id> [--duration <time>] [-C|--chat <id>]",
-           "Set custom emoji status badge",
-           {OptionSpec{
-                "-e",
-                "--emoji",
-                "<id>",
-                "Custom emoji sticker/status identifier (integer string)",
-                {}},
-            OptionSpec{"-d",
-                       "--duration",
-                       "<time>",
-                       "Status active duration (e.g. '1h', '30m', '1d', or "
-                       "seconds; default: indefinite)",
-                       {}},
-            OptionSpec{
-                "-C",
-                "--chat",
-                "<id>",
-                "Target supergroup or channel ID (for boosted chat status)",
-                {}},
-            OptionSpec{
-                "-h", "--help", "", "Show status set help message", {}}}},
-       SubcommandSpec{
-           "clear",
-           "[-C|--chat <id>]",
-           "Clear custom emoji status badge",
-           {OptionSpec{
-                "-C",
-                "--chat",
-                "<id>",
-                "Target supergroup or channel ID (for boosted chat status)",
-                {}},
-            OptionSpec{
-                "-h", "--help", "", "Show status clear help message", {}}}}},
-      {}};
-}
 
 static bool contains_ignore_case(std::string_view haystack,
                                  std::string_view needle) {
@@ -115,24 +58,6 @@ bool parse_status_ls_args(const std::vector<std::string> &args,
     }
   }
   return true;
-}
-
-static std::expected<int64_t, std::string> parse_int64(std::string_view str) {
-  int64_t val = 0;
-  auto [ptr, ec] = std::from_chars(str.data(), str.data() + str.size(), val);
-  if (ec != std::errc{} || ptr != str.data() + str.size()) {
-    return std::unexpected("Invalid integer: " + std::string(str));
-  }
-  return val;
-}
-
-static std::expected<int32_t, std::string> parse_int32(std::string_view str) {
-  int32_t val = 0;
-  auto [ptr, ec] = std::from_chars(str.data(), str.data() + str.size(), val);
-  if (ec != std::errc{} || ptr != str.data() + str.size()) {
-    return std::unexpected("Invalid integer: " + std::string(str));
-  }
-  return val;
 }
 
 std::expected<int32_t, std::string>

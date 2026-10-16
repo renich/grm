@@ -26,6 +26,11 @@ Downloader::build_download_file_payload(int32_t file_id, int priority) {
 std::expected<std::filesystem::path, std::string>
 Downloader::resolve_destination(const std::filesystem::path &output_dir,
                                 const std::string &file_name) {
+  std::filesystem::path safe_name = std::filesystem::path(file_name).filename();
+  if (safe_name.empty() || safe_name == "." || safe_name == "..") {
+    return std::unexpected("Invalid destination file name: " + file_name);
+  }
+
   std::error_code ec;
   if (!output_dir.empty() && !std::filesystem::exists(output_dir, ec)) {
     if (!std::filesystem::create_directories(output_dir, ec)) {
@@ -34,7 +39,8 @@ Downloader::resolve_destination(const std::filesystem::path &output_dir,
     }
   }
 
-  std::filesystem::path target = output_dir / file_name;
+  std::filesystem::path target =
+      output_dir.empty() ? safe_name : (output_dir / safe_name);
   return target;
 }
 

@@ -29,6 +29,34 @@ std::string Exporter::escape_csv_field(const std::string &field) {
   return escaped;
 }
 
+void Exporter::write_json(const std::vector<MessageRecord> &messages,
+                          std::ostream &out) {
+  out << "[\n";
+  for (size_t i = 0; i < messages.size(); ++i) {
+    const auto &m = messages[i];
+    out << std::format("  {{\n"
+                       "    \"id\": {},\n"
+                       "    \"chat_id\": {},\n"
+                       "    \"date\": {},\n"
+                       "    \"sender\": \"{}\",\n"
+                       "    \"text\": \"{}\"\n"
+                       "  }}{}",
+                       m.id, m.chat_id, m.date, escape_json_string(m.sender),
+                       escape_json_string(m.text),
+                       (i + 1 < messages.size() ? ",\n" : "\n"));
+  }
+  out << "]\n";
+}
+
+void Exporter::write_csv(const std::vector<MessageRecord> &messages,
+                         std::ostream &out) {
+  out << "id,chat_id,date,sender,text\n";
+  for (const auto &m : messages) {
+    out << std::format("{},{},{},{},{}\n", m.id, m.chat_id, m.date,
+                       escape_csv_field(m.sender), escape_csv_field(m.text));
+  }
+}
+
 std::expected<void, std::string>
 Exporter::to_json(const std::vector<MessageRecord> &messages,
                   const std::filesystem::path &out_path) {
@@ -37,22 +65,7 @@ Exporter::to_json(const std::vector<MessageRecord> &messages,
     return std::unexpected("Failed to open file for JSON export: " +
                            out_path.string());
   }
-
-  outfile << "[\n";
-  for (size_t i = 0; i < messages.size(); ++i) {
-    const auto &m = messages[i];
-    outfile << std::format(
-        "  {{\n"
-        "    \"id\": {},\n"
-        "    \"chat_id\": {},\n"
-        "    \"date\": {},\n"
-        "    \"sender\": \"{}\",\n"
-        "    \"text\": \"{}\"\n"
-        "  }}{}",
-        m.id, m.chat_id, m.date, escape_json_string(m.sender),
-        escape_json_string(m.text), (i + 1 < messages.size() ? ",\n" : "\n"));
-  }
-  outfile << "]\n";
+  write_json(messages, outfile);
   return {};
 }
 
@@ -64,13 +77,7 @@ Exporter::to_csv(const std::vector<MessageRecord> &messages,
     return std::unexpected("Failed to open file for CSV export: " +
                            out_path.string());
   }
-
-  outfile << "id,chat_id,date,sender,text\n";
-  for (const auto &m : messages) {
-    outfile << std::format("{},{},{},{},{}\n", m.id, m.chat_id, m.date,
-                           escape_csv_field(m.sender),
-                           escape_csv_field(m.text));
-  }
+  write_csv(messages, outfile);
   return {};
 }
 

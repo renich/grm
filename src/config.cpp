@@ -1,5 +1,6 @@
 #include "grm/config.hpp"
 #include "grm/json_utils.hpp"
+#include "grm/string_utils.hpp"
 #include <cstdlib>
 #include <fstream>
 #include <sstream>
@@ -54,16 +55,31 @@ Config::load(const std::filesystem::path &custom_path) {
   const std::filesystem::path config_dir =
       xdg_config ? std::filesystem::path(xdg_config) / "grm"
                  : home_path / ".config" / "grm";
+
+  const char *xdg_data = std::getenv("XDG_DATA_HOME");
+  const std::filesystem::path share_dir =
+      xdg_data ? std::filesystem::path(xdg_data) / "grm"
+               : home_path / ".local" / "share" / "grm";
   const std::filesystem::path lib_dir = home_path / ".local" / "lib" / "grm";
+
+  cfg.config_dir = config_dir;
+  if (std::filesystem::exists(share_dir / "tdlib_db")) {
+    cfg.db_dir = share_dir / "tdlib_db";
+  } else {
+    cfg.db_dir = lib_dir / "tdlib_db";
+  }
+
+  std::error_code ec;
+  std::filesystem::create_directories(cfg.config_dir, ec);
+  std::filesystem::permissions(cfg.config_dir,
+                               std::filesystem::perms::owner_all,
+                               std::filesystem::perm_options::replace, ec);
+  std::filesystem::create_directories(cfg.db_dir, ec);
+  std::filesystem::permissions(cfg.db_dir, std::filesystem::perms::owner_all,
+                               std::filesystem::perm_options::replace, ec);
 
   const std::filesystem::path tgcli_cfg = home_path / ".tgcli" / "config.json";
   const std::filesystem::path grm_cfg = config_dir / "config.json";
-
-  cfg.config_dir = config_dir;
-  cfg.db_dir = lib_dir / "tdlib_db";
-
-  std::filesystem::create_directories(cfg.config_dir);
-  std::filesystem::create_directories(cfg.db_dir);
 
   std::filesystem::path active_cfg;
   if (!custom_path.empty()) {
@@ -75,6 +91,10 @@ Config::load(const std::filesystem::path &custom_path) {
   }
 
   if (std::filesystem::exists(active_cfg)) {
+    std::filesystem::permissions(active_cfg,
+                                 std::filesystem::perms::owner_read |
+                                     std::filesystem::perms::owner_write,
+                                 std::filesystem::perm_options::replace, ec);
     std::ifstream file(active_cfg);
     if (file) {
       std::ostringstream ss;
@@ -124,6 +144,29 @@ Config::load(const std::filesystem::path &custom_path) {
   } else if (const char *env_name2 = std::getenv("GRM_NAME_FORMAT")) {
     if (env_name2[0] != '\0') {
       cfg.default_name_format = parse_name_format_str(env_name2);
+    }
+  }
+  if (const char *env_id = std::getenv("GRM_API_ID")) {
+    if (env_id[0] != '\0') {
+      if (auto parsed_id = parse_int32(env_id)) {
+        cfg.api_id = *parsed_id;
+      }
+    }
+  } else if (const char *env_id2 = std::getenv("TELEGRAM_API_ID")) {
+    if (env_id2[0] != '\0') {
+      if (auto parsed_id = parse_int32(env_id2)) {
+        cfg.api_id = *parsed_id;
+      }
+    }
+  }
+
+  if (const char *env_hash = std::getenv("GRM_API_HASH")) {
+    if (env_hash[0] != '\0') {
+      cfg.api_hash = env_hash;
+    }
+  } else if (const char *env_hash2 = std::getenv("TELEGRAM_API_HASH")) {
+    if (env_hash2[0] != '\0') {
+      cfg.api_hash = env_hash2;
     }
   }
 

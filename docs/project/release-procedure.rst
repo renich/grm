@@ -91,7 +91,7 @@ Commit the updated ``CHANGELOG.rst`` file using Conventional Commits syntax:
    git commit -am "release(v0.5.2): update CHANGELOG.rst for v0.5.2 release"
 
 Step 3: Create Annotated Release Tag
--------------------------------------
+------------------------------------
 
 Create an annotated Git tag matching the release version:
 
@@ -110,7 +110,7 @@ Push both the updated ``master`` branch and the release tag to all project remot
    git push github master v0.5.2
 
 Step 5: Verify Automated CI/CD Release Pipeline
-------------------------------------------------
+-----------------------------------------------
 
 1. Monitor the GitLab CI tag pipeline:
 

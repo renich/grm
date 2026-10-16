@@ -2,67 +2,13 @@
 #include "grm/downloader.hpp"
 #include "grm/json_utils.hpp"
 #include "grm/logger.hpp"
+#include "grm/string_utils.hpp"
 #include <charconv>
 #include <filesystem>
 #include <format>
 #include <iostream>
 
 namespace grm {
-
-CommandSpec get_file_spec() {
-  return CommandSpec{
-      "file",
-      "Download attachments and media files",
-      {SubcommandSpec{
-          "get",
-          "[-a|-A|--all] [-o|--output <dir|file>] [-t|--topic <id>] "
-          "[-n|--limit <N>] [--type photo|video|doc|audio|all] <chat_id> "
-          "[<message_ids...>]",
-          "Download media and file attachments from chats and topics",
-          {OptionSpec{"-a",
-                      "--all",
-                      "",
-                      "Bulk download all attachment files in chat or topic",
-                      {}},
-           OptionSpec{"-A",
-                      "",
-                      "",
-                      "Bulk download all attachment files in chat or topic "
-                      "(alias for -a)",
-                      {}},
-           OptionSpec{"-o",
-                      "--output",
-                      "<dir|file>",
-                      "Destination output directory or filepath",
-                      {}},
-           OptionSpec{"-t",
-                      "--topic",
-                      "<id>",
-                      "Target specific forum topic thread ID",
-                      {}},
-           OptionSpec{"-n",
-                      "--limit",
-                      "<N>",
-                      "Maximum messages to fetch or search",
-                      {}},
-           OptionSpec{"",
-                      "--type",
-                      "<type>",
-                      "Filter media type for bulk download (photo, video, doc, "
-                      "audio, all)",
-                      {"photo", "video", "doc", "audio", "all"}},
-           OptionSpec{"-h", "--help", "", "Show file get help message", {}}}}},
-      {}};
-}
-
-static std::expected<int64_t, std::string> parse_int64(std::string_view str) {
-  int64_t val = 0;
-  auto [ptr, ec] = std::from_chars(str.data(), str.data() + str.size(), val);
-  if (ec != std::errc{} || ptr != str.data() + str.size()) {
-    return std::unexpected("Invalid integer: " + std::string(str));
-  }
-  return val;
-}
 
 std::expected<int, std::string>
 App::cmd_file_get(const std::vector<std::string> &args) {
@@ -134,7 +80,8 @@ App::cmd_file_get(const std::vector<std::string> &args) {
 
   if (topic_id > 0) {
     const std::string topic_req = std::format(
-        R"({{"chat_id": {}, "message_thread_id": {}}})", chat_id, topic_id);
+        R"({{"chat_id": {}, "forum_topic_id": {}, "message_thread_id": {}}})",
+        chat_id, topic_id, topic_id);
     auto unused_topic = client_->send_request("getForumTopic", topic_req, 2.0);
     (void)unused_topic;
   }
@@ -145,13 +92,13 @@ App::cmd_file_get(const std::vector<std::string> &args) {
                     chat_id, topic_id));
 
     std::string method =
-        (topic_id > 0) ? "getMessageThreadHistory" : "getChatHistory";
+        (topic_id > 0) ? "getForumTopicHistory" : "getChatHistory";
     std::string req_payload;
     if (topic_id > 0) {
       req_payload = std::format(
           R"({{
             "chat_id": {},
-            "message_thread_id": {},
+            "forum_topic_id": {},
             "from_message_id": 0,
             "offset": 0,
             "limit": {}

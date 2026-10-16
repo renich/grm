@@ -8,99 +8,10 @@
 #include <iostream>
 #include <regex>
 
+#include "grm/payloads.hpp"
+#include "grm/string_utils.hpp"
+
 namespace grm {
-
-CommandSpec get_chat_spec() {
-  return CommandSpec{
-      "chat",
-      "Manage Telegram chats, groups, and channels",
-      {SubcommandSpec{
-           "ls",
-           "[-n|--limit <N>] [-S|--since <time>] [-f|--filter <pattern>] "
-           "[-F|--folder <id>]",
-           "List active conversations, groups, channels, and private chats",
-           {OptionSpec{"-n",
-                       "--limit",
-                       "<N>",
-                       "Maximum number of chats to display (default: 100)",
-                       {}},
-            OptionSpec{"-S",
-                       "--since",
-                       "<time>",
-                       "Filter chats active since duration (e.g. '1 day ago')",
-                       {}},
-            OptionSpec{"-f",
-                       "--filter",
-                       "<pattern>",
-                       "Filter chats by title or ID pattern filter",
-                       {}},
-            OptionSpec{"-F",
-                       "--folder",
-                       "<id>",
-                       "Filter chat listing to specific chat folder ID",
-                       {}},
-            OptionSpec{"-h", "--help", "", "Show list help message", {}}}},
-
-       SubcommandSpec{
-           "create",
-           "<group|channel> [--private|--public] \"<title>\"",
-           "Create a new basic group, supergroup, or broadcast channel",
-           {OptionSpec{
-                "", "--private", "", "Create as a private chat/channel", {}},
-            OptionSpec{
-                "", "--public", "", "Create as a public chat/channel", {}},
-            OptionSpec{"-h", "--help", "", "Show create help message", {}}}},
-       SubcommandSpec{
-           "info",
-           "<chat_id>",
-           "Display detailed chat or supergroup metadata",
-           {OptionSpec{"-h", "--help", "", "Show info help message", {}}}},
-       SubcommandSpec{
-           "set-title",
-           "<chat_id> \"<title>\"",
-           "Update group or channel title",
-           {OptionSpec{"-h", "--help", "", "Show set-title help message", {}}}},
-       SubcommandSpec{
-           "set-desc",
-           "<chat_id> \"<description>\"",
-           "Update group or channel description",
-           {OptionSpec{"-h", "--help", "", "Show set-desc help message", {}}}},
-       SubcommandSpec{
-           "pin",
-           "<chat_id>",
-           "Pin chat to top of chat list",
-           {OptionSpec{"-h", "--help", "", "Show pin help message", {}}}},
-       SubcommandSpec{
-           "unpin",
-           "<chat_id>",
-           "Unpin chat from chat list",
-           {OptionSpec{"-h", "--help", "", "Show unpin help message", {}}}},
-       SubcommandSpec{
-           "delete",
-           "<chat_id>",
-           "Delete chat history or leave group/channel",
-           {OptionSpec{"-h", "--help", "", "Show delete help message", {}}}}},
-      {}};
-}
-
-static std::expected<int32_t, std::string> parse_int32(std::string_view str) {
-  int32_t val = 0;
-  auto [ptr, ec] = std::from_chars(str.data(), str.data() + str.size(), val);
-  if (ec != std::errc{} || ptr != str.data() + str.size()) {
-    return std::unexpected("Invalid integer: " + std::string(str));
-  }
-  return val;
-}
-
-static std::expected<int64_t, std::string> parse_int64(std::string_view str) {
-
-  int64_t val = 0;
-  auto [ptr, ec] = std::from_chars(str.data(), str.data() + str.size(), val);
-  if (ec != std::errc{} || ptr != str.data() + str.size()) {
-    return std::unexpected("Invalid integer: " + std::string(str));
-  }
-  return val;
-}
 
 std::expected<int, std::string>
 App::cmd_chat_ls(const std::vector<std::string> &args) {
@@ -260,24 +171,9 @@ App::cmd_chat_create(const std::vector<std::string> &args) {
 
   std::string method = (kind == "channel") ? "createNewSupergroupChat"
                                            : "createNewBasicGroupChat";
-  std::string payload;
-
-  if (kind == "channel") {
-    payload = std::format(
-        R"({{
-          "title": "{}",
-          "is_forum": false,
-          "is_channel": true,
-          "description": ""
-        }})",
-        escape_json_string(title));
-  } else {
-    payload = std::format(
-        R"({{
-          "title": "{}"
-        }})",
-        escape_json_string(title));
-  }
+  std::string payload = (kind == "channel")
+                            ? payloads::build_create_channel_payload(title)
+                            : payloads::build_create_group_payload(title);
 
   auto res = client_->send_request(method, payload, 10.0);
   if (!res) {
@@ -342,12 +238,8 @@ App::cmd_chat_set_title(const std::vector<std::string> &args) {
     return std::unexpected(res.error());
   ensure_chat_loaded(chat_id);
 
-  const std::string payload = std::format(
-      R"({{
-        "chat_id": {},
-        "title": "{}"
-      }})",
-      chat_id, escape_json_string(title));
+  const std::string payload =
+      payloads::build_set_chat_title_payload(chat_id, title);
 
   auto res = client_->send_request("setChatTitle", payload, 10.0);
   if (!res) {

@@ -98,6 +98,17 @@ void TdClient::CallbackGuard::reset() {
   }
 }
 
+namespace {
+bool is_sensitive_type(std::string_view type) noexcept {
+  return type == "checkAuthenticationPassword" ||
+         type == "checkAuthenticationCode" ||
+         type == "setAuthenticationPhoneNumber" ||
+         type == "checkDatabaseEncryptionKey" ||
+         type == "setDatabaseEncryptionKey" ||
+         type == "checkAuthenticationEmailCode";
+}
+} // namespace
+
 void TdClient::send_async(const std::string &type,
                           std::string_view payload_json) const {
   if (client_id_ < 0)
@@ -122,7 +133,12 @@ void TdClient::send_async(const std::string &type,
 
   const char *str = json_object_to_json_string_ext(
       raw_obj, JSON_C_TO_STRING_PLAIN | JSON_C_TO_STRING_NOSLASHESCAPE);
-  grm::log::debug("TD_ASYNC_SEND: " + std::string(str));
+  if (is_sensitive_type(type)) {
+    grm::log::debug(std::format(
+        R"(TD_ASYNC_SEND: {{"@type": "{}", ... [REDACTED]}})", type));
+  } else {
+    grm::log::debug("TD_ASYNC_SEND: " + std::string(str));
+  }
   td_send(client_id_, str);
   json_c_put(raw_obj);
 }
@@ -166,7 +182,13 @@ TdClient::send_request(const std::string &type, std::string_view payload_json,
 
   const char *str = json_object_to_json_string_ext(
       raw_obj, JSON_C_TO_STRING_PLAIN | JSON_C_TO_STRING_NOSLASHESCAPE);
-  grm::log::debug("TD_SEND: " + std::string(str));
+  if (is_sensitive_type(type)) {
+    grm::log::debug(
+        std::format(R"({{"@type": "{}", "@extra": "{}", ... [REDACTED]}})",
+                    type, extra_id));
+  } else {
+    grm::log::debug("TD_SEND: " + std::string(str));
+  }
   td_send(client_id_, str);
 
   json_c_put(raw_obj);

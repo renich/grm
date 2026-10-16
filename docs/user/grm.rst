@@ -1,6 +1,6 @@
-===============================
+==============================
 GRM - Group & Telegram Manager
-===============================
+==============================
 
 ----------------------------------------------
 C++23/TDLib Telegram CLI User & Operator Guide
@@ -15,17 +15,17 @@ C++23/TDLib Telegram CLI User & Operator Guide
 Description
 ===========
 
-**grm** is a high-performance, asynchronous CLI manager for Telegram built with modern C++23 and TDLib. It provides comprehensive CRUD (Create, Read, Update, Delete) management for private chats, basic groups, supergroups, channels, and forum topics, alongside a robust file and media download engine.
+**grm** is a high-performance, asynchronous CLI manager for Telegram built with modern C++23 and TDLib. It provides comprehensive create, read, update, and delete management for private chats, basic groups, supergroups, channels, stories, custom folders, and forum topics, alongside a robust file and media download engine.
 
 Features
 --------
 
-* **Full Authentication Flow**: Interactive or non-interactive phone code and 2FA password verification.
-* **Complete CRUD Lifecycle**: Full lifecycle support for chats, groups, forum topics, and text/media messages.
+* **Full Authentication Flow**: Interactive or non-interactive phone code, QR code, and 2FA password verification.
+* **Complete CRUD Lifecycle**: Full lifecycle support for chats, groups, forum topics, stories, folders, and text/media messages.
 * **File Download Engine**: Batch download media attachments from chat history or specific forum topics with type filtering.
-* **Context-Aware Shell Autocompletion**: Full Bash tab completion covering commands, subcommands, options, and parameters.
-* **Telegram Rich Text & Emoji Icons**: Native Telegram Markdown V2 entity parsing and custom Supergroup topic emoji icons.
-* **Multiple Output Formats**: Supports human-readable tables, ANSI color, Markdown, JSON, and CSV export.
+* **Context-Aware Shell Autocompletion**: Full Bash, Zsh, and Fish tab completion covering commands, subcommands, options, and parameters.
+* **Telegram Rich Text & Emoji Icons**: Native Telegram Markdown entity parsing and custom supergroup topic and profile emoji icons.
+* **Multiple Output Formats**: Supports human-readable tables, ANSI color, Markdown, JSON, JSONL/NDJSON, and CSV export.
 * **POSIX & GNU Standard Compliance**: Supports GNU short/long option flags and positional parameters.
 
 Synopsis
@@ -63,7 +63,7 @@ Global Options
    Connect to Telegram Test Data Center (DC) environment.
 
 -F, --format <fmt>
-   Set output format: ``human``, ``markdown``, ``json``, or ``plain`` (default: ``auto``). Note: JSON format outputs compact single-line JSON by default.
+   Set output format: ``human``, ``markdown``, ``json``, ``jsonl`` (or ``ndjson``), or ``plain`` (default: ``auto``). Note: JSON format outputs compact single-line JSON by default.
 
 -p, -P, --pretty
    Pretty-print JSON output with multi-line indentation and spacing (when used with ``-F json``).
@@ -228,11 +228,14 @@ grm msg delete [--for-everyone] <chat_id> <message_ids...>
    -e, --for-everyone
       Delete message for all participants in group.
 
-grm msg forward [--from <source_chat_id>] [-t|--topic <id>] [-c|--copy] [--remove-caption] <source_chat_id> <target_chat_id> <message_ids...>
+grm msg forward [--from <source_chat_id>] [--to <target_chat_id>] [-t|--topic <id>] [-c|--copy] [--remove-caption] <source_chat_id> <target_chat_id> <message_ids...>
    Forward one or more messages to another chat or forum topic. Supports text, photos, videos, documents, audio, and media albums.
 
    -f, --from <chat_id>
       Source chat ID (optional when specified as first positional argument).
+
+   --to <chat_id>
+      Target chat ID (optional when specified as second positional argument).
 
    -t, --topic <id>
       Target forum topic ID in destination chat.
@@ -291,8 +294,8 @@ grm topic unpin <supergroup_id> <topic_id>
 grm topic delete <supergroup_id> <topic_id>
    Delete a forum topic and its history.
 
-Story Management (CRUD)
-------------------------
+Story Management
+----------------
 
 grm story post [-f|--file <path>|-p|--photo <path>|-v|--video <path>] [--caption <caption>] [--privacy everyone|contacts|close_friends] [--period <time>] [--pinned] [--protect] [-l|--link <url>] [-r|--reaction <emoji>] [-C|--chat <id>]
    Publish a new photo or video story with optional link and reaction sticker overlays.
@@ -501,52 +504,166 @@ grm file get [-A|--all] [-o|--output <dir|file>] [-t|--topic <id>] [-n|--limit <
    --type <type>
       Filter media type: ``photo``, ``video``, ``doc``, ``audio``, or ``all``.
 
+Chat Folder Management
+----------------------
+
+grm folder ls [-v|--verbose]
+   List all custom chat folders with included and excluded chat counts.
+
+   -v, --verbose
+      Display detailed folder metadata including full chat ID lists.
+
+grm folder create [-g|--include-groups] [-c|--include-channels] [-b|--include-bots] [-C|--include-contacts] [-N|--include-non-contacts] [--exclude-muted] [--exclude-read] [--exclude-archived] [-i|--include-chats <chat_ids>] [-p|--pinned-chats <chat_ids>] "<title>"
+   Create a new chat folder.
+
+   -g, --include-groups
+      Include group and supergroup chats.
+
+   -c, --include-channels
+      Include broadcast channels.
+
+   -b, --include-bots
+      Include bot conversations.
+
+   -C, --include-contacts
+      Include contact conversations.
+
+   -N, --include-non-contacts
+      Include non-contact conversations.
+
+   --exclude-muted
+      Exclude muted chats.
+
+   --exclude-read
+      Exclude read chats.
+
+   --exclude-archived
+      Exclude archived chats.
+
+   -i, --include-chats <chat_ids>
+      Specific chat IDs to include (comma-separated or repeatable).
+
+   -p, --pinned-chats <chat_ids>
+      Specific chat IDs to pin in the folder (comma-separated or repeatable).
+
+grm folder edit [-t|--title "<name>"] [-a|--add-chat <chat_id>] [-r|--remove-chat <chat_id>] [-P|--pin-chat <chat_id>] [-U|--unpin-chat <chat_id>] <folder_id>
+   Edit an existing chat folder configuration.
+
+   -t, --title "<name>"
+      New display title for the folder.
+
+   -a, --add-chat <chat_id>
+      Add chat ID to folder included list (repeatable).
+
+   -r, --remove-chat <chat_id>
+      Remove chat ID from folder included list (repeatable).
+
+   -P, --pin-chat <chat_id>
+      Pin chat ID in folder (repeatable).
+
+   -U, --unpin-chat <chat_id>
+      Unpin chat ID from folder (repeatable).
+
+grm folder delete <folder_id>
+   Delete a chat folder by its numeric identifier.
+
+Universal Cross-Domain Search
+-----------------------------
+
+grm search <query> [-n|--limit <count>] [-o|--offset <count>] [-v|--verbose]
+   Execute an aggregated multi-domain search across chats, users, messages, and files.
+
+   -n, --limit <count>
+      Maximum search results per domain category (default: 20).
+
+   -o, --offset <count>
+      Offset starting result index (default: 0).
+
+   -v, --verbose
+      Display verbose entity metadata.
+
+grm search chats <query> [-n|--limit <count>] [-o|--offset <count>] [-v|--verbose]
+   Search public and private chats, supergroups, and broadcast channels.
+
+grm search supergroups <query> [-n|--limit <count>] [-o|--offset <count>] [-v|--verbose]
+   Search supergroups specifically, including forum supergroups.
+
+grm search channels <query> [-n|--limit <count>] [-o|--offset <count>] [-v|--verbose]
+   Search broadcast channels specifically.
+
+grm search msgs <query> [-c|--chat <chat_id>] [-n|--limit <count>] [-o|--offset <count>] [-v|--verbose]
+   Search message history globally across all chats or scoped to a specific chat.
+
+   -c, --chat <chat_id>
+      Restrict message search to target chat ID.
+
+grm search users <query> [-n|--limit <count>] [-o|--offset <count>] [-v|--verbose]
+   Search contacts, direct messages, and public user profiles.
+
+grm search files <query> [-t|--type <doc|photo|video|audio|all>] [-n|--limit <count>] [-o|--offset <count>] [-v|--verbose]
+   Search file attachments and media across chats.
+
+   -t, --type <type>
+      Filter attachment type: ``doc``, ``photo``, ``video``, ``audio``, or ``all`` (default: ``doc``).
+
+Shell Autocompletion
+--------------------
+
+grm completion bash
+   Generate dynamic, context-aware shell autocompletion rules for Bash.
+
+grm completion zsh
+   Generate native completion function script for Zsh.
+
+grm completion fish
+   Generate completion definitions for Fish shell.
+
 Examples
 ========
 
-1. List active chats in table format:
+#. List active chats in table format:
 
    .. code-block:: bash
 
       grm chat ls
 
-2. Create a new forum topic with custom emoji icon in supergroup:
+#. Create a new forum topic with custom emoji icon in supergroup:
 
    .. code-block:: bash
 
       grm topic create -e 5368560552786271734 -1003750297693 "DevOps Operations"
 
-3. Send document attachment to topic:
+#. Send document attachment to topic:
 
    .. code-block:: bash
 
       grm msg send -t 2 -a /var/log/syslog -C "System logs" -1003750297693
 
-4. Bulk download all photos from topic:
+#. Bulk download all photos from topic:
 
    .. code-block:: bash
 
-      grm file download-all -o ~/Downloads -t 2 --type photo -1003750297693
+      grm file get -A -o ~/Downloads -t 2 --type photo -1003750297693
 
-5. Publish a Telegram Story with clickable URL and pin to profile page:
+#. Publish a Telegram Story with clickable URL and pin to profile page:
 
    .. code-block:: bash
 
       grm story post --photo assets/logo.png --caption "grm ya soporta historias 🚀 https://gitlab.com/renich/grm" --pinned --period 24h
 
-6. Edit an existing story's caption and media:
+#. Edit an existing story's caption and media:
 
    .. code-block:: bash
 
       grm story edit --story-id 32 --caption "Updated caption with link: https://gitlab.com/renich/grm"
 
-7. List active, profile, and archived stories:
+#. List active, profile, and archived stories:
 
    .. code-block:: bash
 
       grm story ls --all
 
-8. Search and set a 3D animated emoji status badge for 8 hours:
+#. Search and set a 3D animated emoji status badge for 8 hours:
 
    .. code-block:: bash
 
@@ -556,7 +673,7 @@ Examples
       # Set 3D Animated Laptop badge for 8 hours
       grm status set --emoji 5431376038628171216 --duration 8h
 
-9. Forward messages or media albums to another chat or forum topic:
+#. Forward messages or media albums to another chat or forum topic:
 
    .. code-block:: bash
 
@@ -569,100 +686,40 @@ Examples
 Planned Features & Architectural Roadmap
 ========================================
 
-The following feature specifications define the ergonomic CLI design, subcommand hierarchy, and TDLib integration architecture for **grm**:
+The following feature specifications define the planned functional roadmap for **grm**:
 
-1. Chat Folder Management (Chat Filters & Folders CRUD)
--------------------------------------------------------
-
-Provides full lifecycle management for Telegram chat folders and custom organization filters via TDLib's ``createChatFolder``, ``editChatFolder``, and ``deleteChatFolder`` APIs:
-
-* ``grm folder ls``: List all defined chat folders, included chat categories (groups, channels, bots), excluded statuses (muted/read/archived), and pinned chat IDs. Rendered with color-coded folder badges in human TTY view.
-* ``grm folder create <title> [--include-groups] [--include-channels] [--include-chats <ids...>]``: Create a custom folder filter.
-* ``grm folder edit <folder_id> [--title <title>] [--add-chat <id>] [--remove-chat <id>]``: Modify folder title or chat memberships.
-* ``grm folder delete <folder_id>``: Remove a chat folder.
-* **Chat Listing Ergonomics**: Adds the ``--folder <id>`` option to ``grm chat ls`` (e.g. ``grm chat ls --folder 2``) to restrict chat listings to specific folder contents.
-
-2. Universal Cross-Domain Search
---------------------------------
-
-Unified server-side and local search across all Telegram entity domains with ANSI term highlighting in human TTY mode and structured tabular output:
-
-* ``grm search chats <query>``: Global search across public and private chats, supergroups, and broadcast channels via ``searchChats`` and ``searchPublicChats``.
-* ``grm search msgs <query> [-c <chat_id>] [-t <type>]``: Global or per-chat message search across text content, sender handles, and media captions via ``searchMessages`` and ``searchChatMessages``.
-* ``grm search users <query|phone|handle>``: Search users and public profiles by handle, phone number, or display name via ``searchContacts`` and ``searchUserByUsername``.
-* ``grm search "<query>"``: Multi-domain universal search aggregating matching chats, contacts, and recent messages in a single grouped view.
-
-3. Media & File Filtering/CRUD by Type
---------------------------------------
-
-Granular media listing and extraction categorized by specific Telegram media filters (``SearchMessagesFilter``):
-
-* ``grm file ls <chat_id> [--type photo|video|doc|audio|voice|url|all] [-n limit]``: List media attachments in a chat or topic thread filtered by type (photos, videos, documents, music audio, voice notes, video notes, URLs).
-* ``grm file get <chat_id> <file_id|msg_id> [-o <path>]``: Download a specific document or media attachment by file ID or message ID with live progress rendering.
-* ``grm file download-all <chat_id> [--type photo|video|doc|audio|all] [-o <dir>]``: Bulk download all media matching specified media types with non-blocking thread pool execution.
-
-4. Contact Management (Contacts CRUD)
--------------------------------------
+Contact Management
+------------------
 
 Complete management for Telegram contact lists and user profiles:
 
-* ``grm contact ls``: List all saved Telegram contacts and their online availability status (e.g. ``Online``, ``2m ago``) via ``getContacts``.
+* ``grm contact ls``: List all saved Telegram contacts and their online availability status via ``getContacts``.
 * ``grm contact info <user_id|phone|handle>``: Inspect user profile details, bio, phone number, and restrictions via ``getUser`` and ``getUserFullInfo``.
 * ``grm contact add <phone> <first_name> [last_name] [--share-phone]``: Import or add a new user to contacts via ``addContact`` and ``importContacts``.
 * ``grm contact delete <user_id>``: Remove user from contacts list via ``removeContacts``.
 
-5. Silent & Scheduled Messages
-------------------------------
+Silent & Scheduled Messages
+---------------------------
 
 Advanced message delivery controls utilizing TDLib's ``messageSendOptions``:
 
 * ``grm msg send <chat_id> "<message>" [--silent] [--schedule-at "<datetime|duration>"] [--send-when-online]``:
 
   * ``--silent``/``-s``: Delivers the message silently without triggering sound or vibration notifications (``disable_notification: true``).
-  * ``--schedule-at "<datetime|duration>"``: Schedules delivery at a specific date/time (e.g. ``"2026-08-07T09:00:00Z"``) or natural language relative duration (e.g. ``"in 2 hours"``, ``"tomorrow 9am"``) via ``messageSchedulingStateSendAtDate``.
+  * ``--schedule-at "<datetime|duration>"``: Schedules delivery at a specific date/time or relative duration via ``messageSchedulingStateSendAtDate``.
   * ``--send-when-online``: Delivers private chat messages automatically when the recipient comes online via ``messageSchedulingStateSendWhenOnline``.
 
 * ``grm msg scheduled ls <chat_id>``: View pending scheduled messages in a chat or topic thread.
 * ``grm msg scheduled delete <chat_id> <message_id>``: Cancel and delete a pending scheduled message.
 
-6. Audio CRUD & Media Processing Engine
----------------------------------------
+Audio & Voice Note Engine
+-------------------------
 
 First-class audio transmission and voice note processing:
 
+* ``grm audio send <chat_id> <file_path> [--title "<title>"] [--performer "<performer>"] [--silent]``: Send audio files with metadata via ``inputMessageAudio``.
 * ``grm audio voice <chat_id> <voice_ogg_path> [--convert] [--silent]``: Send voice notes (OGG/Opus format) via ``inputMessageVoiceNote``.
-* **SoX/libsox Engine Integration**: Native integration with **libsox** (or ``sox`` CLI engine) to automatically probe audio metadata, convert arbitrary audio formats to OGG/Opus voice notes, and extract exact 100-bar amplitude waveform arrays for TDLib voice note rendering.
 * ``grm audio info <file_path>``: Inspect audio duration, sample rate, channels, and codec details via libsox.
-
-7. Introspective Shell Completion Engine (``grm completion``)
---------------------------------------------------------------
-
-Self-generating, zero-maintenance shell completion generator powered by native C++ command tree introspection:
-
-* ``grm completion bash``: Output context-aware Bash completion script to stdout (supports ``source <(grm completion bash)`` and automatic installation via ``make install-user``).
-* ``grm completion zsh``: Output native Zsh completion function script with rich subcommand descriptions.
-* ``grm completion fish``: Output Fish shell completion definitions to stdout.
-* **Dynamic Completion Wrapper**: Per FreeDesktop/FHS standards, ``~/.local/share/bash-completion/completions/grm`` is installed as a lightweight 10-line wrapper script (``_grm_loader``) that dynamically executes ``grm completion bash`` on demand. You **never** need to re-install or update the completion file when subcommands or flags change in new builds of **grm**.
-
-8. Modular Single-Source Command Registry (``CommandRegistry``)
--------------------------------------------------------------------------
-
-Domain-driven, modular command specification architecture (``include/grm/command_registry.hpp``):
-
-* **Modular Feature Self-Registration**: Every feature module (``src/cmd_auth.cpp``, ``src/cmd_chat.cpp``, ``src/cmd_msg.cpp``, ``src/cmd_topic.cpp``, ``src/cmd_file.cpp``, ``src/cmd_completion.cpp``) owns and exports its own ``CommandSpec`` data structure containing its subcommands, synopsis, option flags, descriptions, and allowed parameter choices (e.g. ``photo|video|doc|audio|all`` for ``--type``).
-* **Automatic Discovery & Aggregation**: ``CommandRegistry`` aggregates feature specs directly from module accessors without maintaining separate text files or duplicate registry files.
-* **Dual Automatic Rendering**:
-
-  * **Help Engine**: ``CommandRegistry::render_help()`` and ``render_all_help()`` dynamically format all CLI ``--help`` screens and exhaustive master reference manuals with consistent padding and option alignment.
-  * **Completion Engine**: ``CommandRegistry::render_completion()`` automatically generates context-aware shell autocompletions for Bash, Zsh, and Fish directly from the feature definitions.
-
-9. Attachment Types: Inline Media vs. Raw Document
---------------------------------------------------
-
-Explicit distinction between visual inline media transmission and uncompressed binary document transfers:
-
-* **Inline Media (``--photo``, ``--video``, ``--animation``)**: Transmitted as compressed visual media (via ``inputMessagePhoto`` or ``inputMessageVideo``) featuring automatic inline thumbnail previews and streaming optimization.
-* **Uncompressed Document (``--file``/``--doc``)**: Transmitted as raw binary document attachments (via ``inputMessageDocument``) preserving byte-for-byte fidelity without compression or metadata strip.
 
 Project Roadmap & Status
 ========================
@@ -671,9 +728,12 @@ The following features and specifications have been implemented and verified:
 
 - [x] **Single-Source Command Registry**: Unified ``CommandRegistry`` powering ``--help`` and ``grm completion``.
 - [x] **Introspective Shell Completion**: Native ``grm completion <bash|zsh|fish>`` engine with dynamic loader wrapper script.
-- [x] **GNU Standard Makefile**: Default ``PREFIX ?= /usr/local`` (per GNU Coding Standards Section 7.2.5) with ``PREFIX_USER ?= $(HOME)/.local`` for non-root ``make install-user``.
-- [x] **File Engine Consolidation**: Unified ``grm file get [-a|-A|--all] <chat_id> [<message_ids...>]`` syntax.
-- [x] **Message Pin & Unpin**: Consolidated ``grm msg unpin [-a|--all] <chat_id> [<message_ids...>]``.
+- [x] **GNU Standard Makefile**: Default ``PREFIX ?= /usr/local`` with ``PREFIX_USER ?= $(HOME)/.local`` for non-root ``make install-local`` and ``make install-user``.
+- [x] **File Engine Consolidation**: Unified ``grm file get [-A|--all] <chat_id> [<message_ids...>]`` syntax.
+- [x] **Message Pin & Unpin**: Consolidated ``grm msg pin``, ``grm msg unpin``, and ``grm msg unpin-all``.
+- [x] **Chat Folder Management**: Full CRUD via ``grm folder ls|create|edit|delete``.
+- [x] **Universal Cross-Domain Search**: Multi-domain search via ``grm search [chats|supergroups|channels|msgs|users|files]``.
+- [x] **Story & Emoji Status Management**: Full lifecycle support via ``grm story`` and ``grm status``.
 
 Environment Variables
 =====================
@@ -688,7 +748,7 @@ NO_COLOR
    Disables ANSI color output when present and non-empty.
 
 Git Pre-Push Hook Setup
-========================
+=======================
 
 To register the repository pre-push quality automation hook (runs ``crstlint``, ``make doc-check``, ``make format``, ``make check``, and ``make lint`` prior to pushing to remote repositories):
 
@@ -719,21 +779,21 @@ Contributors running static analysis or documentation validation also require:
 * **clang-tools-extra** (>= 16.0): ``clang-tidy`` static analyzer and ``clang-format``
 * **rstcheck** (>= 6.0): reStructuredText syntax validator
 
-Local User Installation (Non-Root/No Sudo Required)
----------------------------------------------------
+Local User Installation
+-----------------------
 
 Per **FHS 3.0** and the **XDG Base Directory Specification**, install **grm** into your user profile without root privileges (defaults to ``PREFIX_USER ?= ~/.local``):
 
 .. code-block:: bash
 
    # Installs binary to ~/.local/bin/grm, man page to ~/.local/share/man/man1/grm.1, and completion wrapper
-   make install-user
+   make install-local
 
    # Ensure ~/.local/bin is present in your PATH:
    export PATH="$HOME/.local/bin:$PATH"
 
-System Installation (Requires Sudo)
------------------------------------
+System Installation
+-------------------
 
 Per **GNU Coding Standards Section 7.2.5**, system installation defaults to ``PREFIX ?= /usr/local``:
 
@@ -741,8 +801,8 @@ Per **GNU Coding Standards Section 7.2.5**, system installation defaults to ``PR
 
    make release && sudo make install
 
-Files & Configuration (FreeDesktop XDG Standards)
-=================================================
+Files & Configuration
+=====================
 
 ~/.config/grm/config.json
    User configuration file containing API credentials (``api_id``, ``api_hash``) and output format defaults.

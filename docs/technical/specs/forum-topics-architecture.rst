@@ -25,7 +25,7 @@ Forum topics are retrieved using TDLib's ``getForumTopics`` function:
    }
 
 Thread-Scoped Message & File Dispatch
---------------------------------------
+-------------------------------------
 
 When dispatching text messages or uploading files to a specific topic thread, the ``message_thread_id`` field is set to the target topic thread ID in the ``sendMessage`` request:
 

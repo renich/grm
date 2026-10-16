@@ -12,47 +12,6 @@
 
 namespace grm {
 
-CommandSpec get_login_spec() {
-  return CommandSpec{
-      "login",
-      "Authenticate Telegram account with TDLib",
-      {SubcommandSpec{
-          "login",
-          "[-p|--phone <number>] [-k|--code <code>] [-q|--qr]",
-          "Authenticate Telegram session via terminal phone code or browser QR "
-          "code",
-          {OptionSpec{"-p",
-                      "--phone",
-                      "<number>",
-                      "International phone number (e.g. +523330000000)",
-                      {}},
-           OptionSpec{"-k",
-                      "--code",
-                      "<code>",
-                      "Authentication code received via Telegram or SMS",
-                      {}},
-           OptionSpec{"-q",
-                      "--qr",
-                      "",
-                      "Authenticate via QR code (opens HTML QR code page in "
-                      "browser via xdg-open)",
-                      {}},
-           OptionSpec{"-h", "--help", "", "Show login help message", {}}}}},
-      {}};
-}
-
-CommandSpec get_logout_spec() {
-  return CommandSpec{
-      "logout",
-      "Log out from Telegram and terminate TDLib session",
-      {SubcommandSpec{
-          "logout",
-          "[-h|--help]",
-          "Log out from Telegram and clear local session state",
-          {OptionSpec{"-h", "--help", "", "Show logout help message", {}}}}},
-      {}};
-}
-
 namespace {
 
 struct TermiosGuard {

@@ -11,7 +11,7 @@ Requirements
 ============
 
 1. Subcommand Hierarchy
-------------------------
+-----------------------
 
 * `grm search chats <query> [-n limit]`: Searches public and private chats, supergroups, and broadcast channels.
 * `grm search msgs <query> [-c <chat_id>] [-t <type>] [-n limit]`: Searches message history across all chats or scoped to a target chat.
@@ -34,7 +34,7 @@ Requirements
 * `-v, --verbose`: Includes extended metadata (e.g., chat IDs, message IDs, user handles).
 
 Specification Status: In Progress/Unresolved
-==============================================
+============================================
 
 .. note::
 

@@ -41,7 +41,7 @@ Functional Requirements
 * **Deletion**: Deletes a published story by identifier (``grm story delete --story-id <id> [--chat <id>]``).
 
 3. Story Interactions, Privacy & Stealth (``grm story pin``, ``unpin``, ``react``, ``privacy``, ``stealth``)
-------------------------------------------------------------------------------------------------------------------------
+------------------------------------------------------------------------------------------------------------
 
 * **Profile Pinning**: Dynamically pins (``grm story pin --story-id <id>``) or unpins (``grm story unpin --story-id <id>``) active stories from the profile "Posts" tab.
 * **Story Reactions**: Sets or removes emoji reactions on stories (``grm story react --story-id <id> --emoji <emoji>``).
@@ -49,7 +49,7 @@ Functional Requirements
 * **Stealth Mode**: Activates Telegram Premium 25-minute stealth mode to hide past and future story views (``grm story stealth``).
 
 4. Custom Emoji Status Management (``grm status ls``, ``grm status set``, ``grm status clear``)
-------------------------------------------------------------------------------------------------
+-----------------------------------------------------------------------------------------------
 
 * **Listing & Searching**: Discovers available default, recent, and custom sticker pack emoji statuses with query filtering (``grm status ls [-f|--filter <query>] [--recent] [--packs] [query]``).
 * **Setting Status**: Sets a custom Telegram emoji badge (``grm status set --emoji <custom_emoji_id> [--duration <time>] [--chat <id>]``).

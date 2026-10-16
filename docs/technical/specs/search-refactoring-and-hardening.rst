@@ -10,7 +10,7 @@ This technical specification details the architectural hardening, safety protoco
 These refactorings address edge cases identified during architectural review and prepare the module for implementation on the dedicated feature/refactor branch ``refactor/search-engine-hardening``.
 
 Architectural Weaknesses Identified
-====================================
+===================================
 
 1. **JSON Syntax Breakage via Unescaped Query Strings**
    Direct string formatting using ``std::format(R"({{"query": "{}"}})", query)`` fails when ``query`` contains double quotes (``"``), backslashes (``\``), or control characters.
@@ -94,7 +94,7 @@ Command Specification Update in ``App::get_search_spec()``:
      {"-v", "--verbose", "", "Show verbose metadata", {}}}}
 
 Execution & Verification Protocol
-==================================
+=================================
 
 Branch Strategy
 ---------------

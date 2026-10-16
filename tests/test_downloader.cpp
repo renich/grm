@@ -43,10 +43,24 @@ void test_file_type_filtering() {
   std::cout << "[PASS] test_file_type_filtering\n";
 }
 
+void test_destination_path_traversal_prevention() {
+  std::filesystem::path out_dir = "/tmp/grm_test_downloads";
+  auto res = grm::Downloader::resolve_destination(out_dir, "../../etc/shadow");
+  check(res.has_value(), "Resolution should succeed with sanitized filename");
+  check(res->filename() == "shadow",
+        "Should strip leading directory traversal");
+  check(res->parent_path() == out_dir, "Parent directory must be preserved");
+
+  auto res_invalid = grm::Downloader::resolve_destination(out_dir, "..");
+  check(!res_invalid.has_value(), "Should reject invalid dot-dot file name");
+  std::cout << "[PASS] test_destination_path_traversal_prevention\n";
+}
+
 int main() {
   std::cout << "Running Downloader unit tests...\n";
   test_download_file_payload();
   test_destination_resolution();
+  test_destination_path_traversal_prevention();
   test_file_type_filtering();
   std::cout << "All Downloader unit tests passed successfully.\n";
   return 0;

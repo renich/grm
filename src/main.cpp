@@ -3,11 +3,55 @@
 #include "grm/logger.hpp"
 #include <algorithm>
 #include <array>
+#include <csignal>
 #include <iostream>
 #include <string_view>
+#include <termios.h>
+#include <unistd.h>
 #include <vector>
 
+namespace {
+
+struct SignalState {
+  termios original_termios{};
+  volatile sig_atomic_t termios_saved{0};
+};
+
+SignalState &signal_state() {
+  static SignalState state;
+  return state;
+}
+
+extern "C" void signal_handler(int sig) {
+  auto &state = signal_state();
+  if (state.termios_saved != 0) {
+    tcsetattr(STDIN_FILENO, TCSANOW, &state.original_termios);
+  }
+  struct sigaction sa{};
+  sa.sa_handler = SIG_DFL;
+  sigemptyset(&sa.sa_mask);
+  sigaction(sig, &sa, nullptr);
+  (void)raise(sig);
+}
+
+void install_signal_handlers() {
+  auto &state = signal_state();
+  if (isatty(STDIN_FILENO)) {
+    if (tcgetattr(STDIN_FILENO, &state.original_termios) == 0) {
+      state.termios_saved = 1;
+    }
+  }
+  struct sigaction sa{};
+  sa.sa_handler = signal_handler;
+  sigemptyset(&sa.sa_mask);
+  sa.sa_flags = 0;
+  sigaction(SIGINT, &sa, nullptr);
+  sigaction(SIGTERM, &sa, nullptr);
+}
+} // namespace
+
 int main(int argc, char *argv[]) {
+  install_signal_handlers();
   grm::CliOptions options;
   std::vector<std::string> command_args;
 
