@@ -19,9 +19,8 @@
 
 namespace grm {
 
-static std::string
-format_local_datetime(int64_t timestamp,
-                      const char *format = "%Y-%m-%d %H:%M") {
+static std::string format_local_datetime(int64_t timestamp,
+                                         bool include_seconds = false) {
   if (timestamp <= 0) {
     return std::to_string(timestamp);
   }
@@ -29,7 +28,12 @@ format_local_datetime(int64_t timestamp,
   std::tm tm_buf{};
   if (localtime_r(&t, &tm_buf)) {
     std::array<char, 32> buf{};
-    if (std::strftime(buf.data(), buf.size(), format, &tm_buf) > 0) {
+    const size_t n =
+        include_seconds
+            ? std::strftime(buf.data(), buf.size(), "%Y-%m-%d %H:%M:%S",
+                            &tm_buf)
+            : std::strftime(buf.data(), buf.size(), "%Y-%m-%d %H:%M", &tm_buf);
+    if (n > 0) {
       return buf.data();
     }
   }
@@ -1989,7 +1993,7 @@ App::cmd_story_info(const std::vector<std::string> &args) {
       privacy_str = "Selected Users";
   }
 
-  std::string date_str = format_local_datetime(date_ts, "%Y-%m-%d %H:%M:%S");
+  std::string date_str = format_local_datetime(date_ts, true);
 
   std::cout << "Story Information:\n";
   std::cout << std::string(50, '=') << "\n";
