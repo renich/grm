@@ -1507,7 +1507,6 @@ App::cmd_story_edit(const std::vector<std::string> &args) {
     std::mutex mutex;
     std::condition_variable cv;
     bool edit_dispatched{false};
-    bool saw_being_edited{false};
     bool completed{false};
     bool failed{false};
     int64_t story_id{0};
@@ -1544,7 +1543,6 @@ App::cmd_story_edit(const std::vector<std::string> &args) {
                 (edit_state->chat_id == 0 || poster_chat_id == 0 ||
                  edit_state->chat_id == poster_chat_id)) {
               if (is_being_edited) {
-                edit_state->saw_being_edited = true;
                 edit_state->completed = false;
               } else {
                 edit_state->final_story_json = *story_obj;

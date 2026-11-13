@@ -41,7 +41,7 @@ _grm_completions() {
       elif [[ "${words[2]}" == "ls" ]]; then
         COMPREPLY=($(compgen -W "-h --help -n --limit -S --since -f --filter -F --folder" -- "${cur}"))
       elif [[ "${words[2]}" == "create" ]]; then
-        COMPREPLY=($(compgen -W "-h --help --private --public" -- "${cur}"))
+        COMPREPLY=($(compgen -W "-h --help --private" -- "${cur}"))
       elif [[ "${words[2]}" == "info" ]]; then
         COMPREPLY=($(compgen -W "-h --help" -- "${cur}"))
       elif [[ "${words[2]}" == "set-title" ]]; then

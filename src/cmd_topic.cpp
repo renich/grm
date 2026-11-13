@@ -85,11 +85,9 @@ App::cmd_topic_ls(const std::vector<std::string> &args) {
         "offset_date": {},
         "offset_message_id": {},
         "offset_forum_topic_id": {},
-        "offset_message_thread_id": {},
         "limit": 100
       }})",
-        chat_id, offset_date, offset_message_id, offset_forum_topic_id,
-        offset_forum_topic_id);
+        chat_id, offset_date, offset_message_id, offset_forum_topic_id);
 
     auto res = client_->send_request("getForumTopics", payload, 10.0);
     if (!res) {

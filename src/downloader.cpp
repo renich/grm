@@ -32,11 +32,10 @@ Downloader::resolve_destination(const std::filesystem::path &output_dir,
   }
 
   std::error_code ec;
-  if (!output_dir.empty() && !std::filesystem::exists(output_dir, ec)) {
-    if (!std::filesystem::create_directories(output_dir, ec)) {
-      return std::unexpected("Failed to create output directory: " +
-                             output_dir.string());
-    }
+  if (!output_dir.empty() && !std::filesystem::exists(output_dir, ec) &&
+      !std::filesystem::create_directories(output_dir, ec)) {
+    return std::unexpected("Failed to create output directory: " +
+                           output_dir.string());
   }
 
   std::filesystem::path target =

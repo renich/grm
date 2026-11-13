@@ -138,11 +138,11 @@ grm chat ls --folder 11
 # Inspect detailed chat metadata (member counts, permissions, photo)
 grm chat info -1002312480906 -F json
 
-# Create a new private or public basic group/supergroup
+# Create a new private basic group/supergroup
 grm chat create group --private "Internal Ops"
 
 # Create a new broadcast channel
-grm chat create channel --public "News Wire"
+grm chat create channel --private "News Wire"
 
 # Update chat title or description
 grm chat set-title -1002312480906 "NorTK Operations"

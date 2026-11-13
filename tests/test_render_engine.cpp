@@ -58,7 +58,8 @@ int main() {
   // Test 6: Chat list rendering in JSON Envelope mode
   std::vector<ChatItem> chats = {
       {101, "chatTypeSupergroup", "DevOps Supergroup", 2, fixed_time},
-      {102, "chatTypePrivate", "Alice", 0, fixed_time - 3600}};
+      {102, "chatTypePrivate", "Alice", 0, fixed_time - 3600},
+  };
 
   std::ostringstream ss_json;
   Formatter::print_chats(chats, OutputFormat::Json, ColorMode::Never, ss_json);
@@ -76,8 +77,10 @@ int main() {
   TEST_ASSERT(jsonl_out.contains("{\"id\":102"));
 
   // Test 8: Topic rendering in Markdown mode
-  std::vector<TopicItem> topics = {{1, "General", 42, 0, 0},
-                                   {2, "Support", 15, 0, 0}};
+  std::vector<TopicItem> topics = {
+      {1, "General", 42, 0, 0},
+      {2, "Support", 15, 0, 0},
+  };
   std::ostringstream ss_md;
   Formatter::print_topics(topics, OutputFormat::Markdown, ColorMode::Never,
                           ss_md);
@@ -86,8 +89,12 @@ int main() {
   TEST_ASSERT(md_out.contains("| 1 | General | 42 |"));
 
   // Test 9: Error payload rendering in JSON & Human mode
-  ErrorPayload err{404, "CHAT_NOT_FOUND", "Chat ID -100999 is invalid",
-                   "Check chat ID via grm chat ls"};
+  ErrorPayload err{
+      404,
+      "CHAT_NOT_FOUND",
+      "Chat ID -100999 is invalid",
+      "Check chat ID via grm chat ls",
+  };
 
   std::ostringstream ss_err_json;
   Formatter::print_error(err, OutputFormat::Json, ColorMode::Never,

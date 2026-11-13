@@ -39,7 +39,7 @@ void test_topic_ls_cli_validation() {
 
   auto r1 = app.run({"topic", "ls", "-100123", "-n", "0"});
   TEST_ASSERT(!r1.has_value());
-  TEST_ASSERT(r1.error().contains("greater than 0"));
+  TEST_ASSERT(r1.error().contains("positive integer"));
 
   auto r2 = app.run({"topic", "ls", "not_a_number"});
   TEST_ASSERT(!r2.has_value());

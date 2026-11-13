@@ -140,6 +140,16 @@ void test_msg_cli_validation() {
   TEST_ASSERT(!r12.has_value());
   TEST_ASSERT(r12.error().contains("Usage"));
 
+  auto r13 = app.run({"msg", "ls", "-f", "--sender", "-100123"});
+  TEST_ASSERT(!r13.has_value());
+  TEST_ASSERT(r13.error().contains("api_id") ||
+              r13.error().contains("credentials"));
+
+  auto r14 = app.run({"msg", "ls", "-f", "--sender=", "-100123"});
+  TEST_ASSERT(!r14.has_value());
+  TEST_ASSERT(r14.error().contains("api_id") ||
+              r14.error().contains("credentials"));
+
   std::cout << "[PASS] test_msg_cli_validation\n";
 }
 

@@ -117,6 +117,7 @@ int main() {
   TEST_ASSERT(!compact_json.empty());
   TEST_ASSERT(compact_json.contains("\"program\":\"grm\""));
   TEST_ASSERT(compact_json.contains("\"global_options\""));
+  TEST_ASSERT(compact_json.contains("-p, -P"));
   // Compact output must not contain pretty-print indentation newlines before
   // keys
   TEST_ASSERT(!compact_json.contains("{\n  \"program\""));
@@ -153,6 +154,7 @@ int main() {
   TEST_ASSERT(!all_json_compact.empty());
   TEST_ASSERT(all_json_compact.contains("\"program\":\"grm\""));
   TEST_ASSERT(all_json_compact.contains("\"commands\""));
+  TEST_ASSERT(all_json_compact.contains("-p, -P"));
 
   std::string all_json_pretty = registry.render_all_help_json(true);
   TEST_ASSERT(!all_json_pretty.empty());

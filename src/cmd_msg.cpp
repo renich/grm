@@ -382,6 +382,15 @@ App::cmd_msg_ls(const std::vector<std::string> &args) {
       filtered_args.push_back(raw);
       continue;
     }
+    if (!end_of_options &&
+        (raw == "-f" || raw == "--filter" || raw == "-n" || raw == "--limit" ||
+         raw == "-t" || raw == "--topic" || raw == "-S" || raw == "--since")) {
+      filtered_args.push_back(raw);
+      if (i + 1 < args.size()) {
+        filtered_args.push_back(args[++i]);
+      }
+      continue;
+    }
     if (!end_of_options && raw == "--sender") {
       if (i + 1 >= args.size()) {
         return std::unexpected("Missing value for --sender");

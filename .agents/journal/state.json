@@ -1,7 +1,7 @@
 {
   "current_phase": "Phase 9 - Stories & Status Management (Completed)",
   "journal_version": "0.2.0",
-  "objective": "Release v0.10.2 and lean GitLab CI pipeline",
+  "objective": "Release v0.10.3 with TDLib 1.8.70 update and cross-module bug fixes",
   "pjp_version": "0.8.0",
-  "version": "v0.10.2"
+  "version": "v0.10.3"
 }

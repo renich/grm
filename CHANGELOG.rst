@@ -9,6 +9,63 @@ The format is based on `Keep a Changelog 1.1.0 <https://keepachangelog.com/en/1.
 [Unreleased]
 ============
 
+[0.10.3] — 2026-11-13
+=====================
+
+.. rubric:: Changed
+
+* Verified and aligned TDLib integration against upstream TDLib 1.8.70 (``td_api.h``), updating ``editStory`` async update
+  handling, dropping obsolete ``offset_message_thread_id`` from ``getForumTopics`` and ``firebase_notification_delivery_token``
+  from ``setTdlibParameters``, preserving ``chatFolder`` fields in ``editChatFolder``, and reading ``forumTopicIcon``
+  ``custom_emoji_id`` directly.
+* Hardened ``TdClient`` lifecycle and shutdown in ``include/grm/td_client.hpp`` and ``src/td_client.cpp`` with atomic state flags,
+  unconditional ``receiver_thread_`` join, pending promise rejection, and fast-path exit when already closed.
+* Hardened global CLI option parsing in ``src/main.cpp`` to stop option scanning at the first command token or ``--``, reject
+  missing option values and invalid ``--format``/``--color`` values, and honor explicit ``-u``/``--username``/``--full-name``/``-N``
+  overrides over config defaults.
+
+.. rubric:: Fixed
+
+* Fixed ``App::send_message_and_wait`` and ``App::forward_messages_and_wait`` to inspect TDLib ``updateMessageSendFailed``
+  ``error.code``/``error.message`` fields, scope failure state to pending message IDs, and fast-fail in ``ensure_authenticated``
+  when API credentials are absent.
+* Fixed ``ListOptions::parse`` (``src/list_options.cpp``) to support ``-f``/``-f=`` and reject invalid integers, non-positive
+  ``--limit`` values, missing trailing values, and unknown flags while preserving negative chat IDs and ``--``.
+* Fixed ``Config`` loading (``src/config.cpp``) to guard empty ``XDG_*`` environment variables, pass ``std::error_code`` to
+  ``std::filesystem::exists``, and return errors on missing, unreadable, or malformed explicit config files.
+* Fixed ``Formatter`` and ``Exporter`` (``src/formatter.cpp``, ``src/exporter.cpp``, ``src/json_utils.cpp``) to emit single-line
+  NDJSON in ``JsonL`` mode across folders, users, search summaries, stories, emoji statuses, and errors; escape Markdown table
+  cells; unify message prefixes; verify output stream flush/error state; and enforce full-string ``std::from_chars`` parsing.
+* Fixed ``CommandRegistry`` (``src/command_registry.cpp``) to avoid duplicated single-command names in ``render_all_help`` and
+  zsh/fish completions, escape single quotes in fish completions, and include ``-P`` alongside ``-p, --pretty`` in JSON help.
+* Fixed ``grm search`` (``src/cmd_search.cpp``) to resolve ``searchContacts`` via ``getUser`` and ``usernames``, paginate
+  ``searchMessages`` via string ``offset``/``next_offset``, call ``ensure_chat_loaded``, cast ``unsigned char`` in
+  ``std::isalnum``, preserve ``@username`` ``searchPublicChat`` hits, and widen limit arithmetic.
+* Fixed ``grm file`` (``src/cmd_file.cpp``, ``src/downloader.cpp``) to unify media extraction (including photos, voice/video notes,
+  and stickers) with ``Downloader::matches_file_type``, await async downloads, copy via ``Downloader::resolve_destination``,
+  paginate beyond 100 messages, and validate flags and limits.
+* Fixed ``grm msg`` (``src/cmd_msg.cpp``) to handle lowercase ``t`` and calendar/overflow bounds in ``parse_since_timestamp``,
+  decouple ``--sender`` from ``--filter`` in ``msg ls`` (skipping option-taking flags and ``--`` during pre-scan), sort and
+  deduplicate ``msg export`` chronologically with ``jsonl``/``ndjson`` support, clamp ``msg search`` limits (1–100) with regex
+  error fallback, enforce ``-a``/``--all`` or IDs in ``msg unpin``, support ``--`` and dash-prefixed text in ``send``/``edit``,
+  and preserve explicit ``--to`` in ``forward``.
+* Fixed ``grm chat``, ``grm folder``, ``grm topic``, ``grm auth``, and ``grm completion`` (``src/cmd_chat.cpp``,
+  ``src/cmd_folder.cpp``, ``src/cmd_topic.cpp``, ``src/cmd_auth.cpp``, ``src/cmd_completion.cpp``) to validate ``chat create``
+  kinds and reject unsupported ``--public``, handle ``--`` and option-taking flags in ``chat ls -F``/``--folder`` pre-scan,
+  preserve ``chatFolder`` metadata in ``folder edit``, filter topics locally and call ``ensure_chat_loaded`` on mutations,
+  distinguish EOF in ``read_secure_password``, replace shell ``xdg-open`` with double-fork ``execvp``, and honor ``--help`` in
+  ``completion``.
+* Fixed ``grm story`` and ``grm status`` (``src/cmd_story.cpp``, ``src/cmd_status.cpp``) to await ``editStory`` updates
+  asynchronously, reject interactive overlays without replacement media, reject ``-C`` on ``story viewers``/``story privacy``,
+  handle ``storyContentLive``/``storyContentUnsupported`` and custom/paid reactions, validate ``parse_duration_string`` bounds and
+  numeric ``--emoji`` IDs, reject conflicting ``--recent --packs``, and propagate TDLib errors cleanly.
+* Fixed build, packaging, CI, release script, and doc-sync issues: gated ``$HOME`` RPATH via ``GRM_EMBED_USER_RPATH`` in
+  ``CMakeLists.txt``, fixed ``install-completions`` and ``analyze`` in ``GNUmakefile``, updated ``packaging/grm.spec``
+  (``clang++`` and man page fixups), fixed ``release-tag`` notes in ``.gitlab-ci.yml``, fixed ``docs/GNUmakefile`` to fail on
+  ``rstcheck`` errors, added ``ldconfig`` configuration to ``containers/Containerfile``, fixed ``scripts/release.bash``
+  changelog insertion and underline sizing, synchronized CLI specs/completions/docs/skills (removing ``--public`` from
+  ``chat create``), resolved all Clang-Tidy diagnostics across ``src/`` and ``tests/``, and expanded offline unit test coverage.
+
 [0.10.2] — 2026-10-15
 =====================
 

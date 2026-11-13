@@ -104,7 +104,7 @@ CommandSpec get_chat_spec() {
           },
           SubcommandSpec{
               "create",
-              "<group|channel> [--private|--public] \"<title>\"",
+              "<group|channel> [--private] \"<title>\"",
               "Create a new basic group, supergroup, or broadcast channel",
               {
                   OptionSpec{
@@ -112,13 +112,6 @@ CommandSpec get_chat_spec() {
                       "--private",
                       "",
                       "Create as a private chat/channel",
-                      {},
-                  },
-                  OptionSpec{
-                      "",
-                      "--public",
-                      "",
-                      "Create as a public chat/channel",
                       {},
                   },
                   OptionSpec{

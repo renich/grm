@@ -25,9 +25,21 @@ App::cmd_chat_ls(const std::vector<std::string> &args) {
   std::vector<std::string> filtered_args;
   filtered_args.reserve(args.size());
 
+  bool end_of_options = false;
   for (size_t i = 0; i < args.size(); ++i) {
     std::string_view arg(args[i]);
-    if (arg == "-F" || arg == "--folder") {
+    if (!end_of_options && arg == "--") {
+      end_of_options = true;
+      filtered_args.push_back(args[i]);
+    } else if (!end_of_options &&
+               (arg == "-f" || arg == "--filter" || arg == "-n" ||
+                arg == "--limit" || arg == "-t" || arg == "--topic" ||
+                arg == "-S" || arg == "--since" || arg == "--sender")) {
+      filtered_args.push_back(args[i]);
+      if (i + 1 < args.size()) {
+        filtered_args.push_back(args[++i]);
+      }
+    } else if (!end_of_options && (arg == "-F" || arg == "--folder")) {
       if (i + 1 >= args.size()) {
         return std::unexpected(
             std::format("Missing value for {}", std::string(arg)));
@@ -38,7 +50,7 @@ App::cmd_chat_ls(const std::vector<std::string> &args) {
       }
       folder_id = *fid;
       has_folder = true;
-    } else if (arg.starts_with("--folder=")) {
+    } else if (!end_of_options && arg.starts_with("--folder=")) {
       std::string_view val = arg.substr(9);
       auto fid = parse_int32(val);
       if (!fid || *fid <= 0) {
@@ -46,7 +58,7 @@ App::cmd_chat_ls(const std::vector<std::string> &args) {
       }
       folder_id = *fid;
       has_folder = true;
-    } else if (arg.starts_with("-F=")) {
+    } else if (!end_of_options && arg.starts_with("-F=")) {
       std::string_view val = arg.substr(3);
       auto fid = parse_int32(val);
       if (!fid || *fid <= 0) {
@@ -210,7 +222,7 @@ App::cmd_chat_create(const std::vector<std::string> &args) {
   if (positionals.size() < 2) {
     print_subcommand_help("chat", "create");
     return std::unexpected("Usage: grm chat create <group|channel> "
-                           "[--private|--public] \"<title>\"");
+                           "[--private] \"<title>\"");
   }
   if (positionals.size() > 2) {
     return std::unexpected("Unexpected extra argument: " + positionals[2]);

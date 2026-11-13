@@ -333,7 +333,7 @@ std::string CommandRegistry::render_global_help_json(bool pretty) const {
           {"human", "markdown", "json", "jsonl", "plain"},
       },
       {
-          "-p",
+          "-p, -P",
           "--pretty",
           "",
           "Pretty-print JSON output formatting (with -F json)",
@@ -571,7 +571,7 @@ std::string CommandRegistry::render_all_help_json(bool pretty) const {
           {"human", "markdown", "json", "jsonl", "plain"},
       },
       {
-          "-p",
+          "-p, -P",
           "--pretty",
           "",
           "Pretty-print JSON output formatting (with -F json)",

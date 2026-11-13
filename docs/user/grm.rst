@@ -119,10 +119,10 @@ grm chat ls [-n|--limit <N>] [-S|--since <duration|date>] [-f|--filter <pattern>
    -F, --folder <id>
       Filter chats by folder ID.
 
-grm chat create group [--private|--public] "<title>"
+grm chat create group [--private] "<title>"
    Create a new basic group or supergroup.
 
-grm chat create channel [--private|--public] "<title>"
+grm chat create channel [--private] "<title>"
    Create a new broadcast channel.
 
 grm chat info <chat_id>

@@ -4,7 +4,7 @@
 project = 'grm'
 copyright = '2026, Rénich Bon Ćirić (Copyleft)'
 author = 'Rénich Bon Ćirić'
-release = '0.10.2'
+release = '0.10.3'
 
 extensions = [
     'sphinx.ext.autodoc',

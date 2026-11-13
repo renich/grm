@@ -55,12 +55,25 @@ main() {
   echo "==> Updating CHANGELOG.rst..."
   local release_date
   release_date="$(date +%Y-%m-%d)"
+  local header="[${target_version}] — ${release_date}"
+  local underline
+  printf -v underline '%*s' "${#header}" ''
+  underline="${underline// /=}"
 
-  if grep -q "\[Unreleased\]" CHANGELOG.rst; then
-    sed -i "/\[Unreleased\]/a \\
-\\
-[${target_version}] — ${release_date}\\
-====================" CHANGELOG.rst
+  if grep -q "^\[Unreleased\]$" CHANGELOG.rst; then
+    local tmp_changelog
+    tmp_changelog="$(mktemp)"
+    awk -v hdr="${header}" -v uln="${underline}" '
+      { print }
+      /^\[Unreleased\]$/ { in_unreleased = 1; next }
+      in_unreleased && /^=+$/ {
+        print ""
+        print hdr
+        print uln
+        in_unreleased = 0
+      }
+    ' CHANGELOG.rst > "${tmp_changelog}"
+    mv "${tmp_changelog}" CHANGELOG.rst
   fi
 
   echo "==> Formatting code and verifying docs..."

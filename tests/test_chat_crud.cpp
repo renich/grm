@@ -90,7 +90,22 @@ void test_chat_cli_validation() {
 
   auto r6 = app.run({"chat", "ls", "-n", "0"});
   TEST_ASSERT(!r6.has_value());
-  TEST_ASSERT(r6.error().contains("greater than 0"));
+  TEST_ASSERT(r6.error().contains("positive integer"));
+
+  auto r7 = app.run({"chat", "ls", "-f", "-F"});
+  TEST_ASSERT(!r7.has_value());
+  TEST_ASSERT(r7.error().contains("api_id") ||
+              r7.error().contains("credentials"));
+
+  auto r8 = app.run({"chat", "ls", "-f", "--folder=abc"});
+  TEST_ASSERT(!r8.has_value());
+  TEST_ASSERT(r8.error().contains("api_id") ||
+              r8.error().contains("credentials"));
+
+  auto r9 = app.run({"chat", "ls", "--", "-F"});
+  TEST_ASSERT(!r9.has_value());
+  TEST_ASSERT(r9.error().contains("api_id") ||
+              r9.error().contains("credentials"));
 
   std::cout << "[PASS] test_chat_cli_validation\n";
 }

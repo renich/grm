@@ -12,7 +12,7 @@ std::string build_create_group_payload(std::string_view title,
       user_ids_str += ", ";
     user_ids_str += std::to_string(user_ids[i]);
   }
-  user_ids_str += "]";
+  user_ids_str += ']';
 
   if (user_ids.empty()) {
     return std::format(
@@ -182,7 +182,7 @@ std::string build_delete_messages_payload(
       ids_str += ", ";
     ids_str += std::to_string(message_ids[i]);
   }
-  ids_str += "]";
+  ids_str += ']';
 
   return std::format(
       R"({{
