@@ -503,4 +503,9 @@ App::cmd_topic_delete(const std::vector<std::string> &args) {
   return 0;
 }
 
+std::expected<int, std::string>
+App::cmd_topic_link(const std::vector<std::string> & /*args*/) {
+  return fail(ExitCode::Error, "topic link is not implemented yet");
+}
+
 } // namespace grm

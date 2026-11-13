@@ -5,7 +5,9 @@
 #include "grm/logger.hpp"
 #include "grm/td_client.hpp"
 #include <condition_variable>
+#include <cstdint>
 #include <expected>
+#include <filesystem>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -14,6 +16,16 @@
 #include <vector>
 
 namespace grm {
+
+enum class ExitCode : std::uint8_t {
+  Ok = 0,
+  Error = 1,
+  Usage = 2,
+  Auth = 3,
+  TdError = 4,
+  Timeout = 5,
+  PartialBatch = 6,
+};
 
 struct SenderInfo {
   std::string chosen_name;
@@ -35,6 +47,13 @@ public:
   [[nodiscard]] std::expected<int, std::string>
   run(const std::vector<std::string> &args);
 
+  [[nodiscard]] ExitCode last_exit_code() const noexcept {
+    return last_exit_code_;
+  }
+  [[nodiscard]] static ExitCode classify_error(std::string_view msg) noexcept;
+  [[nodiscard]] std::unexpected<std::string> fail(ExitCode code,
+                                                  std::string msg);
+
   static void print_usage(fmt::OutputFormat format = fmt::OutputFormat::Auto,
                           bool pretty = false);
   static void print_version();
@@ -52,6 +71,12 @@ public:
   print_login_help(fmt::OutputFormat format = fmt::OutputFormat::Auto);
   static void
   print_logout_help(fmt::OutputFormat format = fmt::OutputFormat::Auto);
+  static void
+  print_auth_help(fmt::OutputFormat format = fmt::OutputFormat::Auto);
+  static void
+  print_config_help(fmt::OutputFormat format = fmt::OutputFormat::Auto);
+  static void
+  print_doctor_help(fmt::OutputFormat format = fmt::OutputFormat::Auto);
   [[nodiscard]] static CommandSpec get_search_spec() {
     return grm::get_search_spec();
   }
@@ -78,6 +103,14 @@ public:
 private:
   [[nodiscard]] std::expected<int, std::string> cmd_login();
   [[nodiscard]] std::expected<int, std::string> cmd_logout();
+  [[nodiscard]] std::expected<int, std::string>
+  cmd_auth(const std::vector<std::string> &args);
+  [[nodiscard]] std::expected<int, std::string>
+  cmd_auth_whoami(const std::vector<std::string> &args);
+  [[nodiscard]] std::expected<int, std::string>
+  cmd_config(const std::vector<std::string> &args);
+  [[nodiscard]] std::expected<int, std::string>
+  cmd_doctor(const std::vector<std::string> &args);
   [[nodiscard]] std::expected<int, std::string>
   cmd_completion(const std::vector<std::string> &args) const;
 
@@ -108,6 +141,10 @@ private:
   cmd_folder_edit(const std::vector<std::string> &args);
   [[nodiscard]] std::expected<int, std::string>
   cmd_folder_delete(const std::vector<std::string> &args);
+  [[nodiscard]] std::expected<int, std::string>
+  cmd_folder_info(const std::vector<std::string> &args);
+  [[nodiscard]] std::expected<int, std::string>
+  cmd_folder_invite(const std::vector<std::string> &args);
 
   // Chat & Group CRUD
   [[nodiscard]] std::expected<int, std::string>
@@ -126,6 +163,18 @@ private:
   cmd_chat_unpin(const std::vector<std::string> &args);
   [[nodiscard]] std::expected<int, std::string>
   cmd_chat_delete(const std::vector<std::string> &args);
+  [[nodiscard]] std::expected<int, std::string>
+  cmd_chat_leave(const std::vector<std::string> &args);
+  [[nodiscard]] std::expected<int, std::string>
+  cmd_chat_archive(const std::vector<std::string> &args);
+  [[nodiscard]] std::expected<int, std::string>
+  cmd_chat_unarchive(const std::vector<std::string> &args);
+  [[nodiscard]] std::expected<int, std::string>
+  cmd_chat_mute(const std::vector<std::string> &args);
+  [[nodiscard]] std::expected<int, std::string>
+  cmd_chat_unmute(const std::vector<std::string> &args);
+  [[nodiscard]] std::expected<int, std::string>
+  cmd_chat_unread(const std::vector<std::string> &args);
 
   // Message CRUD
   [[nodiscard]] std::expected<int, std::string>
@@ -148,6 +197,18 @@ private:
   cmd_msg_unpin(const std::vector<std::string> &args);
   [[nodiscard]] std::expected<int, std::string>
   cmd_msg_delete(const std::vector<std::string> &args);
+  [[nodiscard]] std::expected<int, std::string>
+  cmd_msg_react(const std::vector<std::string> &args);
+  [[nodiscard]] std::expected<int, std::string>
+  cmd_msg_reactions(const std::vector<std::string> &args);
+  [[nodiscard]] std::expected<int, std::string>
+  cmd_msg_scheduled(const std::vector<std::string> &args);
+  [[nodiscard]] std::expected<int, std::string>
+  cmd_msg_read(const std::vector<std::string> &args);
+  [[nodiscard]] std::expected<int, std::string>
+  cmd_msg_draft(const std::vector<std::string> &args);
+  [[nodiscard]] std::expected<int, std::string>
+  cmd_msg_link(const std::vector<std::string> &args);
 
   // Supergroup Topic CRUD
   [[nodiscard]] std::expected<int, std::string>
@@ -164,10 +225,16 @@ private:
   cmd_topic_toggle_pin(const std::vector<std::string> &args, bool pin);
   [[nodiscard]] std::expected<int, std::string>
   cmd_topic_delete(const std::vector<std::string> &args);
+  [[nodiscard]] std::expected<int, std::string>
+  cmd_topic_link(const std::vector<std::string> &args);
 
-  // File Download Engine
+  // File Engine
   [[nodiscard]] std::expected<int, std::string>
   cmd_file_get(const std::vector<std::string> &args);
+  [[nodiscard]] std::expected<int, std::string>
+  cmd_file_info(const std::vector<std::string> &args);
+  [[nodiscard]] std::expected<int, std::string>
+  cmd_file_upload(const std::vector<std::string> &args);
 
   // Story Management
   [[nodiscard]] std::expected<int, std::string>
@@ -204,7 +271,10 @@ private:
   cmd_status_set(const std::vector<std::string> &args);
   [[nodiscard]] std::expected<int, std::string>
   cmd_status_clear(const std::vector<std::string> &args);
+  [[nodiscard]] std::expected<int, std::string>
+  cmd_status_current(const std::vector<std::string> &args);
 
+  [[nodiscard]] std::filesystem::path effective_db_dir() const;
   [[nodiscard]] std::expected<void, std::string> ensure_authenticated();
   [[nodiscard]] std::expected<void, std::string> init_tdlib();
   void send_tdlib_parameters();
@@ -235,6 +305,7 @@ private:
 
   Config config_;
   CliOptions options_;
+  ExitCode last_exit_code_{ExitCode::Ok};
   mutable std::mutex auth_mutex_;
   std::condition_variable auth_cv_;
   std::string auth_state_;

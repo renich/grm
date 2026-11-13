@@ -1,5 +1,7 @@
 #pragma once
 
+#include "grm/uploader.hpp"
+
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -7,14 +9,60 @@
 
 namespace grm::payloads {
 
-// Chat CRUD payloads
+struct CreateSupergroupOptions {
+  std::string_view title;
+  bool is_forum{false};
+  bool is_channel{false};
+  std::string_view description;
+};
+
+struct ReactionOptions {
+  int64_t chat_id{0};
+  int64_t message_id{0};
+  std::string_view emoji;
+  int64_t custom_emoji_id{0};
+  bool is_big{false};
+  bool update_recent_reactions{true};
+};
+
+struct ForwardOptions {
+  int64_t to_chat_id{0};
+  int64_t from_chat_id{0};
+  std::vector<int64_t> message_ids;
+  SendOptions send_options{};
+  bool send_copy{false};
+  bool remove_caption{false};
+};
+
+struct MessageLinkOptions {
+  int64_t chat_id{0};
+  int64_t message_id{0};
+  bool for_album{false};
+  bool in_message_thread{false};
+};
+
+// Chat CRUD & lifecycle payloads
 std::string
 build_create_group_payload(std::string_view title,
                            const std::vector<int64_t> &user_ids = {});
 std::string build_create_channel_payload(std::string_view title,
                                          std::string_view description = "");
+std::string
+build_create_supergroup_payload(const CreateSupergroupOptions &opts);
 std::string build_set_chat_title_payload(int64_t chat_id,
                                          std::string_view title);
+std::string build_set_supergroup_username_payload(int64_t supergroup_id,
+                                                  std::string_view username);
+std::string build_get_basic_group_full_info_payload(int64_t basic_group_id);
+std::string build_get_supergroup_full_info_payload(int64_t supergroup_id);
+std::string build_leave_chat_payload(int64_t chat_id);
+std::string build_add_chat_to_archive_payload(int64_t chat_id, bool archive);
+std::string build_add_chat_to_folder_payload(int64_t chat_id,
+                                             int32_t folder_id);
+std::string build_set_chat_mute_payload(int64_t chat_id,
+                                        int32_t mute_for_seconds);
+std::string build_toggle_chat_unread_payload(int64_t chat_id,
+                                             bool is_marked_as_unread);
 std::string build_pin_chat_message_payload(int64_t chat_id, int64_t message_id,
                                            bool disable_notification = false,
                                            bool only_for_self = false);
@@ -22,7 +70,7 @@ std::string build_unpin_chat_message_payload(int64_t chat_id,
                                              int64_t message_id);
 std::string build_unpin_all_chat_messages_payload(int64_t chat_id);
 
-// Topic CRUD payloads
+// Topic CRUD & link payloads
 std::string build_create_topic_payload(int64_t chat_id, std::string_view name,
                                        int32_t icon_color = 0,
                                        int64_t icon_emoji_id = 0);
@@ -33,10 +81,24 @@ std::string build_edit_topic_payload(int64_t chat_id, int64_t topic_id,
 std::string build_toggle_topic_close_payload(int64_t chat_id, int64_t topic_id,
                                              bool is_closed);
 std::string build_delete_topic_payload(int64_t chat_id, int64_t topic_id);
+std::string build_get_forum_topic_link_payload(int64_t chat_id,
+                                               int32_t forum_topic_id);
 
-// Message CRUD & Formatting payloads
+// Message CRUD, reactions, read receipts, drafts, scheduling & links
 std::string build_edit_message_payload(int64_t chat_id, int64_t message_id,
                                        std::string_view text_json);
+std::string
+build_edit_message_caption_payload(int64_t chat_id, int64_t message_id,
+                                   std::string_view caption_json,
+                                   bool show_caption_above_media = false);
+std::string
+build_edit_message_media_payload(int64_t chat_id, int64_t message_id,
+                                 std::string_view input_message_content_json);
+std::string
+build_edit_message_scheduling_state_payload(int64_t chat_id, int64_t message_id,
+                                            int32_t schedule_date,
+                                            bool when_online = false);
+std::string build_get_chat_scheduled_messages_payload(int64_t chat_id);
 std::string
 build_delete_messages_payload(int64_t chat_id,
                               const std::vector<int64_t> &message_ids,
@@ -44,11 +106,43 @@ build_delete_messages_payload(int64_t chat_id,
 std::string build_send_message_reply_payload(int64_t chat_id,
                                              int64_t reply_to_id,
                                              std::string_view text_json);
+std::string build_send_message_payload(int64_t chat_id,
+                                       std::string_view text_json,
+                                       const SendOptions &opts = {});
 std::string
 build_forward_messages_payload(int64_t to_chat_id, int64_t from_chat_id,
                                const std::vector<int64_t> &message_ids,
                                int64_t topic_id = 0, bool send_copy = false,
                                bool remove_caption = false);
+std::string build_forward_messages_payload(const ForwardOptions &opts);
 std::string build_parse_markdown_payload(std::string_view text);
+std::string build_add_message_reaction_payload(const ReactionOptions &opts);
+std::string build_remove_message_reaction_payload(const ReactionOptions &opts);
+std::string build_get_message_added_reactions_payload(
+    int64_t chat_id, int64_t message_id, std::string_view emoji = "",
+    int64_t custom_emoji_id = 0, std::string_view offset = "",
+    int32_t limit = 50);
+std::string build_view_messages_payload(int64_t chat_id,
+                                        const std::vector<int64_t> &message_ids,
+                                        bool force_read = true);
+std::string build_close_chat_payload(int64_t chat_id);
+struct DraftOptions {
+  int64_t topic_id{0};
+  int64_t reply_to_message_id{0};
+};
+
+std::string build_set_chat_draft_message_payload(int64_t chat_id,
+                                                 std::string_view text_json,
+                                                 const DraftOptions &opts = {});
+std::string build_clear_chat_draft_message_payload(int64_t chat_id,
+                                                   int64_t topic_id = 0);
+std::string build_get_message_link_payload(const MessageLinkOptions &opts);
+
+// Folder & file payloads
+std::string build_create_chat_folder_invite_link_payload(
+    int32_t chat_folder_id, std::string_view name,
+    const std::vector<int64_t> &chat_ids);
+std::string build_get_chat_folder_invite_links_payload(int32_t chat_folder_id);
+std::string build_get_file_payload(int32_t file_id);
 
 } // namespace grm::payloads

@@ -16,6 +16,7 @@ enum class OutputFormat : std::uint8_t {
   Json,
   JsonL,
   Plain,
+  Csv,
 };
 
 enum class ColorMode : std::uint8_t { Auto, Always, Never };
@@ -91,6 +92,28 @@ struct ErrorPayload {
   std::string remediation;
 };
 
+struct MutationField {
+  std::string key;
+  std::string value;
+  bool raw_json{false};
+};
+
+struct MutationResult {
+  std::string status{"success"};
+  std::string action;
+  std::string message;
+  std::vector<MutationField> details;
+  bool dry_run{false};
+};
+
+struct RenderOptions {
+  OutputFormat format{OutputFormat::Auto};
+  ColorMode color_mode{ColorMode::Auto};
+  bool verbose{false};
+  bool pretty{false};
+  std::vector<std::string> fields;
+};
+
 using RenderablePayload =
     std::variant<std::vector<ChatItem>, std::vector<TopicItem>,
                  std::vector<MessageItem>, std::vector<ChatFolderSummary>,
@@ -104,6 +127,7 @@ humanize_auth_code_type(std::string_view tdlib_type);
                                                  int64_t now_sec = 0);
 [[nodiscard]] std::string format_iso8601(int64_t timestamp_sec);
 [[nodiscard]] std::string escape_markdown_table_cell(std::string_view text);
+[[nodiscard]] std::string escape_csv_cell(std::string_view text);
 
 [[nodiscard]] bool should_use_color(ColorMode mode);
 [[nodiscard]] OutputFormat resolve_format(OutputFormat requested_format,
@@ -114,47 +138,70 @@ public:
   static void print_chats(const std::vector<ChatItem> &chats,
                           OutputFormat format = OutputFormat::Auto,
                           ColorMode color_mode = ColorMode::Auto,
-                          std::ostream &out = std::cout, bool verbose = false);
+                          std::ostream &out = std::cout, bool verbose = false,
+                          bool pretty = true,
+                          const std::vector<std::string> &fields = {});
 
   static void print_topics(const std::vector<TopicItem> &topics,
                            OutputFormat format = OutputFormat::Auto,
                            ColorMode color_mode = ColorMode::Auto,
-                           std::ostream &out = std::cout, bool verbose = false);
+                           std::ostream &out = std::cout, bool verbose = false,
+                           bool pretty = true,
+                           const std::vector<std::string> &fields = {});
 
   static void print_messages(const std::vector<MessageItem> &messages,
                              OutputFormat format = OutputFormat::Auto,
                              ColorMode color_mode = ColorMode::Auto,
                              std::ostream &out = std::cout,
-                             bool verbose = false);
+                             bool verbose = false, bool pretty = true,
+                             const std::vector<std::string> &fields = {});
 
   static void print_folders(const std::vector<ChatFolderSummary> &folders,
                             OutputFormat format = OutputFormat::Auto,
                             ColorMode color_mode = ColorMode::Auto,
-                            std::ostream &out = std::cout,
-                            bool verbose = false);
+                            std::ostream &out = std::cout, bool verbose = false,
+                            bool pretty = true,
+                            const std::vector<std::string> &fields = {});
 
   static void print_users(const std::vector<UserItem> &users,
                           OutputFormat format = OutputFormat::Auto,
                           ColorMode color_mode = ColorMode::Auto,
-                          std::ostream &out = std::cout, bool verbose = false);
+                          std::ostream &out = std::cout, bool verbose = false,
+                          bool pretty = true,
+                          const std::vector<std::string> &fields = {});
 
   static void print_search_summary(const SearchSummary &summary,
                                    OutputFormat format = OutputFormat::Auto,
                                    ColorMode color_mode = ColorMode::Auto,
                                    std::ostream &out = std::cout,
-                                   bool verbose = false);
+                                   bool verbose = false, bool pretty = true,
+                                   const std::vector<std::string> &fields = {});
 
   static void print_error(const ErrorPayload &err,
-
                           OutputFormat format = OutputFormat::Auto,
                           ColorMode color_mode = ColorMode::Auto,
-                          std::ostream &out = std::cerr);
+                          std::ostream &out = std::cerr, bool pretty = true);
+
+  static void print_mutation_result(
+      const MutationResult &result, OutputFormat format = OutputFormat::Auto,
+      ColorMode color_mode = ColorMode::Auto, std::ostream &out = std::cout,
+      bool pretty = false, const std::vector<std::string> &fields = {});
+
+  static void print_mutation_result(const MutationResult &result,
+                                    const RenderOptions &opts,
+                                    std::ostream &out = std::cout);
 
   static void render(const RenderablePayload &payload,
                      std::string_view command_name,
                      OutputFormat format = OutputFormat::Auto,
                      ColorMode color_mode = ColorMode::Auto,
-                     std::ostream &out = std::cout, bool verbose = false);
+                     std::ostream &out = std::cout, bool verbose = false,
+                     bool pretty = false,
+                     const std::vector<std::string> &fields = {});
+
+  static void render(const RenderablePayload &payload,
+                     std::string_view command_name, const RenderOptions &opts,
+                     std::ostream &out = std::cout);
 };
 
 } // namespace grm::fmt

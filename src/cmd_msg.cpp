@@ -1982,4 +1982,34 @@ App::cmd_msg_forward(const std::vector<std::string> &args) {
   return 0;
 }
 
+std::expected<int, std::string>
+App::cmd_msg_react(const std::vector<std::string> & /*args*/) {
+  return fail(ExitCode::Error, "msg react is not implemented yet");
+}
+
+std::expected<int, std::string>
+App::cmd_msg_reactions(const std::vector<std::string> & /*args*/) {
+  return fail(ExitCode::Error, "msg reactions is not implemented yet");
+}
+
+std::expected<int, std::string>
+App::cmd_msg_scheduled(const std::vector<std::string> & /*args*/) {
+  return fail(ExitCode::Error, "msg scheduled is not implemented yet");
+}
+
+std::expected<int, std::string>
+App::cmd_msg_read(const std::vector<std::string> & /*args*/) {
+  return fail(ExitCode::Error, "msg read is not implemented yet");
+}
+
+std::expected<int, std::string>
+App::cmd_msg_draft(const std::vector<std::string> & /*args*/) {
+  return fail(ExitCode::Error, "msg draft is not implemented yet");
+}
+
+std::expected<int, std::string>
+App::cmd_msg_link(const std::vector<std::string> & /*args*/) {
+  return fail(ExitCode::Error, "msg link is not implemented yet");
+}
+
 } // namespace grm

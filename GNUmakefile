@@ -19,6 +19,8 @@ DATAROOTDIR = $(PREFIX)/share
 MANDIR = $(DATAROOTDIR)/man
 MAN1DIR = $(MANDIR)/man1
 BASH_COMPLETION_DIR = $(DATAROOTDIR)/bash-completion/completions
+ZSH_COMPLETION_DIR = $(DATAROOTDIR)/zsh/site-functions
+FISH_COMPLETION_DIR = $(DATAROOTDIR)/fish/vendor_completions.d
 DESTDIR ?=
 VERSION ?= 0.10.3
 
@@ -172,7 +174,7 @@ install-man:
 	$(MAKE) -C docs install-man BUILD_DIR="$(abspath $(BUILD_DIR))" PREFIX="$(PREFIX)" MAN_DIR="$(MAN1DIR)" DESTDIR="$(DESTDIR)"
 
 install-completions: release
-	install -d $(DESTDIR)$(BASH_COMPLETION_DIR)
+	install -d $(DESTDIR)$(BASH_COMPLETION_DIR) $(DESTDIR)$(ZSH_COMPLETION_DIR) $(DESTDIR)$(FISH_COMPLETION_DIR)
 	@if [ -x $(BUILD_DIR)/grm ] && $(BUILD_DIR)/grm completion bash > $(BUILD_DIR)/grm.bash.tmp 2>/dev/null; then \
 		mv $(BUILD_DIR)/grm.bash.tmp $(BUILD_DIR)/grm.bash; \
 		install -m 0644 $(BUILD_DIR)/grm.bash $(DESTDIR)$(BASH_COMPLETION_DIR)/grm; \
@@ -180,11 +182,27 @@ install-completions: release
 		rm -f $(BUILD_DIR)/grm.bash.tmp; \
 		install -m 0644 completions/grm.bash $(DESTDIR)$(BASH_COMPLETION_DIR)/grm; \
 	fi
+	@if [ -x $(BUILD_DIR)/grm ] && $(BUILD_DIR)/grm completion zsh > $(BUILD_DIR)/_grm.tmp 2>/dev/null; then \
+		mv $(BUILD_DIR)/_grm.tmp $(BUILD_DIR)/_grm; \
+		install -m 0644 $(BUILD_DIR)/_grm $(DESTDIR)$(ZSH_COMPLETION_DIR)/_grm; \
+	else \
+		rm -f $(BUILD_DIR)/_grm.tmp; \
+		install -m 0644 completions/_grm $(DESTDIR)$(ZSH_COMPLETION_DIR)/_grm; \
+	fi
+	@if [ -x $(BUILD_DIR)/grm ] && $(BUILD_DIR)/grm completion fish > $(BUILD_DIR)/grm.fish.tmp 2>/dev/null; then \
+		mv $(BUILD_DIR)/grm.fish.tmp $(BUILD_DIR)/grm.fish; \
+		install -m 0644 $(BUILD_DIR)/grm.fish $(DESTDIR)$(FISH_COMPLETION_DIR)/grm.fish; \
+	else \
+		rm -f $(BUILD_DIR)/grm.fish.tmp; \
+		install -m 0644 completions/grm.fish $(DESTDIR)$(FISH_COMPLETION_DIR)/grm.fish; \
+	fi
 
 uninstall:
 	rm -f $(DESTDIR)$(BINDIR)/grm
 	rm -f $(DESTDIR)$(MAN1DIR)/grm.1
 	rm -f $(DESTDIR)$(BASH_COMPLETION_DIR)/grm
+	rm -f $(DESTDIR)$(ZSH_COMPLETION_DIR)/_grm
+	rm -f $(DESTDIR)$(FISH_COMPLETION_DIR)/grm.fish
 
 uninstall-user:
 	$(MAKE) uninstall PREFIX="$(PREFIX_USER)"

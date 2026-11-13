@@ -1,6 +1,8 @@
 #include "grm/app.hpp"
+#include "grm/formatter.hpp"
 #include "grm/json_utils.hpp"
 #include "grm/logger.hpp"
+#include "grm/string_utils.hpp"
 #include <array>
 #include <chrono>
 #include <expected>
@@ -9,6 +11,7 @@
 #include <format>
 #include <fstream>
 #include <iostream>
+#include <sstream>
 #include <sys/wait.h>
 #include <termios.h>
 #include <thread>
@@ -118,14 +121,52 @@ read_secure_password(std::string_view prompt) {
   return password;
 }
 
+std::expected<std::string, std::string>
+read_password_from_file(const std::filesystem::path &path) {
+  std::error_code ec;
+  if (!std::filesystem::exists(path, ec) || ec) {
+    return std::unexpected("Password file does not exist: " + path.string());
+  }
+  std::ifstream in(path);
+  if (!in) {
+    return std::unexpected("Failed to open password file: " + path.string());
+  }
+  std::string line;
+  if (!std::getline(in, line)) {
+    return std::unexpected("Password file is empty: " + path.string());
+  }
+  if (!line.empty() && line.back() == '\r') {
+    line.pop_back();
+  }
+  if (line.empty()) {
+    return std::unexpected("Password file contains an empty password");
+  }
+  return line;
+}
+
+std::expected<std::string, std::string> read_password_from_stdin() {
+  std::string line;
+  if (!std::getline(std::cin, line)) {
+    return std::unexpected("Failed to read password from stdin (EOF).");
+  }
+  if (!line.empty() && line.back() == '\r') {
+    line.pop_back();
+  }
+  if (line.empty()) {
+    return std::unexpected("Empty password read from stdin.");
+  }
+  return line;
+}
+
 } // namespace
 
 std::expected<int, std::string> App::cmd_login() {
   if (config_.api_id == 0 || config_.api_hash.empty()) {
-    return std::unexpected(
+    return fail(
+        ExitCode::Auth,
         "Missing Telegram API credentials. Please set 'api_id' and 'api_hash' "
-        "in "
-        "~/.config/grm/config.json (or pass via -c/--config).");
+        "in " +
+            config_.config_path.string() + " (or pass via -c/--config).");
   }
 
   if (auto res = init_tdlib(); !res) {
@@ -153,9 +194,7 @@ std::expected<int, std::string> App::cmd_login() {
         client_.reset();
       }
       std::error_code ec;
-      const auto target_db = options_.use_test_dc
-                                 ? config_.config_dir / "tdlib_test_db"
-                                 : config_.db_dir;
+      const auto target_db = effective_db_dir();
       std::filesystem::remove_all(target_db, ec);
       is_closed_ = false;
       qr_browser_opened = false;
@@ -451,10 +490,17 @@ if (typeof QRCodeStyling !== 'undefined') {
           last_state.clear();
         }
       } else if (state == "authorizationStateWaitPassword") {
-        auto password_res =
-            read_secure_password("[AUTH] Enter your cloud password: ");
+        std::expected<std::string, std::string> password_res;
+        if (!options_.password_file.empty()) {
+          password_res = read_password_from_file(options_.password_file);
+        } else if (options_.password_stdin) {
+          password_res = read_password_from_stdin();
+        } else {
+          password_res =
+              read_secure_password("[AUTH] Enter your cloud password: ");
+        }
         if (!password_res) {
-          return std::unexpected(password_res.error());
+          return fail(ExitCode::Auth, password_res.error());
         }
 
         const std::string payload = std::format(
@@ -463,6 +509,10 @@ if (typeof QRCodeStyling !== 'undefined') {
             client_->send_request("checkAuthenticationPassword", payload, 15.0);
         if (!res) {
           grm::log::error("Invalid cloud password: " + res.error());
+          if (!options_.password_file.empty() || options_.password_stdin) {
+            return fail(ExitCode::Auth,
+                        "Invalid cloud password: " + res.error());
+          }
           last_state.clear();
         }
       }
@@ -474,28 +524,25 @@ if (typeof QRCodeStyling !== 'undefined') {
 
 std::expected<int, std::string> App::cmd_logout() {
   if (config_.api_id == 0 || config_.api_hash.empty()) {
-    return std::unexpected(
+    return fail(
+        ExitCode::Auth,
         "Missing Telegram API credentials. Please set 'api_id' and 'api_hash' "
-        "in "
-        "~/.config/grm/config.json (or pass via -c/--config).");
+        "in " +
+            config_.config_path.string() + " (or pass via -c/--config).");
   }
 
   if (auto res = init_tdlib(); !res) {
-    return std::unexpected(res.error());
+    return fail(ExitCode::TdError, res.error());
   }
 
-  const auto target_db = options_.use_test_dc
-                             ? config_.config_dir / "tdlib_test_db"
-                             : config_.db_dir;
+  const auto target_db = effective_db_dir();
 
-  // Wait up to 10 seconds for TDLib parameters and database encryption key to
-  // settle
+  // Wait up to 10 seconds for TDLib parameters to settle
   {
     std::unique_lock<std::mutex> lock(auth_mutex_);
     auth_cv_.wait_for(lock, std::chrono::seconds(10), [this] {
       return !auth_state_.empty() &&
-             auth_state_ != "authorizationStateWaitTdlibParameters" &&
-             auth_state_ != "authorizationStateWaitEncryptionKey";
+             auth_state_ != "authorizationStateWaitTdlibParameters";
     });
   }
 
@@ -509,9 +556,10 @@ std::expected<int, std::string> App::cmd_logout() {
   }
 
   if (state != "authorizationStateReady") {
-    return std::unexpected(
+    return fail(
+        ExitCode::Auth,
         "Unable to determine authorization state from TDLib (current: " +
-        (state.empty() ? "uninitialized" : state) + ").");
+            (state.empty() ? "uninitialized" : state) + ").");
   }
 
   grm::log::auth("Logging out from Telegram...");
@@ -531,7 +579,7 @@ std::expected<int, std::string> App::cmd_logout() {
       grm::log::auth("Logged out successfully. Local session cleared.");
       return 0;
     }
-    return std::unexpected("Failed to log out: " + res.error());
+    return fail(ExitCode::TdError, "Failed to log out: " + res.error());
   }
 
   // Wait up to 5 seconds for TDLib to close session
@@ -550,6 +598,88 @@ std::expected<int, std::string> App::cmd_logout() {
   std::filesystem::remove_all(target_db, ec);
 
   grm::log::auth("Logged out successfully. Session closed.");
+  return 0;
+}
+
+std::expected<int, std::string>
+App::cmd_auth(const std::vector<std::string> &args) {
+  if (args.empty() || args[0] == "-h" || args[0] == "--help") {
+    print_auth_help(options_.format);
+    return 0;
+  }
+
+  const std::string &sub = args[0];
+  std::vector<std::string> sub_args(args.begin() + 1, args.end());
+
+  if (sub == "whoami") {
+    return cmd_auth_whoami(sub_args);
+  }
+  if (sub == "login") {
+    if (is_help_requested(sub_args)) {
+      print_command_help("login");
+      return 0;
+    }
+    return cmd_login();
+  }
+  if (sub == "logout") {
+    if (is_help_requested(sub_args)) {
+      print_command_help("logout");
+      return 0;
+    }
+    return cmd_logout();
+  }
+
+  print_auth_help(options_.format);
+  return fail(ExitCode::Usage, "Unknown auth subcommand: " + sub);
+}
+
+std::expected<int, std::string>
+App::cmd_auth_whoami(const std::vector<std::string> &args) {
+  if (is_help_requested(args)) {
+    print_subcommand_help("auth", "whoami");
+    return 0;
+  }
+  if (!args.empty()) {
+    return fail(ExitCode::Usage, "Unknown option for auth whoami: " + args[0]);
+  }
+
+  if (auto auth = ensure_authenticated(); !auth) {
+    return fail(ExitCode::Auth, auth.error());
+  }
+
+  auto me_res = client_->send_request("getMe", "{}", 10.0);
+  if (!me_res) {
+    return fail(ExitCode::TdError,
+                "Failed to retrieve current account: " + me_res.error());
+  }
+
+  fmt::UserItem me;
+  me.id = me_res->get_int("id").value_or(0);
+  me.first_name = me_res->get_string("first_name").value_or("");
+  me.last_name = me_res->get_string("last_name").value_or("");
+  me.phone_number = me_res->get_string("phone_number").value_or("");
+  if (auto st = me_res->get_object("status")) {
+    if (auto t = st->get_type()) {
+      me.status = *t;
+    }
+  }
+  if (auto unames = me_res->get_object("usernames")) {
+    auto active = unames->get_array("active_usernames");
+    if (!active.empty()) {
+      me.username = active[0].as_string().value_or("");
+    }
+    if (me.username.empty()) {
+      me.username = unames->get_string("editable_username").value_or("");
+    }
+  }
+  if (me.username.empty()) {
+    me.username = me_res->get_string("username").value_or("");
+  }
+
+  const bool verbose = options_.verbosity >= grm::log::VerbosityLevel::Verbose;
+  fmt::Formatter::print_users({me}, options_.format, options_.color_mode,
+                              std::cout, verbose, options_.pretty,
+                              options_.fields);
   return 0;
 }
 

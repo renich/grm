@@ -35,6 +35,8 @@ sed -i 's/\.SH Author/\.SH Authors/' %{name}.1
 %cmake_install
 install -Dpm 0644 %{name}.1 %{buildroot}%{_mandir}/man1/%{name}.1
 install -Dpm 0644 completions/grm.bash %{buildroot}%{_datadir}/bash-completion/completions/%{name}
+install -Dpm 0644 completions/_grm %{buildroot}%{_datadir}/zsh/site-functions/_%{name}
+install -Dpm 0644 completions/grm.fish %{buildroot}%{_datadir}/fish/vendor_completions.d/%{name}.fish
 
 %check
 %ctest
@@ -45,6 +47,8 @@ install -Dpm 0644 completions/grm.bash %{buildroot}%{_datadir}/bash-completion/c
 %{_bindir}/%{name}
 %{_mandir}/man1/%{name}.1*
 %{_datadir}/bash-completion/completions/%{name}
+%{_datadir}/zsh/site-functions/_%{name}
+%{_datadir}/fish/vendor_completions.d/%{name}.fish
 
 %changelog
 %autochangelog

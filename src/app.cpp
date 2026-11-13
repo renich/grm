@@ -1,15 +1,39 @@
 #include "grm/app.hpp"
 #include "grm/command_registry.hpp"
+#include "grm/formatter.hpp"
+#include "grm/json_utils.hpp"
 #include "grm/payloads.hpp"
 #include "grm/version.hpp"
 #include <algorithm>
 #include <chrono>
 #include <format>
 #include <iostream>
+#include <system_error>
+#include <td/telegram/td_json_client.h>
 #include <thread>
 #include <unordered_set>
 
 namespace grm {
+
+namespace {
+
+[[nodiscard]] std::string query_tdlib_option(std::string_view option_name) {
+  const std::string req =
+      std::format(R"({{"@type": "getOption", "name": "{}"}})",
+                  escape_json_string(option_name));
+  const char *raw = td_execute(req.c_str());
+  if (raw == nullptr) {
+    return {};
+  }
+  const std::string copy(raw);
+  auto parsed = JsonValue::parse(copy);
+  if (!parsed) {
+    return {};
+  }
+  return parsed->get_string("value").value_or("");
+}
+
+} // namespace
 
 App::App(Config config, CliOptions options)
     : config_(std::move(config)), options_(std::move(options)) {}
@@ -19,6 +43,42 @@ App::~App() {
     client_->stop();
     client_.reset();
   }
+}
+
+ExitCode App::classify_error(std::string_view msg) noexcept {
+  if (msg.contains("Unknown command") || msg.contains("Unknown ") ||
+      msg.contains("Usage:") || msg.contains("Missing argument") ||
+      msg.contains("Missing value") || msg.contains("Invalid ") ||
+      msg.contains("Limit must be")) {
+    return ExitCode::Usage;
+  }
+  if (msg.contains("Not authenticated") ||
+      msg.contains("Missing Telegram API credentials") ||
+      msg.contains("Authentication aborted") || msg.contains("Invalid code") ||
+      msg.contains("cloud password") || msg.contains("Unauthorized") ||
+      msg.contains("401")) {
+    return ExitCode::Auth;
+  }
+  if (msg.contains("timeout") || msg.contains("Timeout") ||
+      msg.contains("timed out")) {
+    return ExitCode::Timeout;
+  }
+  if (msg.contains("TDLib") || msg.contains("error_code")) {
+    return ExitCode::TdError;
+  }
+  if (msg.contains("Partial") || msg.contains("partial")) {
+    return ExitCode::PartialBatch;
+  }
+  return ExitCode::Error;
+}
+
+std::unexpected<std::string> App::fail(ExitCode code, std::string msg) {
+  last_exit_code_ = code;
+  return std::unexpected(std::move(msg));
+}
+
+std::filesystem::path App::effective_db_dir() const {
+  return options_.use_test_dc ? (config_.db_dir / "test_dc") : config_.db_dir;
 }
 
 void App::print_version() { std::cout << "grm " << VERSION << "\n"; }
@@ -75,6 +135,18 @@ void App::print_login_help(fmt::OutputFormat format) {
 
 void App::print_logout_help(fmt::OutputFormat format) {
   print_command_help("logout", format);
+}
+
+void App::print_auth_help(fmt::OutputFormat format) {
+  print_command_help("auth", format);
+}
+
+void App::print_config_help(fmt::OutputFormat format) {
+  print_command_help("config", format);
+}
+
+void App::print_doctor_help(fmt::OutputFormat format) {
+  print_command_help("doctor", format);
 }
 
 void App::print_chat_help(fmt::OutputFormat format) {
@@ -161,9 +233,6 @@ std::expected<void, std::string> App::init_tdlib() {
 
             if (*sttype == "authorizationStateWaitTdlibParameters") {
               send_tdlib_parameters();
-            } else if (*sttype == "authorizationStateWaitEncryptionKey") {
-              client_->send_async("checkDatabaseEncryptionKey",
-                                  R"({"encryption_key": ""})");
             }
           }
         }
@@ -182,12 +251,11 @@ std::expected<void, std::string> App::init_tdlib() {
 }
 
 void App::send_tdlib_parameters() {
-  if (!client_)
+  if (!client_) {
     return;
+  }
 
-  const auto db_path = options_.use_test_dc
-                           ? config_.config_dir / "tdlib_test_db"
-                           : config_.db_dir;
+  const auto db_path = effective_db_dir();
   if (options_.use_test_dc) {
     grm::log::info("Connecting to Telegram Test Data Center (Test DC)...");
   }
@@ -208,27 +276,27 @@ void App::send_tdlib_parameters() {
         "system_language_code": "en",
         "device_model": "Desktop",
         "system_version": "Linux x86_64",
-        "application_version": "5.12.0",
-        "enable_storage_optimizer": true,
-        "ignore_file_names": false
+        "application_version": "{}"
       }})",
       options_.use_test_dc ? "true" : "false",
       escape_json_string(db_path.string()),
       escape_json_string(db_path.string()), config_.api_id,
-      escape_json_string(config_.api_hash));
+      escape_json_string(config_.api_hash), VERSION);
 
   client_->send_async("setTdlibParameters", params);
 }
 
 std::expected<void, std::string> App::ensure_authenticated() {
   if (config_.api_id == 0 || config_.api_hash.empty()) {
-    return std::unexpected(
+    return fail(
+        ExitCode::Auth,
         "Missing Telegram API credentials. Please set 'api_id' and 'api_hash' "
-        "in ~/.config/grm/config.json (or pass via -c/--config).");
+        "in " +
+            config_.config_path.string() + " (or pass via -c/--config).");
   }
 
   if (auto res = init_tdlib(); !res) {
-    return std::unexpected(res.error());
+    return fail(ExitCode::TdError, res.error());
   }
 
   // Block and wait up to 10 seconds for TDLib session database to load and
@@ -250,7 +318,8 @@ std::expected<void, std::string> App::ensure_authenticated() {
     return {};
   }
 
-  return std::unexpected(
+  return fail(
+      ExitCode::Auth,
       "Not authenticated. Please run 'grm login' to authenticate first.");
 }
 
@@ -697,9 +766,25 @@ std::expected<int, std::string> App::run(const std::vector<std::string> &args) {
         options_.code = std::string(val);
       } else if (arg == "-q" || arg == "--qr") {
         options_.qr = true;
+      } else if (arg == "--password-file") {
+        if (i + 1 >= sub_args.size()) {
+          print_command_help("login");
+          return fail(ExitCode::Usage, "Missing value for --password-file");
+        }
+        options_.password_file = sub_args[++i];
+      } else if (arg.starts_with("--password-file=")) {
+        const std::string_view val = arg.substr(16);
+        if (val.empty()) {
+          print_command_help("login");
+          return fail(ExitCode::Usage, "Missing value for --password-file=");
+        }
+        options_.password_file = std::string(val);
+      } else if (arg == "--password-stdin") {
+        options_.password_stdin = true;
       } else {
         print_command_help("login");
-        return std::unexpected("Unknown login option: " + std::string(arg));
+        return fail(ExitCode::Usage,
+                    "Unknown login option: " + std::string(arg));
       }
     }
     return cmd_login();
@@ -713,6 +798,18 @@ std::expected<int, std::string> App::run(const std::vector<std::string> &args) {
     return cmd_logout();
   }
 
+  if (cmd == "auth") {
+    return cmd_auth(sub_args);
+  }
+
+  if (cmd == "config") {
+    return cmd_config(sub_args);
+  }
+
+  if (cmd == "doctor") {
+    return cmd_doctor(sub_args);
+  }
+
   if (cmd == "chat") {
     if (sub_args.empty() || sub_args[0] == "-h" || sub_args[0] == "--help") {
       print_command_help("chat");
@@ -720,25 +817,51 @@ std::expected<int, std::string> App::run(const std::vector<std::string> &args) {
     }
     const std::string &sub = sub_args[0];
     std::vector<std::string> sub_opts(sub_args.begin() + 1, sub_args.end());
-    if (sub == "ls")
+    if (sub == "ls") {
       return cmd_chat_ls(sub_opts);
-    if (sub == "create")
+    }
+    if (sub == "create") {
       return cmd_chat_create(sub_opts);
-    if (sub == "info")
+    }
+    if (sub == "info") {
       return cmd_chat_info(sub_opts);
-    if (sub == "set-title")
+    }
+    if (sub == "set-title") {
       return cmd_chat_set_title(sub_opts);
-    if (sub == "set-desc")
+    }
+    if (sub == "set-desc") {
       return cmd_chat_set_desc(sub_opts);
-    if (sub == "pin")
+    }
+    if (sub == "pin") {
       return cmd_chat_pin(sub_opts);
-    if (sub == "unpin")
+    }
+    if (sub == "unpin") {
       return cmd_chat_unpin(sub_opts);
-    if (sub == "delete")
+    }
+    if (sub == "delete") {
       return cmd_chat_delete(sub_opts);
+    }
+    if (sub == "leave") {
+      return cmd_chat_leave(sub_opts);
+    }
+    if (sub == "archive") {
+      return cmd_chat_archive(sub_opts);
+    }
+    if (sub == "unarchive") {
+      return cmd_chat_unarchive(sub_opts);
+    }
+    if (sub == "mute") {
+      return cmd_chat_mute(sub_opts);
+    }
+    if (sub == "unmute") {
+      return cmd_chat_unmute(sub_opts);
+    }
+    if (sub == "unread") {
+      return cmd_chat_unread(sub_opts);
+    }
 
     print_command_help("chat");
-    return std::unexpected("Unknown chat subcommand: " + sub);
+    return fail(ExitCode::Usage, "Unknown chat subcommand: " + sub);
   }
 
   if (cmd == "msg") {
@@ -748,29 +871,57 @@ std::expected<int, std::string> App::run(const std::vector<std::string> &args) {
     }
     const std::string &sub = sub_args[0];
     std::vector<std::string> sub_opts(sub_args.begin() + 1, sub_args.end());
-    if (sub == "ls")
+    if (sub == "ls") {
       return cmd_msg_ls(sub_opts);
-    if (sub == "export")
+    }
+    if (sub == "export") {
       return cmd_msg_export(sub_opts);
-    if (sub == "search")
+    }
+    if (sub == "search") {
       return cmd_msg_search(sub_opts);
-    if (sub == "send")
+    }
+    if (sub == "send") {
       return cmd_msg_send(sub_opts);
-    if (sub == "forward")
+    }
+    if (sub == "forward") {
       return cmd_msg_forward(sub_opts);
-    if (sub == "info")
+    }
+    if (sub == "info") {
       return cmd_msg_info(sub_opts);
-    if (sub == "edit")
+    }
+    if (sub == "edit") {
       return cmd_msg_edit(sub_opts);
-    if (sub == "delete")
+    }
+    if (sub == "delete") {
       return cmd_msg_delete(sub_opts);
-    if (sub == "pin")
+    }
+    if (sub == "pin") {
       return cmd_msg_pin(sub_opts);
-    if (sub == "unpin")
+    }
+    if (sub == "unpin") {
       return cmd_msg_unpin(sub_opts);
+    }
+    if (sub == "react") {
+      return cmd_msg_react(sub_opts);
+    }
+    if (sub == "reactions") {
+      return cmd_msg_reactions(sub_opts);
+    }
+    if (sub == "scheduled") {
+      return cmd_msg_scheduled(sub_opts);
+    }
+    if (sub == "read") {
+      return cmd_msg_read(sub_opts);
+    }
+    if (sub == "draft") {
+      return cmd_msg_draft(sub_opts);
+    }
+    if (sub == "link") {
+      return cmd_msg_link(sub_opts);
+    }
 
     print_command_help("msg");
-    return std::unexpected("Unknown msg subcommand: " + sub);
+    return fail(ExitCode::Usage, "Unknown msg subcommand: " + sub);
   }
 
   if (cmd == "topic") {
@@ -780,27 +931,39 @@ std::expected<int, std::string> App::run(const std::vector<std::string> &args) {
     }
     const std::string &sub = sub_args[0];
     std::vector<std::string> sub_opts(sub_args.begin() + 1, sub_args.end());
-    if (sub == "ls")
+    if (sub == "ls") {
       return cmd_topic_ls(sub_opts);
-    if (sub == "create")
+    }
+    if (sub == "create") {
       return cmd_topic_create(sub_opts);
-    if (sub == "info")
+    }
+    if (sub == "info") {
       return cmd_topic_info(sub_opts);
-    if (sub == "edit")
+    }
+    if (sub == "edit") {
       return cmd_topic_edit(sub_opts);
-    if (sub == "close")
+    }
+    if (sub == "close") {
       return cmd_topic_toggle_close(sub_opts, true);
-    if (sub == "reopen")
+    }
+    if (sub == "reopen") {
       return cmd_topic_toggle_close(sub_opts, false);
-    if (sub == "pin")
+    }
+    if (sub == "pin") {
       return cmd_topic_toggle_pin(sub_opts, true);
-    if (sub == "unpin")
+    }
+    if (sub == "unpin") {
       return cmd_topic_toggle_pin(sub_opts, false);
-    if (sub == "delete")
+    }
+    if (sub == "delete") {
       return cmd_topic_delete(sub_opts);
+    }
+    if (sub == "link") {
+      return cmd_topic_link(sub_opts);
+    }
 
     print_command_help("topic");
-    return std::unexpected("Unknown topic subcommand: " + sub);
+    return fail(ExitCode::Usage, "Unknown topic subcommand: " + sub);
   }
 
   if (cmd == "file") {
@@ -810,14 +973,31 @@ std::expected<int, std::string> App::run(const std::vector<std::string> &args) {
     }
     const std::string &sub = sub_args[0];
     std::vector<std::string> sub_opts(sub_args.begin() + 1, sub_args.end());
-    if (sub == "get" || sub == "download-all")
+    if (sub == "get" || sub == "download-all") {
       return cmd_file_get(sub_opts);
+    }
+    if (sub == "info") {
+      return cmd_file_info(sub_opts);
+    }
+    if (sub == "upload") {
+      return cmd_file_upload(sub_opts);
+    }
 
     print_command_help("file");
-    return std::unexpected("Unknown file subcommand: " + sub);
+    return fail(ExitCode::Usage, "Unknown file subcommand: " + sub);
   }
 
   if (cmd == "folder") {
+    if (!sub_args.empty()) {
+      const std::string &sub = sub_args[0];
+      std::vector<std::string> sub_opts(sub_args.begin() + 1, sub_args.end());
+      if (sub == "info") {
+        return cmd_folder_info(sub_opts);
+      }
+      if (sub == "invite") {
+        return cmd_folder_invite(sub_opts);
+      }
+    }
     return cmd_folder(sub_args);
   }
 
@@ -830,6 +1010,10 @@ std::expected<int, std::string> App::run(const std::vector<std::string> &args) {
   }
 
   if (cmd == "status") {
+    if (!sub_args.empty() && sub_args[0] == "current") {
+      std::vector<std::string> sub_opts(sub_args.begin() + 1, sub_args.end());
+      return cmd_status_current(sub_opts);
+    }
     return cmd_status(sub_args);
   }
 
@@ -838,7 +1022,76 @@ std::expected<int, std::string> App::run(const std::vector<std::string> &args) {
   }
 
   print_usage(options_.format, options_.pretty);
-  return std::unexpected("Unknown command: " + cmd);
+  return fail(ExitCode::Usage, "Unknown command: " + cmd);
+}
+
+std::expected<int, std::string>
+App::cmd_doctor(const std::vector<std::string> &args) {
+  if (is_help_requested(args)) {
+    print_doctor_help(options_.format);
+    return 0;
+  }
+  if (!args.empty()) {
+    return fail(ExitCode::Usage, "Unknown option for doctor: " + args[0]);
+  }
+
+  std::error_code ec;
+  const std::filesystem::path db_dir = effective_db_dir();
+  const bool config_exists =
+      std::filesystem::exists(config_.config_path, ec) && !ec;
+  bool config_perms_ok = !config_exists;
+  if (config_exists) {
+    const auto status = std::filesystem::status(config_.config_path, ec);
+    if (!ec) {
+      const auto p = status.permissions();
+      config_perms_ok = (p & (std::filesystem::perms::group_all |
+                              std::filesystem::perms::others_all)) ==
+                        std::filesystem::perms::none;
+    }
+  }
+
+  const bool db_dir_exists = std::filesystem::exists(db_dir, ec) && !ec;
+  const bool session_exists =
+      std::filesystem::exists(db_dir / "td.binlog", ec) && !ec;
+  const bool credentials_ok = config_.api_id > 0 && !config_.api_hash.empty();
+  const std::string tdlib_version = query_tdlib_option("version");
+  const std::string tdlib_commit = query_tdlib_option("commit_hash");
+
+  const bool healthy = credentials_ok && db_dir_exists &&
+                       !tdlib_version.empty() && config_perms_ok;
+
+  fmt::MutationResult res;
+  res.status = healthy ? "healthy" : "issues_detected";
+  res.action = "doctor";
+  res.message = healthy ? "All diagnostic checks passed"
+                        : "One or more diagnostic checks need attention";
+  res.details = {
+      {"profile", config_.profile, false},
+      {"config_path", config_.config_path.string(), false},
+      {"config_exists", config_exists ? "true" : "false", true},
+      {"config_perms_ok", config_perms_ok ? "true" : "false", true},
+      {"db_dir", db_dir.string(), false},
+      {"db_dir_exists", db_dir_exists ? "true" : "false", true},
+      {"session_present", session_exists ? "true" : "false", true},
+      {"credentials_configured", credentials_ok ? "true" : "false", true},
+      {
+          "tdlib_version",
+          tdlib_version.empty() ? "unknown" : tdlib_version,
+          false,
+      },
+      {"tdlib_commit", tdlib_commit.empty() ? "unknown" : tdlib_commit, false},
+      {"grm_version", std::string(VERSION), false},
+  };
+
+  fmt::Formatter::print_mutation_result(res,
+                                        {
+                                            .format = options_.format,
+                                            .color_mode = options_.color_mode,
+                                            .verbose = false,
+                                            .pretty = options_.pretty,
+                                            .fields = options_.fields,
+                                        });
+  return healthy ? 0 : 1;
 }
 
 // NOLINTBEGIN(bugprone-easily-swappable-parameters)

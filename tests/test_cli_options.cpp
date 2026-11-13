@@ -196,6 +196,36 @@ void test_list_options_parse() {
     TEST_ASSERT(dashdash.has_value());
     TEST_ASSERT(pos.size() == 1 && pos[0] == "--not-a-flag");
   }
+  {
+    std::vector<std::string> pos;
+    auto ext = grm::ListOptions::parse(
+        {
+            "--since",
+            "2026-01-01",
+            "--until",
+            "2026-02-01",
+            "--has-media",
+            "--unread",
+            "--sort",
+            "asc",
+            "-100123",
+        },
+        pos);
+    TEST_ASSERT(ext.has_value());
+    TEST_ASSERT(ext->has_media);
+    TEST_ASSERT(ext->unread_only);
+    TEST_ASSERT(ext->sort_explicit);
+    TEST_ASSERT(ext->sort_order == grm::SortOrder::Asc);
+    TEST_ASSERT(ext->reverse_order);
+    TEST_ASSERT(ext->until_timestamp > ext->since_timestamp);
+    TEST_ASSERT(ext->matches_time_range(ext->since_timestamp + 10));
+    TEST_ASSERT(!ext->matches_until(ext->until_timestamp + 1));
+    TEST_ASSERT(pos.size() == 1 && pos[0] == "-100123");
+
+    std::vector<std::string> pos2;
+    auto bad_sort = grm::ListOptions::parse({"--sort", "random"}, pos2);
+    TEST_ASSERT(!bad_sort.has_value());
+  }
   std::cout << "[PASS] test_list_options_parse\n";
 }
 

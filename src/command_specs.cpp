@@ -2,6 +2,35 @@
 
 namespace grm {
 
+CommandSpec get_auth_spec() {
+  return CommandSpec{
+      "auth",
+      "Inspect and manage Telegram authentication state",
+      {
+          SubcommandSpec{
+              "whoami",
+              "[-h|--help]",
+              "Display currently authenticated Telegram account details",
+              {OptionSpec{"-h", "--help", "", "Show whoami help message", {}}},
+          },
+          SubcommandSpec{
+              "login",
+              "[-p|--phone <number>] [-k|--code <code>] [-q|--qr] "
+              "[--password-file <path>] [--password-stdin]",
+              "Authenticate Telegram session",
+              {OptionSpec{"-h", "--help", "", "Show login help message", {}}},
+          },
+          SubcommandSpec{
+              "logout",
+              "[-h|--help]",
+              "Log out from Telegram and clear local session state",
+              {OptionSpec{"-h", "--help", "", "Show logout help message", {}}},
+          },
+      },
+      {},
+  };
+}
+
 CommandSpec get_login_spec() {
   return CommandSpec{
       "login",
@@ -9,10 +38,10 @@ CommandSpec get_login_spec() {
       {
           SubcommandSpec{
               "login",
-              "[-p|--phone <number>] [-k|--code <code>] [-q|--qr]",
+              "[-p|--phone <number>] [-k|--code <code>] [-q|--qr] "
+              "[--password-file <path>] [--password-stdin]",
               "Authenticate Telegram session via terminal phone code or "
-              "browser QR "
-              "code",
+              "browser QR code",
               {
                   OptionSpec{
                       "-p",
@@ -36,6 +65,20 @@ CommandSpec get_login_spec() {
                       "browser via xdg-open)",
                       {},
                   },
+                  OptionSpec{
+                      "",
+                      "--password-file",
+                      "<path>",
+                      "Read 2FA cloud password from file",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--password-stdin",
+                      "",
+                      "Read 2FA cloud password from stdin",
+                      {},
+                  },
                   OptionSpec{"-h", "--help", "", "Show login help message", {}},
               },
           },
@@ -54,6 +97,103 @@ CommandSpec get_logout_spec() {
               "[-h|--help]",
               "Log out from Telegram and clear local session state",
               {OptionSpec{"-h", "--help", "", "Show logout help message", {}}},
+          },
+      },
+      {},
+  };
+}
+
+CommandSpec get_config_spec() {
+  return CommandSpec{
+      "config",
+      "Initialize, inspect, and update grm configuration",
+      {
+          SubcommandSpec{
+              "init",
+              "[--api-id <id>] [--api-hash <hash>] [--profile <name>] "
+              "[--format <fmt>] [--color <mode>] [--force]",
+              "Initialize a new config.json with secure 0600 permissions",
+              {
+                  OptionSpec{"", "--api-id", "<id>", "Telegram API ID", {}},
+                  OptionSpec{
+                      "",
+                      "--api-hash",
+                      "<hash>",
+                      "Telegram API hash",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--profile",
+                      "<name>",
+                      "Default profile name",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--format",
+                      "<fmt>",
+                      "Default output format",
+                      {
+                          "auto",
+                          "human",
+                          "markdown",
+                          "json",
+                          "jsonl",
+                          "plain",
+                          "csv",
+                      },
+                  },
+                  OptionSpec{
+                      "",
+                      "--color",
+                      "<mode>",
+                      "Default color mode",
+                      {"auto", "always", "never"},
+                  },
+                  OptionSpec{
+                      "",
+                      "--force",
+                      "",
+                      "Overwrite existing config file",
+                      {},
+                  },
+                  OptionSpec{"-h", "--help", "", "Show config init help", {}},
+              },
+          },
+          SubcommandSpec{
+              "path",
+              "[-h|--help]",
+              "Print resolved configuration file path and active profile paths",
+              {OptionSpec{"-h", "--help", "", "Show config path help", {}}},
+          },
+          SubcommandSpec{
+              "get",
+              "[<key>]",
+              "Display active configuration or retrieve a single setting",
+              {OptionSpec{"-h", "--help", "", "Show config get help", {}}},
+          },
+          SubcommandSpec{
+              "set",
+              "<key> <value>",
+              "Update a configuration key in config.json",
+              {OptionSpec{"-h", "--help", "", "Show config set help", {}}},
+          },
+      },
+      {},
+  };
+}
+
+CommandSpec get_doctor_spec() {
+  return CommandSpec{
+      "doctor",
+      "Run local environment, config, profile, and TDLib diagnostics",
+      {
+          SubcommandSpec{
+              "doctor",
+              "[-h|--help]",
+              "Inspect config, profile DB directory, credentials, and TDLib",
+              {OptionSpec{"-h", "--help", "", "Show doctor help message", {}}},
           },
       },
       {},
@@ -98,6 +238,27 @@ CommandSpec get_chat_spec() {
                       "<id>",
                       "Filter chat listing to specific chat folder ID",
                       {},
+                  },
+                  OptionSpec{
+                      "-U",
+                      "--until",
+                      "<time>",
+                      "Filter chats active at or before timestamp/duration",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--unread",
+                      "",
+                      "Only show chats with unread messages",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--sort",
+                      "<asc|desc>",
+                      "Sort order (asc or desc)",
+                      {"asc", "desc"},
                   },
                   OptionSpec{"-h", "--help", "", "Show list help message", {}},
               },
@@ -175,6 +336,74 @@ CommandSpec get_chat_spec() {
               "Delete chat history or leave group/channel",
               {OptionSpec{"-h", "--help", "", "Show delete help message", {}}},
           },
+          SubcommandSpec{
+              "leave",
+              "<chat_id>",
+              "Leave a group, supergroup, or channel",
+              {OptionSpec{"-h", "--help", "", "Show leave help message", {}}},
+          },
+          SubcommandSpec{
+              "archive",
+              "<chat_id>",
+              "Move chat to Archive chat list",
+              {OptionSpec{"-h", "--help", "", "Show archive help message", {}}},
+          },
+          SubcommandSpec{
+              "unarchive",
+              "<chat_id>",
+              "Restore chat from Archive to Main chat list",
+              {
+                  OptionSpec{
+                      "-h",
+                      "--help",
+                      "",
+                      "Show unarchive help message",
+                      {},
+                  },
+              },
+          },
+          SubcommandSpec{
+              "mute",
+              "[--for <duration>] <chat_id>",
+              "Mute chat notifications",
+              {
+                  OptionSpec{
+                      "",
+                      "--for",
+                      "<duration>",
+                      "Mute duration (e.g. 1h, 8h, 7d; default forever)",
+                      {},
+                  },
+                  OptionSpec{"-h", "--help", "", "Show mute help message", {}},
+              },
+          },
+          SubcommandSpec{
+              "unmute",
+              "<chat_id>",
+              "Unmute chat notifications",
+              {OptionSpec{"-h", "--help", "", "Show unmute help message", {}}},
+          },
+          SubcommandSpec{
+              "unread",
+              "[--clear] <chat_id>",
+              "Toggle marked-as-unread status on chat",
+              {
+                  OptionSpec{
+                      "",
+                      "--clear",
+                      "",
+                      "Mark chat as read instead of unread",
+                      {},
+                  },
+                  OptionSpec{
+                      "-h",
+                      "--help",
+                      "",
+                      "Show unread help message",
+                      {},
+                  },
+              },
+          },
       },
       {},
   };
@@ -212,10 +441,24 @@ CommandSpec get_msg_spec() {
                       {},
                   },
                   OptionSpec{
+                      "-U",
+                      "--until",
+                      "<time>",
+                      "Filter messages at or before duration or ISO date",
+                      {},
+                  },
+                  OptionSpec{
                       "-f",
                       "--filter",
                       "<pattern>",
                       "Filter messages by regex pattern filter",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--has-media",
+                      "",
+                      "Only show messages with attachments or media",
                       {},
                   },
                   OptionSpec{
@@ -224,6 +467,13 @@ CommandSpec get_msg_spec() {
                       "",
                       "Display messages in reverse chronological order",
                       {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--sort",
+                      "<asc|desc>",
+                      "Sort order (asc or desc)",
+                      {"asc", "desc"},
                   },
                   OptionSpec{
                       "-h",
@@ -236,10 +486,12 @@ CommandSpec get_msg_spec() {
           },
           SubcommandSpec{
               "send",
-              "[-a|--attach <file>] [-m|--media] [-C|--caption \"<text>\"] "
-              "[-t|--topic <id>] "
-              "[-r|--reply-to <id>] <chat_id> [\"<message>\"]",
-              "Send text message or file attachment(s)",
+              "[-a|--attach <file>] [-m|--media] [--type <kind>] [-C|--caption "
+              "\"<text>\"] "
+              "[--parse-mode <mode>] [--stdin] [--batch] [-t|--topic <id>] "
+              "[-r|--reply-to <id>] [--silent] [--protect] [--schedule <time>] "
+              "<chat_id> [\"<message>\"]",
+              "Send text message, file attachment(s), or media album",
               {
                   OptionSpec{
                       "-a",
@@ -256,10 +508,92 @@ CommandSpec get_msg_spec() {
                       {},
                   },
                   OptionSpec{
+                      "",
+                      "--type",
+                      "<kind>",
+                      "Explicit media kind (auto, photo, video, audio, voice, "
+                      "video_note, animation, sticker, document)",
+                      {
+                          "auto",
+                          "photo",
+                          "video",
+                          "audio",
+                          "voice",
+                          "video_note",
+                          "animation",
+                          "sticker",
+                          "document",
+                      },
+                  },
+                  OptionSpec{
                       "-C",
                       "--caption",
                       "<text>",
                       "Set caption for file attachment",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--parse-mode",
+                      "<mode>",
+                      "Text parser mode (markdown, markdownv2, html, plain)",
+                      {"markdown", "markdownv2", "html", "plain"},
+                  },
+                  OptionSpec{
+                      "",
+                      "--stdin",
+                      "",
+                      "Read message body from stdin",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--batch",
+                      "",
+                      "Read NDJSON batch send items from stdin",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--silent",
+                      "",
+                      "Send without notification sound",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--protect",
+                      "",
+                      "Protect message from forwarding/saving",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--spoiler",
+                      "",
+                      "Mark photo/video as spoiler",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--ttl",
+                      "<sec>",
+                      "Self-destruct timer in seconds",
+                      {},
+                  },
+                  OptionSpec{"", "--once", "", "View-once media", {}},
+                  OptionSpec{
+                      "",
+                      "--caption-above",
+                      "",
+                      "Render caption above media",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--schedule",
+                      "<time>",
+                      "Schedule send time (ISO, duration, or online)",
                       {},
                   },
                   OptionSpec{
@@ -490,6 +824,102 @@ CommandSpec get_msg_spec() {
                   },
               },
           },
+          SubcommandSpec{
+              "react",
+              "[--remove] [--big] <chat_id> <message_id> <emoji>",
+              "Add or remove an emoji reaction on a message",
+              {
+                  OptionSpec{
+                      "",
+                      "--remove",
+                      "",
+                      "Remove reaction instead of adding",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--big",
+                      "",
+                      "Send big reaction animation",
+                      {},
+                  },
+                  OptionSpec{"-h", "--help", "", "Show react help message", {}},
+              },
+          },
+          SubcommandSpec{
+              "reactions",
+              "[-n|--limit <N>] [--emoji <emoji>] <chat_id> <message_id>",
+              "List added reactions on a message",
+              {
+                  OptionSpec{
+                      "-n",
+                      "--limit",
+                      "<N>",
+                      "Maximum reactions to fetch",
+                      {},
+                  },
+                  OptionSpec{"", "--emoji", "<emoji>", "Filter by emoji", {}},
+                  OptionSpec{
+                      "-h",
+                      "--help",
+                      "",
+                      "Show reactions help message",
+                      {},
+                  },
+              },
+          },
+          SubcommandSpec{
+              "scheduled",
+              "<chat_id>",
+              "List scheduled messages in a chat",
+              {
+                  OptionSpec{
+                      "-h",
+                      "--help",
+                      "",
+                      "Show scheduled help message",
+                      {},
+                  },
+              },
+          },
+          SubcommandSpec{
+              "read",
+              "<chat_id> <message_ids...>",
+              "Mark specific messages in chat as read",
+              {OptionSpec{"-h", "--help", "", "Show read help message", {}}},
+          },
+          SubcommandSpec{
+              "draft",
+              "[-t|--topic <id>] [--clear] <chat_id> [\"<text>\"]",
+              "Set or clear a synchronized chat/topic message draft",
+              {
+                  OptionSpec{
+                      "-t",
+                      "--topic",
+                      "<id>",
+                      "Target forum topic ID",
+                      {},
+                  },
+                  OptionSpec{"", "--clear", "", "Clear existing draft", {}},
+                  OptionSpec{"-h", "--help", "", "Show draft help message", {}},
+              },
+          },
+          SubcommandSpec{
+              "link",
+              "[--thread] [--album] <chat_id> <message_id>",
+              "Generate an HTTPS permalink for a message",
+              {
+                  OptionSpec{
+                      "",
+                      "--thread",
+                      "",
+                      "Link inside message thread",
+                      {},
+                  },
+                  OptionSpec{"", "--album", "", "Link full media album", {}},
+                  OptionSpec{"-h", "--help", "", "Show link help message", {}},
+              },
+          },
       },
       {},
   };
@@ -638,6 +1068,20 @@ CommandSpec get_topic_spec() {
                   },
               },
           },
+          SubcommandSpec{
+              "link",
+              "<supergroup_id> <topic_id>",
+              "Generate an HTTPS permalink for a forum topic",
+              {
+                  OptionSpec{
+                      "-h",
+                      "--help",
+                      "",
+                      "Show link topic help message",
+                      {},
+                  },
+              },
+          },
       },
       {},
   };
@@ -646,13 +1090,14 @@ CommandSpec get_topic_spec() {
 CommandSpec get_file_spec() {
   return CommandSpec{
       "file",
-      "Download attachments and media files",
+      "Inspect, upload, and download attachments and media files",
       {
           SubcommandSpec{
               "get",
               "[-a|-A|--all] [-o|--output <dir|file>] [-t|--topic <id>] "
               "[-n|--limit <N>] "
-              "[--type photo|video|doc|audio|all] <chat_id> [<message_ids...>]",
+              "[--type photo|video|doc|audio|sticker|video_note|all] <chat_id> "
+              "[<message_ids...>]",
               "Download media and file attachments from chats and topics",
               {
                   OptionSpec{
@@ -696,14 +1141,77 @@ CommandSpec get_file_spec() {
                       "--type",
                       "<type>",
                       "Filter media type for bulk download (photo, video, doc, "
-                      "audio, all)",
-                      {"photo", "video", "doc", "audio", "all"},
+                      "audio, sticker, video_note, all)",
+                      {
+                          "photo",
+                          "video",
+                          "doc",
+                          "audio",
+                          "sticker",
+                          "video_note",
+                          "all",
+                      },
                   },
                   OptionSpec{
                       "-h",
                       "--help",
                       "",
                       "Show file get help message",
+                      {},
+                  },
+              },
+          },
+          SubcommandSpec{
+              "info",
+              "<file_id>",
+              "Inspect TDLib file metadata and local/remote download state",
+              {
+                  OptionSpec{
+                      "-h",
+                      "--help",
+                      "",
+                      "Show file info help message",
+                      {},
+                  },
+              },
+          },
+          SubcommandSpec{
+              "upload",
+              "[--type <kind>] [-C|--caption \"<text>\"] [-t|--topic <id>] "
+              "<chat_id> <file...>",
+              "Upload file(s) or media album to a chat or topic",
+              {
+                  OptionSpec{
+                      "",
+                      "--type",
+                      "<kind>",
+                      "Media kind (auto, photo, video, audio, voice, "
+                      "video_note, animation, sticker, document)",
+                      {
+                          "auto",
+                          "photo",
+                          "video",
+                          "audio",
+                          "voice",
+                          "video_note",
+                          "animation",
+                          "sticker",
+                          "document",
+                      },
+                  },
+                  OptionSpec{
+                      "-C",
+                      "--caption",
+                      "<text>",
+                      "Attachment caption",
+                      {},
+                  },
+                  OptionSpec{"-t", "--topic", "<id>", "Forum topic ID", {}},
+                  OptionSpec{
+                      "-h",
+                      "--help",
+                      "",
+                      "Show file upload help message",
                       {},
                   },
               },
@@ -884,6 +1392,43 @@ CommandSpec get_folder_spec() {
                       "Show folder delete help message",
                       {},
                   },
+              },
+          },
+          SubcommandSpec{
+              "info",
+              "<folder_id>",
+              "Display detailed metadata and chat lists for a folder",
+              {
+                  OptionSpec{
+                      "-h",
+                      "--help",
+                      "",
+                      "Show folder info help message",
+                      {},
+                  },
+              },
+          },
+          SubcommandSpec{
+              "invite",
+              "[--create] [--name \"<label>\"] [--chats <csv>] <folder_id>",
+              "List or create shareable chat folder invite links",
+              {
+                  OptionSpec{
+                      "",
+                      "--create",
+                      "",
+                      "Create a new invite link",
+                      {},
+                  },
+                  OptionSpec{"", "--name", "<label>", "Invite link name", {}},
+                  OptionSpec{
+                      "",
+                      "--chats",
+                      "<csv>",
+                      "Comma-separated chat IDs to include",
+                      {},
+                  },
+                  OptionSpec{"-h", "--help", "", "Show folder invite help", {}},
               },
           },
       },
@@ -1615,6 +2160,12 @@ CommandSpec get_status_spec() {
                       {},
                   },
               },
+          },
+          SubcommandSpec{
+              "current",
+              "[-h|--help]",
+              "Show currently active custom emoji status",
+              {OptionSpec{"-h", "--help", "", "Show status current help", {}}},
           },
       },
       {},

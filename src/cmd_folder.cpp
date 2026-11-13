@@ -713,4 +713,14 @@ App::cmd_folder_delete(const std::vector<std::string> &args) {
   return 0;
 }
 
+std::expected<int, std::string>
+App::cmd_folder_info(const std::vector<std::string> & /*args*/) {
+  return fail(ExitCode::Error, "folder info is not implemented yet");
+}
+
+std::expected<int, std::string>
+App::cmd_folder_invite(const std::vector<std::string> & /*args*/) {
+  return fail(ExitCode::Error, "folder invite is not implemented yet");
+}
+
 } // namespace grm

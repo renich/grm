@@ -1,72 +1,177 @@
 #include "grm/payloads.hpp"
 #include "grm/json_utils.hpp"
+#include <algorithm>
 #include <format>
+#include <ranges>
+#include <sstream>
 
 namespace grm::payloads {
 
+namespace {
+
+[[nodiscard]] std::string
+format_int64_array(const std::vector<int64_t> &values) {
+  std::ostringstream out;
+  out << '[';
+  for (size_t i = 0; i < values.size(); ++i) {
+    if (i > 0) {
+      out << ", ";
+    }
+    out << values[i];
+  }
+  out << ']';
+  return out.str();
+}
+
+// TDLib forwardMessages requires message_ids strictly ascending and unique.
+[[nodiscard]] std::string
+format_sorted_unique_int64_array(std::vector<int64_t> values) {
+  std::ranges::sort(values);
+  const auto dup = std::ranges::unique(values);
+  values.erase(dup.begin(), dup.end());
+  return format_int64_array(values);
+}
+
+[[nodiscard]] std::string build_reaction_type_json(std::string_view emoji,
+                                                   int64_t custom_emoji_id) {
+  if (custom_emoji_id > 0) {
+    return std::format(
+        R"({{"@type": "reactionTypeCustomEmoji", "custom_emoji_id": {}}})",
+        custom_emoji_id);
+  }
+  return std::format(R"({{"@type": "reactionTypeEmoji", "emoji": "{}"}})",
+                     escape_json_string(emoji));
+}
+
+[[nodiscard]] std::string build_scheduling_state_json(int32_t schedule_date,
+                                                      bool when_online) {
+  if (when_online) {
+    return R"({"@type": "messageSchedulingStateSendWhenOnline"})";
+  }
+  if (schedule_date > 0) {
+    return std::format(
+        R"({{"@type": "messageSchedulingStateSendAtDate", "send_date": {}, "repeat_period": 0}})",
+        schedule_date);
+  }
+  return "null";
+}
+
+[[nodiscard]] std::string optional_topic_field(int64_t topic_id) {
+  if (topic_id <= 0) {
+    return {};
+  }
+  return std::format(
+      R"(, "topic_id": {{"@type": "messageTopicForum", "forum_topic_id": {}}})",
+      topic_id);
+}
+
+[[nodiscard]] std::string optional_reply_field(int64_t reply_to_message_id) {
+  if (reply_to_message_id <= 0) {
+    return {};
+  }
+  return std::format(
+      R"(, "reply_to": {{"@type": "inputMessageReplyToMessage", "message_id": {}}})",
+      reply_to_message_id);
+}
+
+} // namespace
+
 std::string build_create_group_payload(std::string_view title,
                                        const std::vector<int64_t> &user_ids) {
-  std::string user_ids_str = "[";
-  for (size_t i = 0; i < user_ids.size(); ++i) {
-    if (i > 0)
-      user_ids_str += ", ";
-    user_ids_str += std::to_string(user_ids[i]);
-  }
-  user_ids_str += ']';
-
   if (user_ids.empty()) {
     return std::format(
-        R"({{
-          "@type": "createNewBasicGroupChat",
-          "title": "{}"
-        }})",
+        R"({{"@type": "createNewBasicGroupChat", "title": "{}"}})",
         escape_json_string(title));
   }
-
   return std::format(
-      R"({{
-        "@type": "createNewBasicGroupChat",
-        "title": "{}",
-        "user_ids": {}
-      }})",
-      escape_json_string(title), user_ids_str);
+      R"({{"@type": "createNewBasicGroupChat", "title": "{}", "user_ids": {}}})",
+      escape_json_string(title), format_int64_array(user_ids));
 }
 
 std::string build_create_channel_payload(std::string_view title,
                                          std::string_view description) {
+  return build_create_supergroup_payload({
+      .title = title,
+      .is_forum = false,
+      .is_channel = true,
+      .description = description,
+  });
+}
+
+std::string
+build_create_supergroup_payload(const CreateSupergroupOptions &opts) {
   return std::format(
-      R"({{
-        "@type": "createNewSupergroupChat",
-        "title": "{}",
-        "is_forum": false,
-        "is_channel": true,
-        "description": "{}"
-      }})",
-      escape_json_string(title), escape_json_string(description));
+      R"({{"@type": "createNewSupergroupChat", "title": "{}", "is_forum": {}, "is_channel": {}, "description": "{}"}})",
+      escape_json_string(opts.title), opts.is_forum ? "true" : "false",
+      opts.is_channel ? "true" : "false", escape_json_string(opts.description));
 }
 
 std::string build_set_chat_title_payload(int64_t chat_id,
                                          std::string_view title) {
   return std::format(
-      R"({{
-        "@type": "setChatTitle",
-        "chat_id": {},
-        "title": "{}"
-      }})",
-      chat_id, escape_json_string(title));
+      R"({{"@type": "setChatTitle", "chat_id": {}, "title": "{}"}})", chat_id,
+      escape_json_string(title));
+}
+
+std::string build_set_supergroup_username_payload(int64_t supergroup_id,
+                                                  std::string_view username) {
+  return std::format(
+      R"({{"@type": "setSupergroupUsername", "supergroup_id": {}, "username": "{}"}})",
+      supergroup_id, escape_json_string(username));
+}
+
+std::string build_get_basic_group_full_info_payload(int64_t basic_group_id) {
+  return std::format(
+      R"({{"@type": "getBasicGroupFullInfo", "basic_group_id": {}}})",
+      basic_group_id);
+}
+
+std::string build_get_supergroup_full_info_payload(int64_t supergroup_id) {
+  return std::format(
+      R"({{"@type": "getSupergroupFullInfo", "supergroup_id": {}}})",
+      supergroup_id);
+}
+
+std::string build_leave_chat_payload(int64_t chat_id) {
+  return std::format(R"({{"@type": "leaveChat", "chat_id": {}}})", chat_id);
+}
+
+std::string build_add_chat_to_archive_payload(int64_t chat_id, bool archive) {
+  const std::string_view list_type =
+      archive ? "chatListArchive" : "chatListMain";
+  return std::format(
+      R"({{"@type": "addChatToList", "chat_id": {}, "chat_list": {{"@type": "{}"}}}})",
+      chat_id, list_type);
+}
+
+std::string build_add_chat_to_folder_payload(int64_t chat_id,
+                                             int32_t folder_id) {
+  return std::format(
+      R"({{"@type": "addChatToList", "chat_id": {}, "chat_list": {{"@type": "chatListFolder", "chat_folder_id": {}}}}})",
+      chat_id, folder_id);
+}
+
+std::string build_set_chat_mute_payload(int64_t chat_id,
+                                        int32_t mute_for_seconds) {
+  // TDLib chatNotificationSettings requires explicit use_default_* flags for
+  // fields left unchanged alongside mute_for.
+  return std::format(
+      R"({{"@type": "setChatNotificationSettings", "chat_id": {}, "notification_settings": {{"@type": "chatNotificationSettings", "use_default_mute_for": false, "mute_for": {}, "use_default_sound": true, "use_default_show_preview": true, "use_default_mute_stories": true, "use_default_story_sound": true, "use_default_show_story_poster": true, "use_default_disable_pinned_message_notifications": true, "use_default_disable_mention_notifications": true}}}})",
+      chat_id, mute_for_seconds);
+}
+
+std::string build_toggle_chat_unread_payload(int64_t chat_id,
+                                             bool is_marked_as_unread) {
+  return std::format(
+      R"({{"@type": "toggleChatIsMarkedAsUnread", "chat_id": {}, "is_marked_as_unread": {}}})",
+      chat_id, is_marked_as_unread ? "true" : "false");
 }
 
 std::string build_pin_chat_message_payload(int64_t chat_id, int64_t message_id,
                                            bool disable_notification,
                                            bool only_for_self) {
   return std::format(
-      R"({{
-        "@type": "pinChatMessage",
-        "chat_id": {},
-        "message_id": {},
-        "disable_notification": {},
-        "only_for_self": {}
-      }})",
+      R"({{"@type": "pinChatMessage", "chat_id": {}, "message_id": {}, "disable_notification": {}, "only_for_self": {}}})",
       chat_id, message_id, disable_notification ? "true" : "false",
       only_for_self ? "true" : "false");
 }
@@ -74,21 +179,13 @@ std::string build_pin_chat_message_payload(int64_t chat_id, int64_t message_id,
 std::string build_unpin_chat_message_payload(int64_t chat_id,
                                              int64_t message_id) {
   return std::format(
-      R"({{
-        "@type": "unpinChatMessage",
-        "chat_id": {},
-        "message_id": {}
-      }})",
+      R"({{"@type": "unpinChatMessage", "chat_id": {}, "message_id": {}}})",
       chat_id, message_id);
 }
 
 std::string build_unpin_all_chat_messages_payload(int64_t chat_id) {
-  return std::format(
-      R"({{
-        "@type": "unpinAllChatMessages",
-        "chat_id": {}
-      }})",
-      chat_id);
+  return std::format(R"({{"@type": "unpinAllChatMessages", "chat_id": {}}})",
+                     chat_id);
 }
 
 std::string build_create_topic_payload(int64_t chat_id, std::string_view name,
@@ -96,25 +193,11 @@ std::string build_create_topic_payload(int64_t chat_id, std::string_view name,
                                        int64_t icon_emoji_id) {
   if (icon_color != 0 || icon_emoji_id != 0) {
     return std::format(
-        R"({{
-          "@type": "createForumTopic",
-          "chat_id": {},
-          "name": "{}",
-          "icon": {{
-            "@type": "forumTopicIcon",
-            "color": {},
-            "custom_emoji_id": {}
-          }}
-        }})",
+        R"({{"@type": "createForumTopic", "chat_id": {}, "name": "{}", "icon": {{"@type": "forumTopicIcon", "color": {}, "custom_emoji_id": {}}}}})",
         chat_id, escape_json_string(name), icon_color, icon_emoji_id);
   }
-
   return std::format(
-      R"({{
-        "@type": "createForumTopic",
-        "chat_id": {},
-        "name": "{}"
-      }})",
+      R"({{"@type": "createForumTopic", "chat_id": {}, "name": "{}"}})",
       chat_id, escape_json_string(name));
 }
 
@@ -122,15 +205,7 @@ std::string build_edit_topic_payload(int64_t chat_id, int64_t topic_id,
                                      std::string_view name, bool edit_icon,
                                      int64_t icon_emoji_id) {
   return std::format(
-      R"({{
-        "@type": "editForumTopic",
-        "chat_id": {},
-        "message_thread_id": {},
-        "forum_topic_id": {},
-        "name": "{}",
-        "edit_icon_custom_emoji": {},
-        "icon_custom_emoji_id": {}
-      }})",
+      R"({{"@type": "editForumTopic", "chat_id": {}, "message_thread_id": {}, "forum_topic_id": {}, "name": "{}", "edit_icon_custom_emoji": {}, "icon_custom_emoji_id": {}}})",
       chat_id, topic_id, topic_id, escape_json_string(name),
       edit_icon ? "true" : "false", icon_emoji_id);
 }
@@ -138,79 +213,85 @@ std::string build_edit_topic_payload(int64_t chat_id, int64_t topic_id,
 std::string build_toggle_topic_close_payload(int64_t chat_id, int64_t topic_id,
                                              bool is_closed) {
   return std::format(
-      R"({{
-        "@type": "toggleForumTopicIsClosed",
-        "chat_id": {},
-        "message_thread_id": {},
-        "forum_topic_id": {},
-        "is_closed": {}
-      }})",
+      R"({{"@type": "toggleForumTopicIsClosed", "chat_id": {}, "message_thread_id": {}, "forum_topic_id": {}, "is_closed": {}}})",
       chat_id, topic_id, topic_id, is_closed ? "true" : "false");
 }
 
 std::string build_delete_topic_payload(int64_t chat_id, int64_t topic_id) {
   return std::format(
-      R"({{
-        "@type": "deleteForumTopic",
-        "chat_id": {},
-        "message_thread_id": {},
-        "forum_topic_id": {}
-      }})",
+      R"({{"@type": "deleteForumTopic", "chat_id": {}, "message_thread_id": {}, "forum_topic_id": {}}})",
       chat_id, topic_id, topic_id);
+}
+
+std::string build_get_forum_topic_link_payload(int64_t chat_id,
+                                               int32_t forum_topic_id) {
+  return std::format(
+      R"({{"@type": "getForumTopicLink", "chat_id": {}, "forum_topic_id": {}}})",
+      chat_id, forum_topic_id);
 }
 
 std::string build_edit_message_payload(int64_t chat_id, int64_t message_id,
                                        std::string_view text_json) {
   return std::format(
-      R"({{
-        "@type": "editMessageText",
-        "chat_id": {},
-        "message_id": {},
-        "input_message_content": {{
-          "@type": "inputMessageText",
-          "text": {}
-        }}
-      }})",
+      R"({{"@type": "editMessageText", "chat_id": {}, "message_id": {}, "input_message_content": {{"@type": "inputMessageText", "text": {}}}}})",
       chat_id, message_id, text_json);
+}
+
+std::string build_edit_message_caption_payload(int64_t chat_id,
+                                               int64_t message_id,
+                                               std::string_view caption_json,
+                                               bool show_caption_above_media) {
+  return std::format(
+      R"({{"@type": "editMessageCaption", "chat_id": {}, "message_id": {}, "caption": {}, "show_caption_above_media": {}}})",
+      chat_id, message_id, caption_json,
+      show_caption_above_media ? "true" : "false");
+}
+
+std::string
+build_edit_message_media_payload(int64_t chat_id, int64_t message_id,
+                                 std::string_view input_message_content_json) {
+  return std::format(
+      R"({{"@type": "editMessageMedia", "chat_id": {}, "message_id": {}, "input_message_content": {}}})",
+      chat_id, message_id, input_message_content_json);
+}
+
+std::string build_edit_message_scheduling_state_payload(int64_t chat_id,
+                                                        int64_t message_id,
+                                                        int32_t schedule_date,
+                                                        bool when_online) {
+  return std::format(
+      R"({{"@type": "editMessageSchedulingState", "chat_id": {}, "message_id": {}, "scheduling_state": {}}})",
+      chat_id, message_id,
+      build_scheduling_state_json(schedule_date, when_online));
+}
+
+std::string build_get_chat_scheduled_messages_payload(int64_t chat_id) {
+  return std::format(
+      R"({{"@type": "getChatScheduledMessages", "chat_id": {}}})", chat_id);
 }
 
 std::string build_delete_messages_payload(
     int64_t chat_id, const std::vector<int64_t> &message_ids, bool revoke) {
-  std::string ids_str = "[";
-  for (size_t i = 0; i < message_ids.size(); ++i) {
-    if (i > 0)
-      ids_str += ", ";
-    ids_str += std::to_string(message_ids[i]);
-  }
-  ids_str += ']';
-
   return std::format(
-      R"({{
-        "@type": "deleteMessages",
-        "chat_id": {},
-        "message_ids": {},
-        "revoke": {}
-      }})",
-      chat_id, ids_str, revoke ? "true" : "false");
+      R"({{"@type": "deleteMessages", "chat_id": {}, "message_ids": {}, "revoke": {}}})",
+      chat_id, format_int64_array(message_ids), revoke ? "true" : "false");
 }
 
 std::string build_send_message_reply_payload(int64_t chat_id,
                                              int64_t reply_to_id,
                                              std::string_view text_json) {
+  return build_send_message_payload(
+      chat_id, text_json, SendOptions{.reply_to_message_id = reply_to_id});
+}
+
+std::string build_send_message_payload(int64_t chat_id,
+                                       std::string_view text_json,
+                                       const SendOptions &opts) {
   return std::format(
-      R"({{
-        "@type": "sendMessage",
-        "chat_id": {},
-        "reply_to": {{
-          "@type": "inputMessageReplyToMessage",
-          "message_id": {}
-        }},
-        "input_message_content": {{
-          "@type": "inputMessageText",
-          "text": {}
-        }}
-      }})",
-      chat_id, reply_to_id, text_json);
+      R"({{"@type": "sendMessage", "chat_id": {}{}{}, "options": {}, "input_message_content": {{"@type": "inputMessageText", "text": {}}}}})",
+      chat_id, optional_topic_field(opts.topic_id),
+      optional_reply_field(opts.reply_to_message_id),
+      Uploader::build_message_send_options(opts), text_json);
 }
 
 std::string
@@ -218,46 +299,127 @@ build_forward_messages_payload(int64_t to_chat_id, int64_t from_chat_id,
                                const std::vector<int64_t> &message_ids,
                                int64_t topic_id, bool send_copy,
                                bool remove_caption) {
-  std::string topic_part =
+  const std::string topic_part =
       (topic_id > 0)
           ? std::format(
                 R"(, "topic_id": {{"@type": "messageTopicForum", "forum_topic_id": {}}})",
                 topic_id)
           : R"(, "topic_id": null)";
 
-  std::string msg_ids_str;
-  for (size_t i = 0; i < message_ids.size(); ++i) {
-    if (i > 0) {
-      msg_ids_str += ", ";
-    }
-    msg_ids_str += std::to_string(message_ids[i]);
-  }
+  return std::format(
+      R"({{"@type": "forwardMessages", "chat_id": {}, "from_chat_id": {}, "message_ids": {}, "options": null, "send_copy": {}, "remove_caption": {}{}}})",
+      to_chat_id, from_chat_id, format_sorted_unique_int64_array(message_ids),
+      send_copy ? "true" : "false", remove_caption ? "true" : "false",
+      topic_part);
+}
+
+std::string build_forward_messages_payload(const ForwardOptions &opts) {
+  const std::string topic_part =
+      (opts.send_options.topic_id > 0)
+          ? std::format(
+                R"(, "topic_id": {{"@type": "messageTopicForum", "forum_topic_id": {}}})",
+                opts.send_options.topic_id)
+          : R"(, "topic_id": null)";
 
   return std::format(
-      R"({{
-        "@type": "forwardMessages",
-        "chat_id": {},
-        "from_chat_id": {},
-        "message_ids": [{}],
-        "options": null,
-        "send_copy": {},
-        "remove_caption": {}{}
-      }})",
-      to_chat_id, from_chat_id, msg_ids_str, send_copy ? "true" : "false",
-      remove_caption ? "true" : "false", topic_part);
+      R"({{"@type": "forwardMessages", "chat_id": {}, "from_chat_id": {}, "message_ids": {}, "options": {}, "send_copy": {}, "remove_caption": {}{}}})",
+      opts.to_chat_id, opts.from_chat_id,
+      format_sorted_unique_int64_array(opts.message_ids),
+      Uploader::build_message_send_options(opts.send_options),
+      opts.send_copy ? "true" : "false", opts.remove_caption ? "true" : "false",
+      topic_part);
 }
 
 std::string build_parse_markdown_payload(std::string_view text) {
   return std::format(
-      R"({{
-        "@type": "parseMarkdown",
-        "text": {{
-          "@type": "formattedText",
-          "text": "{}",
-          "entities": []
-        }}
-      }})",
+      R"({{"@type": "parseMarkdown", "text": {{"@type": "formattedText", "text": "{}", "entities": []}}}})",
       escape_json_string(text));
+}
+
+std::string build_add_message_reaction_payload(const ReactionOptions &opts) {
+  return std::format(
+      R"({{"@type": "addMessageReaction", "chat_id": {}, "message_id": {}, "reaction_type": {}, "is_big": {}, "update_recent_reactions": {}}})",
+      opts.chat_id, opts.message_id,
+      build_reaction_type_json(opts.emoji, opts.custom_emoji_id),
+      opts.is_big ? "true" : "false",
+      opts.update_recent_reactions ? "true" : "false");
+}
+
+std::string build_remove_message_reaction_payload(const ReactionOptions &opts) {
+  return std::format(
+      R"({{"@type": "removeMessageReaction", "chat_id": {}, "message_id": {}, "reaction_type": {}}})",
+      opts.chat_id, opts.message_id,
+      build_reaction_type_json(opts.emoji, opts.custom_emoji_id));
+}
+
+std::string build_get_message_added_reactions_payload(
+    int64_t chat_id, int64_t message_id, std::string_view emoji,
+    int64_t custom_emoji_id, std::string_view offset, int32_t limit) {
+  std::string reaction_filter;
+  if (!emoji.empty() || custom_emoji_id > 0) {
+    reaction_filter =
+        std::format(R"(, "reaction_type": {})",
+                    build_reaction_type_json(emoji, custom_emoji_id));
+  }
+  return std::format(
+      R"({{"@type": "getMessageAddedReactions", "chat_id": {}, "message_id": {}{}, "offset": "{}", "limit": {}}})",
+      chat_id, message_id, reaction_filter, escape_json_string(offset), limit);
+}
+
+std::string build_view_messages_payload(int64_t chat_id,
+                                        const std::vector<int64_t> &message_ids,
+                                        bool force_read) {
+  return std::format(
+      R"({{"@type": "viewMessages", "chat_id": {}, "message_ids": {}, "source": {{"@type": "messageSourceChatHistory"}}, "force_read": {}}})",
+      chat_id, format_int64_array(message_ids), force_read ? "true" : "false");
+}
+
+std::string build_close_chat_payload(int64_t chat_id) {
+  return std::format(R"({{"@type": "closeChat", "chat_id": {}}})", chat_id);
+}
+
+std::string build_set_chat_draft_message_payload(int64_t chat_id,
+                                                 std::string_view text_json,
+                                                 const DraftOptions &opts) {
+  const std::string reply_part = optional_reply_field(opts.reply_to_message_id);
+  const std::string draft_json = std::format(
+      R"({{"@type": "draftMessage", "date": 0{}, "content": {{"@type": "draftMessageContentText", "text": {}}}}})",
+      reply_part, text_json);
+  return std::format(
+      R"({{"@type": "setChatDraftMessage", "chat_id": {}{}, "draft_message": {}}})",
+      chat_id, optional_topic_field(opts.topic_id), draft_json);
+}
+
+std::string build_clear_chat_draft_message_payload(int64_t chat_id,
+                                                   int64_t topic_id) {
+  return std::format(
+      R"({{"@type": "setChatDraftMessage", "chat_id": {}{}, "draft_message": null}})",
+      chat_id, optional_topic_field(topic_id));
+}
+
+std::string build_get_message_link_payload(const MessageLinkOptions &opts) {
+  return std::format(
+      R"({{"@type": "getMessageLink", "chat_id": {}, "message_id": {}, "media_timestamp": 0, "checklist_task_id": 0, "poll_option_id": "", "for_album": {}, "in_message_thread": {}}})",
+      opts.chat_id, opts.message_id, opts.for_album ? "true" : "false",
+      opts.in_message_thread ? "true" : "false");
+}
+
+std::string build_create_chat_folder_invite_link_payload(
+    int32_t chat_folder_id, std::string_view name,
+    const std::vector<int64_t> &chat_ids) {
+  return std::format(
+      R"({{"@type": "createChatFolderInviteLink", "chat_folder_id": {}, "name": "{}", "chat_ids": {}}})",
+      chat_folder_id, escape_json_string(name), format_int64_array(chat_ids));
+}
+
+std::string build_get_chat_folder_invite_links_payload(int32_t chat_folder_id) {
+  return std::format(
+      R"({{"@type": "getChatFolderInviteLinks", "chat_folder_id": {}}})",
+      chat_folder_id);
+}
+
+std::string build_get_file_payload(int32_t file_id) {
+  return std::format(R"({{"@type": "getFile", "file_id": {}}})", file_id);
 }
 
 } // namespace grm::payloads

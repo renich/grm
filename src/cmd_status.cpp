@@ -696,4 +696,9 @@ App::cmd_status_clear(const std::vector<std::string> &args) {
   return 0;
 }
 
+std::expected<int, std::string>
+App::cmd_status_current(const std::vector<std::string> & /*args*/) {
+  return fail(ExitCode::Error, "status current is not implemented yet");
+}
+
 } // namespace grm

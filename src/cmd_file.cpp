@@ -420,4 +420,14 @@ App::cmd_file_get(const std::vector<std::string> &args) {
   return 0;
 }
 
+std::expected<int, std::string>
+App::cmd_file_info(const std::vector<std::string> & /*args*/) {
+  return fail(ExitCode::Error, "file info is not implemented yet");
+}
+
+std::expected<int, std::string>
+App::cmd_file_upload(const std::vector<std::string> & /*args*/) {
+  return fail(ExitCode::Error, "file upload is not implemented yet");
+}
+
 } // namespace grm

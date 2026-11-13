@@ -1,8 +1,9 @@
 #include "grm/app.hpp"
 #include "grm/config.hpp"
+#include "grm/formatter.hpp"
 #include "grm/logger.hpp"
-#include <algorithm>
-#include <array>
+#include "grm/string_utils.hpp"
+
 #include <csignal>
 #include <iostream>
 #include <string_view>
@@ -47,9 +48,6 @@ void install_signal_handlers() {
   sigaction(SIGINT, &sa, nullptr);
   sigaction(SIGTERM, &sa, nullptr);
 }
-} // namespace
-
-namespace {
 
 bool parse_output_format(std::string_view fmt_val,
                          grm::fmt::OutputFormat &out) {
@@ -71,6 +69,10 @@ bool parse_output_format(std::string_view fmt_val,
   }
   if (fmt_val == "plain") {
     out = grm::fmt::OutputFormat::Plain;
+    return true;
+  }
+  if (fmt_val == "csv") {
+    out = grm::fmt::OutputFormat::Csv;
     return true;
   }
   return false;
@@ -104,6 +106,64 @@ bool parse_name_format(std::string_view nf_val, grm::NameFormat &out) {
   return false;
 }
 
+void parse_fields_csv(std::string_view csv, std::vector<std::string> &out) {
+  size_t start = 0;
+  while (start <= csv.size()) {
+    const size_t comma = csv.find(',', start);
+    const std::string_view token = (comma == std::string_view::npos)
+                                       ? csv.substr(start)
+                                       : csv.substr(start, comma - start);
+    const std::string_view trimmed = grm::trim(token);
+    if (!trimmed.empty()) {
+      out.emplace_back(trimmed);
+    }
+    if (comma == std::string_view::npos) {
+      break;
+    }
+    start = comma + 1;
+  }
+}
+
+std::string_view exit_code_name(grm::ExitCode code) {
+  switch (code) {
+  case grm::ExitCode::Ok:
+    return "ok";
+  case grm::ExitCode::Error:
+    return "error";
+  case grm::ExitCode::Usage:
+    return "usage_error";
+  case grm::ExitCode::Auth:
+    return "auth_error";
+  case grm::ExitCode::TdError:
+    return "tdlib_error";
+  case grm::ExitCode::Timeout:
+    return "timeout";
+  case grm::ExitCode::PartialBatch:
+    return "partial_batch";
+  }
+  return "error";
+}
+
+int emit_cli_error(grm::ExitCode code, const std::string &msg,
+                   const grm::CliOptions &options) {
+  const auto resolved = grm::fmt::resolve_format(options.format);
+  if (resolved == grm::fmt::OutputFormat::Json ||
+      resolved == grm::fmt::OutputFormat::JsonL ||
+      resolved == grm::fmt::OutputFormat::Csv) {
+    grm::fmt::Formatter::print_error(
+        {
+            .code = static_cast<int>(code),
+            .error_type = std::string(exit_code_name(code)),
+            .message = msg,
+            .remediation = "",
+        },
+        options.format, options.color_mode, std::cerr, options.pretty);
+  } else {
+    grm::log::error(msg);
+  }
+  return static_cast<int>(code);
+}
+
 } // namespace
 
 int main(int argc, char *argv[]) {
@@ -113,7 +173,7 @@ int main(int argc, char *argv[]) {
   std::vector<std::string> command_args;
 
   for (int i = 1; i < argc; ++i) {
-    std::string_view arg(argv[i]);
+    const std::string_view arg(argv[i]);
 
     if (arg == "--") {
       for (int j = i + 1; j < argc; ++j) {
@@ -147,78 +207,108 @@ int main(int argc, char *argv[]) {
       options.verbosity = grm::log::VerbosityLevel::Quiet;
     } else if (arg == "-T" || arg == "--test-dc") {
       options.use_test_dc = true;
+    } else if (arg == "--dry-run") {
+      options.dry_run = true;
+    } else if (arg == "--profile") {
+      if (i + 1 >= argc) {
+        return emit_cli_error(grm::ExitCode::Usage,
+                              "Missing argument for --profile", options);
+      }
+      options.profile = argv[++i];
+    } else if (arg.starts_with("--profile=")) {
+      options.profile = std::string(arg.substr(10));
+      if (options.profile.empty()) {
+        return emit_cli_error(grm::ExitCode::Usage,
+                              "Missing value for --profile=", options);
+      }
+    } else if (arg == "--fields") {
+      if (i + 1 >= argc) {
+        return emit_cli_error(grm::ExitCode::Usage,
+                              "Missing argument for --fields", options);
+      }
+      parse_fields_csv(argv[++i], options.fields);
+    } else if (arg.starts_with("--fields=")) {
+      parse_fields_csv(arg.substr(9), options.fields);
     } else if (arg == "-c" || arg == "--config") {
       if (i + 1 >= argc) {
-        grm::log::error(std::string("Missing argument for ") +
-                        std::string(arg));
-        return 1;
+        return emit_cli_error(grm::ExitCode::Usage,
+                              "Missing argument for " + std::string(arg),
+                              options);
       }
       options.custom_config_path = argv[++i];
     } else if (arg.starts_with("--config=")) {
-      std::string_view cfg_val = arg.substr(9);
+      const std::string_view cfg_val = arg.substr(9);
       if (cfg_val.empty()) {
-        grm::log::error("Missing value for --config=");
-        return 1;
+        return emit_cli_error(grm::ExitCode::Usage,
+                              "Missing value for --config=", options);
       }
       options.custom_config_path = std::string(cfg_val);
     } else if (arg == "-F" || arg == "--format") {
       if (i + 1 >= argc) {
-        grm::log::error(std::string("Missing argument for ") +
-                        std::string(arg));
-        return 1;
+        return emit_cli_error(grm::ExitCode::Usage,
+                              "Missing argument for " + std::string(arg),
+                              options);
       }
-      std::string_view fmt_val(argv[++i]);
+      const std::string_view fmt_val(argv[++i]);
       if (!parse_output_format(fmt_val, options.format)) {
-        grm::log::error("Invalid output format: '" + std::string(fmt_val) +
-                        "' (expected: human, markdown, json, jsonl, plain)");
-        return 1;
+        return emit_cli_error(
+            grm::ExitCode::Usage,
+            "Invalid output format: '" + std::string(fmt_val) +
+                "' (expected: human, markdown, json, jsonl, plain, csv)",
+            options);
       }
     } else if (arg.starts_with("--format=")) {
-      std::string_view fmt_val = arg.substr(9);
+      const std::string_view fmt_val = arg.substr(9);
       if (!parse_output_format(fmt_val, options.format)) {
-        grm::log::error("Invalid output format: '" + std::string(fmt_val) +
-                        "' (expected: human, markdown, json, jsonl, plain)");
-        return 1;
+        return emit_cli_error(
+            grm::ExitCode::Usage,
+            "Invalid output format: '" + std::string(fmt_val) +
+                "' (expected: human, markdown, json, jsonl, plain, csv)",
+            options);
       }
     } else if (arg == "--color") {
       if (i + 1 >= argc) {
-        grm::log::error("Missing argument for --color");
-        return 1;
+        return emit_cli_error(grm::ExitCode::Usage,
+                              "Missing argument for --color", options);
       }
-      std::string_view color_val(argv[++i]);
+      const std::string_view color_val(argv[++i]);
       if (!parse_color_mode(color_val, options.color_mode)) {
-        grm::log::error("Invalid color mode: '" + std::string(color_val) +
-                        "' (expected: auto, always, never)");
-        return 1;
+        return emit_cli_error(grm::ExitCode::Usage,
+                              "Invalid color mode: '" + std::string(color_val) +
+                                  "' (expected: auto, always, never)",
+                              options);
       }
     } else if (arg.starts_with("--color=")) {
-      std::string_view color_val = arg.substr(8);
+      const std::string_view color_val = arg.substr(8);
       if (!parse_color_mode(color_val, options.color_mode)) {
-        grm::log::error("Invalid color mode: '" + std::string(color_val) +
-                        "' (expected: auto, always, never)");
-        return 1;
+        return emit_cli_error(grm::ExitCode::Usage,
+                              "Invalid color mode: '" + std::string(color_val) +
+                                  "' (expected: auto, always, never)",
+                              options);
       }
     } else if (arg == "--no-color") {
       options.color_mode = grm::fmt::ColorMode::Never;
     } else if (arg == "-N" || arg == "--name-format") {
       if (i + 1 >= argc) {
-        grm::log::error(std::string("Missing argument for ") +
-                        std::string(arg));
-        return 1;
+        return emit_cli_error(grm::ExitCode::Usage,
+                              "Missing argument for " + std::string(arg),
+                              options);
       }
-      std::string_view nf_val(argv[++i]);
+      const std::string_view nf_val(argv[++i]);
       if (!parse_name_format(nf_val, options.name_format)) {
-        grm::log::error("Invalid name format: '" + std::string(nf_val) +
-                        "' (expected: username, fullname)");
-        return 1;
+        return emit_cli_error(grm::ExitCode::Usage,
+                              "Invalid name format: '" + std::string(nf_val) +
+                                  "' (expected: username, fullname)",
+                              options);
       }
       name_format_explicit = true;
     } else if (arg.starts_with("--name-format=")) {
-      std::string_view nf_val = arg.substr(14);
+      const std::string_view nf_val = arg.substr(14);
       if (!parse_name_format(nf_val, options.name_format)) {
-        grm::log::error("Invalid name format: '" + std::string(nf_val) +
-                        "' (expected: username, fullname)");
-        return 1;
+        return emit_cli_error(grm::ExitCode::Usage,
+                              "Invalid name format: '" + std::string(nf_val) +
+                                  "' (expected: username, fullname)",
+                              options);
       }
       name_format_explicit = true;
     } else if (arg == "-u" || arg == "--username") {
@@ -228,17 +318,18 @@ int main(int argc, char *argv[]) {
       options.name_format = grm::NameFormat::Fullname;
       name_format_explicit = true;
     } else {
-      grm::log::error("Unknown global option: " + std::string(arg));
-      return 1;
+      return emit_cli_error(grm::ExitCode::Usage,
+                            "Unknown global option: " + std::string(arg),
+                            options);
     }
   }
 
   grm::log::set_verbosity(options.verbosity);
 
-  auto cfg_res = grm::Config::load(options.custom_config_path);
+  auto cfg_res = grm::Config::load(options.custom_config_path, options.profile);
   if (!cfg_res) {
-    grm::log::error("Configuration Error: " + cfg_res.error());
-    return 1;
+    return emit_cli_error(grm::App::classify_error(cfg_res.error()),
+                          "Configuration Error: " + cfg_res.error(), options);
   }
 
   grm::Config cfg = std::move(*cfg_res);
@@ -250,7 +341,6 @@ int main(int argc, char *argv[]) {
       cfg.default_color_mode != grm::fmt::ColorMode::Auto) {
     options.color_mode = cfg.default_color_mode;
   }
-  // Default name format from config unless explicitly overridden on CLI
   if (!name_format_explicit &&
       cfg.default_name_format != grm::NameFormat::Username) {
     options.name_format = cfg.default_name_format;
@@ -260,8 +350,10 @@ int main(int argc, char *argv[]) {
   auto result = app.run(command_args);
 
   if (!result) {
-    grm::log::error(result.error());
-    return 1;
+    const grm::ExitCode code = (app.last_exit_code() != grm::ExitCode::Ok)
+                                   ? app.last_exit_code()
+                                   : grm::App::classify_error(result.error());
+    return emit_cli_error(code, result.error(), options);
   }
 
   return *result;

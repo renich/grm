@@ -159,6 +159,33 @@ int main() {
   std::string all_json_pretty = registry.render_all_help_json(true);
   TEST_ASSERT(!all_json_pretty.empty());
   TEST_ASSERT(all_json_pretty.contains("{\n  \"program\": \"grm\""));
+  TEST_ASSERT(all_json_pretty.contains("\"name\": \"auth\""));
+  TEST_ASSERT(all_json_pretty.contains("\"name\": \"config\""));
+  TEST_ASSERT(all_json_pretty.contains("\"name\": \"doctor\""));
+  TEST_ASSERT(all_json_pretty.contains("--profile"));
+  TEST_ASSERT(all_json_pretty.contains("--dry-run"));
+  TEST_ASSERT(all_json_pretty.contains("--fields"));
+
+  // Test 10: Completion output covers Stage 1 & Stage 2 commands/options
+  std::string bash_v11 = registry.render_completion("bash");
+  TEST_ASSERT(bash_v11.contains("--profile"));
+  TEST_ASSERT(bash_v11.contains("--dry-run"));
+  TEST_ASSERT(bash_v11.contains("--fields"));
+  TEST_ASSERT(bash_v11.contains("doctor"));
+  TEST_ASSERT(bash_v11.contains("whoami"));
+  TEST_ASSERT(bash_v11.contains("react"));
+  TEST_ASSERT(bash_v11.contains("archive"));
+
+  std::string zsh_v11 = registry.render_completion("zsh");
+  TEST_ASSERT(zsh_v11.contains("--profile"));
+  TEST_ASSERT(zsh_v11.contains("whoami"));
+  TEST_ASSERT(zsh_v11.contains("invite"));
+
+  std::string fish_v11 = registry.render_completion("fish");
+  TEST_ASSERT(fish_v11.contains("-l profile"));
+  TEST_ASSERT(fish_v11.contains("-l dry-run"));
+  TEST_ASSERT(fish_v11.contains("-n 'not __grm_cmd >/dev/null'"));
+  TEST_ASSERT(fish_v11.contains("whoami"));
 
   std::cout << "All CommandRegistry unit tests passed successfully!" << '\n';
   return 0;

@@ -481,4 +481,34 @@ App::cmd_chat_unpin(const std::vector<std::string> &args) {
   return 0;
 }
 
+std::expected<int, std::string>
+App::cmd_chat_leave(const std::vector<std::string> & /*args*/) {
+  return fail(ExitCode::Error, "chat leave is not implemented yet");
+}
+
+std::expected<int, std::string>
+App::cmd_chat_archive(const std::vector<std::string> & /*args*/) {
+  return fail(ExitCode::Error, "chat archive is not implemented yet");
+}
+
+std::expected<int, std::string>
+App::cmd_chat_unarchive(const std::vector<std::string> & /*args*/) {
+  return fail(ExitCode::Error, "chat unarchive is not implemented yet");
+}
+
+std::expected<int, std::string>
+App::cmd_chat_mute(const std::vector<std::string> & /*args*/) {
+  return fail(ExitCode::Error, "chat mute is not implemented yet");
+}
+
+std::expected<int, std::string>
+App::cmd_chat_unmute(const std::vector<std::string> & /*args*/) {
+  return fail(ExitCode::Error, "chat unmute is not implemented yet");
+}
+
+std::expected<int, std::string>
+App::cmd_chat_unread(const std::vector<std::string> & /*args*/) {
+  return fail(ExitCode::Error, "chat unread is not implemented yet");
+}
+
 } // namespace grm

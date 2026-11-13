@@ -112,6 +112,21 @@ int main() {
   std::string visitor_out = ss_visitor.str();
   TEST_ASSERT(visitor_out.contains("DevOps Supergroup"));
 
+  // Test 11: RenderOptions overload wires pretty + fields projection
+  std::ostringstream ss_opts;
+  Formatter::render(payload, "chat.ls",
+                    {
+                        .format = OutputFormat::Json,
+                        .color_mode = ColorMode::Never,
+                        .verbose = false,
+                        .pretty = true,
+                        .fields = {"id", "title"},
+                    },
+                    ss_opts);
+  TEST_ASSERT(ss_opts.str().contains("\"status\": \"success\""));
+  TEST_ASSERT(ss_opts.str().contains("\"title\": \"DevOps Supergroup\""));
+  TEST_ASSERT(!ss_opts.str().contains("\"unread_count\""));
+
   std::cout << "test_render_engine passed successfully!\n";
   return 0;
 }

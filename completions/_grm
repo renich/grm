@@ -1,0 +1,651 @@
+#compdef grm
+# Zsh completion script for grm (Group & Telegram Manager CLI)
+# Generated dynamically by introspection of CommandRegistry
+
+_grm() {
+  local context state state_descr line
+  typeset -A opt_args
+
+  local -a commands
+  commands=(
+    'auth:Inspect and manage Telegram authentication state'
+    'login:Authenticate Telegram account with TDLib'
+    'logout:Log out from Telegram and terminate TDLib session'
+    'config:Initialize, inspect, and update grm configuration'
+    'doctor:Run local environment, config, profile, and TDLib diagnostics'
+    'chat:Manage Telegram chats, groups, and channels'
+    'msg:Inspect, send, edit, search, pin, and export messages'
+    'topic:Manage supergroup forum topics'
+    'file:Inspect, upload, and download attachments and media files'
+    'folder:Manage Telegram chat folders and organization filters'
+    'search:Universal cross-domain search across chats, supergroups, channels, users, messages, and files'
+    'story:Manage and publish Telegram Stories'
+    'status:Manage Telegram custom emoji statuses'
+    'completion:Generate shell autocompletion script for bash, zsh, or fish'
+  )
+
+  _arguments -s \
+    '(-h --help)'{-h,--help}'[Show summary help screen]' \
+    '(-H --help=all)'{-H,--help=all}'[Show exhaustive help for all commands and subcommands]' \
+    '(-V --version)'{-V,--version}'[Display version and build environment info]' \
+    '(-v --verbose)'{-v,--verbose}'[Enable verbose TDLib state output]' \
+    '(-d --debug)'{-d,--debug}'[Enable debug tracing]' \
+    '(-q --quiet)'{-q,--quiet}'[Suppress non-error informational messages]' \
+    '(-c --config)'{-c,--config}'[Path to custom configuration file]:file:_files' \
+    '--profile[Active profile name (default: default)]:value:' \
+    '(-T --test-dc)'{-T,--test-dc}'[Connect to Telegram Test Data Center environment]' \
+    '--dry-run[Preview mutating operations without sending to Telegram]' \
+    '(-F --format)'{-F,--format}'[Output format: human, markdown, json, jsonl, plain, csv (default: auto)]:value:(human markdown json jsonl plain csv)' \
+    '(-p -P --pretty)'{-p,-P,--pretty}'[Pretty-print JSON output formatting (with -F json)]' \
+    '--fields[Comma-separated field projection for structured/table output]:value:' \
+    '(-N --name-format)'{-N,--name-format}'[Sender name format: full, username]:value:(full username)' \
+    '(-u --username)'{-u,--username}'[Display sender @username instead of full name]' \
+    '--full-name[Display sender full name]' \
+    '--color[Set ANSI color mode: auto, always, never (or --no-color)]:value:(auto always never)' \
+    '--no-color[Disable ANSI colors]' \
+    '1: :->command' \
+    '*:: :->args'
+
+  case $state in
+    command)
+      _describe -t commands 'grm command' commands
+      ;;
+    args)
+      case $words[1] in
+        auth)
+          if (( CURRENT == 2 )); then
+            _arguments '1:subcommand:(whoami login logout)'
+          else
+            case $words[2] in
+              whoami)
+                _arguments -s \
+                  '(-h --help)'{-h,--help}'[Show whoami help message]'
+                ;;
+              login)
+                _arguments -s \
+                  '(-h --help)'{-h,--help}'[Show login help message]'
+                ;;
+              logout)
+                _arguments -s \
+                  '(-h --help)'{-h,--help}'[Show logout help message]'
+                ;;
+            esac
+          fi
+          ;;
+        login)
+          _arguments -s \
+            '(-p --phone)'{-p,--phone}'[International phone number (e.g. +523330000000)]:value:' \
+            '(-k --code)'{-k,--code}'[Authentication code received via Telegram or SMS]:value:' \
+            '(-q --qr)'{-q,--qr}'[Authenticate via QR code (opens HTML QR code page in browser via xdg-open)]' \
+            '--password-file[Read 2FA cloud password from file]:file:_files' \
+            '--password-stdin[Read 2FA cloud password from stdin]' \
+            '(-h --help)'{-h,--help}'[Show login help message]'
+          ;;
+        logout)
+          _arguments -s \
+            '(-h --help)'{-h,--help}'[Show logout help message]'
+          ;;
+        config)
+          if (( CURRENT == 2 )); then
+            _arguments '1:subcommand:(init path get set)'
+          else
+            case $words[2] in
+              init)
+                _arguments -s \
+                  '--api-id[Telegram API ID]:value:' \
+                  '--api-hash[Telegram API hash]:value:' \
+                  '--profile[Default profile name]:value:' \
+                  '--format[Default output format]:value:(auto human markdown json jsonl plain csv)' \
+                  '--color[Default color mode]:value:(auto always never)' \
+                  '--force[Overwrite existing config file]' \
+                  '(-h --help)'{-h,--help}'[Show config init help]'
+                ;;
+              path)
+                _arguments -s \
+                  '(-h --help)'{-h,--help}'[Show config path help]'
+                ;;
+              get)
+                _arguments -s \
+                  '(-h --help)'{-h,--help}'[Show config get help]'
+                ;;
+              set)
+                _arguments -s \
+                  '(-h --help)'{-h,--help}'[Show config set help]'
+                ;;
+            esac
+          fi
+          ;;
+        doctor)
+          _arguments -s \
+            '(-h --help)'{-h,--help}'[Show doctor help message]'
+          ;;
+        chat)
+          if (( CURRENT == 2 )); then
+            _arguments '1:subcommand:(ls create info set-title set-desc pin unpin delete leave archive unarchive mute unmute unread)'
+          else
+            case $words[2] in
+              ls)
+                _arguments -s \
+                  '(-n --limit)'{-n,--limit}'[Maximum number of chats to display (default: 100)]:value:' \
+                  '(-S --since)'{-S,--since}'[Filter chats active since duration (e.g. '\''1 day ago'\'')]:value:' \
+                  '(-f --filter)'{-f,--filter}'[Filter chats by title or ID pattern filter]:value:' \
+                  '(-F --folder)'{-F,--folder}'[Filter chat listing to specific chat folder ID]:value:' \
+                  '(-U --until)'{-U,--until}'[Filter chats active at or before timestamp/duration]:value:' \
+                  '--unread[Only show chats with unread messages]' \
+                  '--sort[Sort order (asc or desc)]:value:(asc desc)' \
+                  '(-h --help)'{-h,--help}'[Show list help message]'
+                ;;
+              create)
+                _arguments -s \
+                  '--private[Create as a private chat/channel]' \
+                  '(-h --help)'{-h,--help}'[Show create help message]'
+                ;;
+              info)
+                _arguments -s \
+                  '(-h --help)'{-h,--help}'[Show info help message]'
+                ;;
+              set-title)
+                _arguments -s \
+                  '(-h --help)'{-h,--help}'[Show set-title help message]'
+                ;;
+              set-desc)
+                _arguments -s \
+                  '(-h --help)'{-h,--help}'[Show set-desc help message]'
+                ;;
+              pin)
+                _arguments -s \
+                  '(-h --help)'{-h,--help}'[Show pin help message]'
+                ;;
+              unpin)
+                _arguments -s \
+                  '(-h --help)'{-h,--help}'[Show unpin help message]'
+                ;;
+              delete)
+                _arguments -s \
+                  '(-h --help)'{-h,--help}'[Show delete help message]'
+                ;;
+              leave)
+                _arguments -s \
+                  '(-h --help)'{-h,--help}'[Show leave help message]'
+                ;;
+              archive)
+                _arguments -s \
+                  '(-h --help)'{-h,--help}'[Show archive help message]'
+                ;;
+              unarchive)
+                _arguments -s \
+                  '(-h --help)'{-h,--help}'[Show unarchive help message]'
+                ;;
+              mute)
+                _arguments -s \
+                  '--for[Mute duration (e.g. 1h, 8h, 7d; default forever)]:value:' \
+                  '(-h --help)'{-h,--help}'[Show mute help message]'
+                ;;
+              unmute)
+                _arguments -s \
+                  '(-h --help)'{-h,--help}'[Show unmute help message]'
+                ;;
+              unread)
+                _arguments -s \
+                  '--clear[Mark chat as read instead of unread]' \
+                  '(-h --help)'{-h,--help}'[Show unread help message]'
+                ;;
+            esac
+          fi
+          ;;
+        msg)
+          if (( CURRENT == 2 )); then
+            _arguments '1:subcommand:(ls send forward info edit search export pin unpin delete react reactions scheduled read draft link)'
+          else
+            case $words[2] in
+              ls)
+                _arguments -s \
+                  '(-t --topic)'{-t,--topic}'[Target specific forum topic thread ID]:value:' \
+                  '(-n --limit)'{-n,--limit}'[Maximum messages to fetch (default: 20)]:value:' \
+                  '(-S --since)'{-S,--since}'[Filter messages since duration or ISO date]:value:' \
+                  '(-U --until)'{-U,--until}'[Filter messages at or before duration or ISO date]:value:' \
+                  '(-f --filter)'{-f,--filter}'[Filter messages by regex pattern filter]:value:' \
+                  '--has-media[Only show messages with attachments or media]' \
+                  '(-r --reverse)'{-r,--reverse}'[Display messages in reverse chronological order]' \
+                  '--sort[Sort order (asc or desc)]:value:(asc desc)' \
+                  '(-h --help)'{-h,--help}'[Show message list help message]'
+                ;;
+              send)
+                _arguments -s \
+                  '(-a --attach)'{-a,--attach}'[Attach file or document path to message]:file:_files' \
+                  '(-m --media)'{-m,--media}'[Send attachment as inline visual media]' \
+                  '--type[Explicit media kind (auto, photo, video, audio, voice, video_note, animation, sticker, document)]:value:(auto photo video audio voice video_note animation sticker document)' \
+                  '(-C --caption)'{-C,--caption}'[Set caption for file attachment]:value:' \
+                  '--parse-mode[Text parser mode (markdown, markdownv2, html, plain)]:value:(markdown markdownv2 html plain)' \
+                  '--stdin[Read message body from stdin]' \
+                  '--batch[Read NDJSON batch send items from stdin]' \
+                  '--silent[Send without notification sound]' \
+                  '--protect[Protect message from forwarding/saving]' \
+                  '--spoiler[Mark photo/video as spoiler]' \
+                  '--ttl[Self-destruct timer in seconds]:value:' \
+                  '--once[View-once media]' \
+                  '--caption-above[Render caption above media]' \
+                  '--schedule[Schedule send time (ISO, duration, or online)]:value:' \
+                  '(-t --topic)'{-t,--topic}'[Target specific forum topic thread ID]:value:' \
+                  '(-r --reply-to)'{-r,--reply-to}'[Reply to specific message ID in chat]:value:' \
+                  '(-h --help)'{-h,--help}'[Show send help message]'
+                ;;
+              forward)
+                _arguments -s \
+                  '(-f --from)'{-f,--from}'[Source chat ID (if omitted, first positional arg is used)]:value:' \
+                  '--to[Target destination chat ID]:value:' \
+                  '(-t --topic)'{-t,--topic}'[Target forum topic thread ID in destination chat]:value:' \
+                  '(-c --copy)'{-c,--copy}'[Copy message content without reference to original sender]' \
+                  '--remove-caption[Remove media caption when copying message]' \
+                  '(-h --help)'{-h,--help}'[Show forward help message]'
+                ;;
+              info)
+                _arguments -s \
+                  '(-h --help)'{-h,--help}'[Show info help message]'
+                ;;
+              edit)
+                _arguments -s \
+                  '(-h --help)'{-h,--help}'[Show edit help message]'
+                ;;
+              search)
+                _arguments -s \
+                  '(-q --query)'{-q,--query}'[Search query substring or regex pattern]:value:' \
+                  '(-t --topic)'{-t,--topic}'[Target specific forum topic thread ID]:value:' \
+                  '(-S --since)'{-S,--since}'[Filter messages from date/duration (e.g. 24h, 2026-08-01)]:value:' \
+                  '(-f --filter)'{-f,--filter}'[Filter matched messages by sender name/ID or pattern]:value:' \
+                  '--sender[Filter messages by sender name, @username, or user ID]:value:' \
+                  '(-n --limit)'{-n,--limit}'[Maximum search results to return]:value:' \
+                  '(-h --help)'{-h,--help}'[Show search help message]'
+                ;;
+              export)
+                _arguments -s \
+                  '(-f --format)'{-f,--format}'[Export format: csv, json, jsonl, or ndjson (default: json)]:value:(csv json jsonl ndjson)' \
+                  '(-o --output)'{-o,--output}'[Destination export filepath]:file:_files' \
+                  '(-t --topic)'{-t,--topic}'[Target specific forum topic thread ID]:value:' \
+                  '(-n --limit)'{-n,--limit}'[Maximum messages to export]:value:' \
+                  '(-h --help)'{-h,--help}'[Show export help message]'
+                ;;
+              pin)
+                _arguments -s \
+                  '(-h --help)'{-h,--help}'[Show pin help message]'
+                ;;
+              unpin)
+                _arguments -s \
+                  '(-a --all)'{-a,--all}'[Unpin all pinned messages in chat]' \
+                  '(-h --help)'{-h,--help}'[Show unpin help message]'
+                ;;
+              delete)
+                _arguments -s \
+                  '(-e --for-everyone)'{-e,--for-everyone}'[Delete message for all members]' \
+                  '(-h --help)'{-h,--help}'[Show delete help message]'
+                ;;
+              react)
+                _arguments -s \
+                  '--remove[Remove reaction instead of adding]' \
+                  '--big[Send big reaction animation]' \
+                  '(-h --help)'{-h,--help}'[Show react help message]'
+                ;;
+              reactions)
+                _arguments -s \
+                  '(-n --limit)'{-n,--limit}'[Maximum reactions to fetch]:value:' \
+                  '--emoji[Filter by emoji]:value:' \
+                  '(-h --help)'{-h,--help}'[Show reactions help message]'
+                ;;
+              scheduled)
+                _arguments -s \
+                  '(-h --help)'{-h,--help}'[Show scheduled help message]'
+                ;;
+              read)
+                _arguments -s \
+                  '(-h --help)'{-h,--help}'[Show read help message]'
+                ;;
+              draft)
+                _arguments -s \
+                  '(-t --topic)'{-t,--topic}'[Target forum topic ID]:value:' \
+                  '--clear[Clear existing draft]' \
+                  '(-h --help)'{-h,--help}'[Show draft help message]'
+                ;;
+              link)
+                _arguments -s \
+                  '--thread[Link inside message thread]' \
+                  '--album[Link full media album]' \
+                  '(-h --help)'{-h,--help}'[Show link help message]'
+                ;;
+            esac
+          fi
+          ;;
+        topic)
+          if (( CURRENT == 2 )); then
+            _arguments '1:subcommand:(ls create info edit close reopen pin unpin delete link)'
+          else
+            case $words[2] in
+              ls)
+                _arguments -s \
+                  '(-n --limit)'{-n,--limit}'[Maximum topics to display (default: 100)]:value:' \
+                  '(-S --since)'{-S,--since}'[Filter topics active since duration or date]:value:' \
+                  '(-f --filter)'{-f,--filter}'[Filter topics by title pattern or regex]:value:' \
+                  '(-h --help)'{-h,--help}'[Show topic list help message]'
+                ;;
+              create)
+                _arguments -s \
+                  '(-e --emoji)'{-e,--emoji}'[Custom Telegram emoji icon ID]:value:' \
+                  '--icon-color[RGB icon color (e.g. 0x6FB9F0)]:value:' \
+                  '(-h --help)'{-h,--help}'[Show create topic help message]'
+                ;;
+              info)
+                _arguments -s \
+                  '(-h --help)'{-h,--help}'[Show topic info help message]'
+                ;;
+              edit)
+                _arguments -s \
+                  '(-e --emoji)'{-e,--emoji}'[Custom Telegram emoji icon ID]:value:' \
+                  '(-h --help)'{-h,--help}'[Show edit topic help message]'
+                ;;
+              close)
+                _arguments -s \
+                  '(-h --help)'{-h,--help}'[Show close help message]'
+                ;;
+              reopen)
+                _arguments -s \
+                  '(-h --help)'{-h,--help}'[Show reopen help message]'
+                ;;
+              pin)
+                _arguments -s \
+                  '(-h --help)'{-h,--help}'[Show pin help message]'
+                ;;
+              unpin)
+                _arguments -s \
+                  '(-h --help)'{-h,--help}'[Show unpin help message]'
+                ;;
+              delete)
+                _arguments -s \
+                  '(-h --help)'{-h,--help}'[Show delete topic help message]'
+                ;;
+              link)
+                _arguments -s \
+                  '(-h --help)'{-h,--help}'[Show link topic help message]'
+                ;;
+            esac
+          fi
+          ;;
+        file)
+          if (( CURRENT == 2 )); then
+            _arguments '1:subcommand:(get info upload)'
+          else
+            case $words[2] in
+              get)
+                _arguments -s \
+                  '(-a --all)'{-a,--all}'[Bulk download all attachment files in chat or topic]' \
+                  '-A[Bulk download all attachment files in chat or topic (alias for -a)]' \
+                  '(-o --output)'{-o,--output}'[Destination output directory or filepath]:file:_files' \
+                  '(-t --topic)'{-t,--topic}'[Target specific forum topic thread ID]:value:' \
+                  '(-n --limit)'{-n,--limit}'[Maximum messages to fetch or search]:value:' \
+                  '--type[Filter media type for bulk download (photo, video, doc, audio, sticker, video_note, all)]:value:(photo video doc audio sticker video_note all)' \
+                  '(-h --help)'{-h,--help}'[Show file get help message]'
+                ;;
+              info)
+                _arguments -s \
+                  '(-h --help)'{-h,--help}'[Show file info help message]'
+                ;;
+              upload)
+                _arguments -s \
+                  '--type[Media kind (auto, photo, video, audio, voice, video_note, animation, sticker, document)]:value:(auto photo video audio voice video_note animation sticker document)' \
+                  '(-C --caption)'{-C,--caption}'[Attachment caption]:value:' \
+                  '(-t --topic)'{-t,--topic}'[Forum topic ID]:value:' \
+                  '(-h --help)'{-h,--help}'[Show file upload help message]'
+                ;;
+            esac
+          fi
+          ;;
+        folder)
+          if (( CURRENT == 2 )); then
+            _arguments '1:subcommand:(ls create edit delete info invite)'
+          else
+            case $words[2] in
+              ls)
+                _arguments -s \
+                  '(-v --verbose)'{-v,--verbose}'[Display verbose folder details and chat ID lists]' \
+                  '(-h --help)'{-h,--help}'[Show folder list help message]'
+                ;;
+              create)
+                _arguments -s \
+                  '(-g --include-groups)'{-g,--include-groups}'[Include group chats in folder]' \
+                  '(-c --include-channels)'{-c,--include-channels}'[Include channels in folder]' \
+                  '(-b --include-bots)'{-b,--include-bots}'[Include bots in folder]' \
+                  '(-C --include-contacts)'{-C,--include-contacts}'[Include contacts in folder]' \
+                  '(-N --include-non-contacts)'{-N,--include-non-contacts}'[Include non-contacts in folder]' \
+                  '--exclude-muted[Exclude muted chats]' \
+                  '--exclude-read[Exclude read chats]' \
+                  '--exclude-archived[Exclude archived chats]' \
+                  '(-i --include-chats)'{-i,--include-chats}'[Comma-separated chat IDs to include]:value:' \
+                  '(-p --pinned-chats)'{-p,--pinned-chats}'[Comma-separated chat IDs to pin]:value:' \
+                  '(-h --help)'{-h,--help}'[Show folder create help message]'
+                ;;
+              edit)
+                _arguments -s \
+                  '(-t --title)'{-t,--title}'[Update folder title]:value:' \
+                  '(-a --add-chat)'{-a,--add-chat}'[Add chat ID to included list]:value:' \
+                  '(-r --remove-chat)'{-r,--remove-chat}'[Remove chat ID from included list]:value:' \
+                  '(-P --pin-chat)'{-P,--pin-chat}'[Pin chat ID in folder]:value:' \
+                  '(-U --unpin-chat)'{-U,--unpin-chat}'[Unpin chat ID in folder]:value:' \
+                  '(-h --help)'{-h,--help}'[Show folder edit help message]'
+                ;;
+              delete)
+                _arguments -s \
+                  '(-h --help)'{-h,--help}'[Show folder delete help message]'
+                ;;
+              info)
+                _arguments -s \
+                  '(-h --help)'{-h,--help}'[Show folder info help message]'
+                ;;
+              invite)
+                _arguments -s \
+                  '--create[Create a new invite link]' \
+                  '--name[Invite link name]:value:' \
+                  '--chats[Comma-separated chat IDs to include]:value:' \
+                  '(-h --help)'{-h,--help}'[Show folder invite help]'
+                ;;
+            esac
+          fi
+          ;;
+        search)
+          if (( CURRENT == 2 )); then
+            _arguments '1:subcommand:(chats supergroups channels msgs users files)'
+          else
+            case $words[2] in
+              chats)
+                _arguments -s \
+                  '(-n --limit)'{-n,--limit}'[Maximum search results (default: 20)]:value:' \
+                  '(-o --offset)'{-o,--offset}'[Offset starting result index (default: 0)]:value:' \
+                  '(-v --verbose)'{-v,--verbose}'[Show verbose search metadata]' \
+                  '(-h --help)'{-h,--help}'[Show search chats help message]'
+                ;;
+              supergroups)
+                _arguments -s \
+                  '(-n --limit)'{-n,--limit}'[Maximum search results (default: 20)]:value:' \
+                  '(-o --offset)'{-o,--offset}'[Offset starting result index (default: 0)]:value:' \
+                  '(-v --verbose)'{-v,--verbose}'[Show verbose search metadata]' \
+                  '(-h --help)'{-h,--help}'[Show search supergroups help message]'
+                ;;
+              channels)
+                _arguments -s \
+                  '(-n --limit)'{-n,--limit}'[Maximum search results (default: 20)]:value:' \
+                  '(-o --offset)'{-o,--offset}'[Offset starting result index (default: 0)]:value:' \
+                  '(-v --verbose)'{-v,--verbose}'[Show verbose search metadata]' \
+                  '(-h --help)'{-h,--help}'[Show search channels help message]'
+                ;;
+              msgs)
+                _arguments -s \
+                  '(-c --chat)'{-c,--chat}'[Restrict message search to target chat]:value:' \
+                  '(-n --limit)'{-n,--limit}'[Maximum search results (default: 20)]:value:' \
+                  '(-o --offset)'{-o,--offset}'[Offset starting result index (default: 0)]:value:' \
+                  '(-v --verbose)'{-v,--verbose}'[Show verbose search metadata]' \
+                  '(-h --help)'{-h,--help}'[Show search msgs help message]'
+                ;;
+              users)
+                _arguments -s \
+                  '(-n --limit)'{-n,--limit}'[Maximum search results (default: 20)]:value:' \
+                  '(-o --offset)'{-o,--offset}'[Offset starting result index (default: 0)]:value:' \
+                  '(-v --verbose)'{-v,--verbose}'[Show verbose search metadata]' \
+                  '(-h --help)'{-h,--help}'[Show search users help message]'
+                ;;
+              files)
+                _arguments -s \
+                  '(-t --type)'{-t,--type}'[Filter attachment type: doc, photo, video, audio, all (default: doc)]:value:(doc photo video audio all)' \
+                  '(-n --limit)'{-n,--limit}'[Maximum search results (default: 20)]:value:' \
+                  '(-o --offset)'{-o,--offset}'[Offset starting result index (default: 0)]:value:' \
+                  '(-v --verbose)'{-v,--verbose}'[Show verbose search metadata]' \
+                  '(-h --help)'{-h,--help}'[Show search files help message]'
+                ;;
+            esac
+          fi
+          ;;
+        story)
+          if (( CURRENT == 2 )); then
+            _arguments '1:subcommand:(post edit info viewers pin unpin react privacy stealth ls delete)'
+          else
+            case $words[2] in
+              post)
+                _arguments -s \
+                  '(-f --file)'{-f,--file}'[Path to photo image or video file to publish as story]:file:_files' \
+                  '(-p --photo)'{-p,--photo}'[Path to photo image file to publish as story]:file:_files' \
+                  '(-v --video)'{-v,--video}'[Path to video file to publish as story]:file:_files' \
+                  '(-c --caption)'{-c,--caption}'[Story caption (supports URLs and Markdown formatting)]:value:' \
+                  '--privacy[Privacy setting (everyone, contacts, close_friends; default: everyone)]:value:(everyone contacts close_friends)' \
+                  '--period[Active story duration (6h, 12h, 24h, 48h; default: 24h)]:value:(6h 12h 24h 48h)' \
+                  '--pinned[Post story to chat page/profile after expiration]' \
+                  '--protect[Protect story content from saving and forwarding]' \
+                  '(-l --link)'{-l,--link}'[Clickable link sticker overlay URL]:value:' \
+                  '(-r --reaction)'{-r,--reaction}'[Interactive suggested reaction sticker button]:value:' \
+                  '(-C --chat)'{-C,--chat}'[Target chat or channel ID (default: personal account)]:value:' \
+                  '(-h --help)'{-h,--help}'[Show story post help message]'
+                ;;
+              edit)
+                _arguments -s \
+                  '(-s --story-id)'{-s,--story-id}'[Story identifier to edit]:value:' \
+                  '(-p --photo)'{-p,--photo}'[New photo image file for story]:file:_files' \
+                  '(-v --video)'{-v,--video}'[New video file for story]:file:_files' \
+                  '(-c --caption)'{-c,--caption}'[New story caption (supports URLs and Markdown formatting)]:value:' \
+                  '(-l --link)'{-l,--link}'[Clickable link sticker overlay URL (requires --photo or --video)]:value:' \
+                  '(-r --reaction)'{-r,--reaction}'[Interactive suggested reaction sticker button (requires --photo or --video)]:value:' \
+                  '(-C --chat)'{-C,--chat}'[Target chat or channel ID (default: personal account)]:value:' \
+                  '(-h --help)'{-h,--help}'[Show story edit help message]'
+                ;;
+              info)
+                _arguments -s \
+                  '(-s --story-id)'{-s,--story-id}'[Story identifier to inspect]:value:' \
+                  '(-C --chat)'{-C,--chat}'[Target chat or channel ID (default: personal account)]:value:' \
+                  '(-h --help)'{-h,--help}'[Show story info help message]'
+                ;;
+              viewers)
+                _arguments -s \
+                  '(-s --story-id)'{-s,--story-id}'[Story identifier to inspect]:value:' \
+                  '(-n --limit)'{-n,--limit}'[Maximum viewers to display (default: 50)]:value:' \
+                  '(-q --query)'{-q,--query}'[Filter viewers by name or username]:value:' \
+                  '(-h --help)'{-h,--help}'[Show story viewers help message]'
+                ;;
+              pin)
+                _arguments -s \
+                  '(-s --story-id)'{-s,--story-id}'[Story identifier to pin]:value:' \
+                  '(-C --chat)'{-C,--chat}'[Target chat or channel ID (default: personal account)]:value:' \
+                  '(-h --help)'{-h,--help}'[Show story pin help message]'
+                ;;
+              unpin)
+                _arguments -s \
+                  '(-s --story-id)'{-s,--story-id}'[Story identifier to unpin]:value:' \
+                  '(-C --chat)'{-C,--chat}'[Target chat or channel ID (default: personal account)]:value:' \
+                  '(-h --help)'{-h,--help}'[Show story unpin help message]'
+                ;;
+              react)
+                _arguments -s \
+                  '(-s --story-id)'{-s,--story-id}'[Story identifier to react to]:value:' \
+                  '(-e --emoji)'{-e,--emoji}'[Reaction emoji (e.g. 🔥, ❤️, 👍; empty string to clear)]:value:' \
+                  '(-C --chat)'{-C,--chat}'[Target chat or channel ID (default: personal account)]:value:' \
+                  '(-h --help)'{-h,--help}'[Show story react help message]'
+                ;;
+              privacy)
+                _arguments -s \
+                  '(-s --story-id)'{-s,--story-id}'[Story identifier to modify]:value:' \
+                  '--privacy[Privacy setting (everyone, contacts, close_friends)]:value:(everyone contacts close_friends)' \
+                  '(-h --help)'{-h,--help}'[Show story privacy help message]'
+                ;;
+              stealth)
+                _arguments -s \
+                  '(-h --help)'{-h,--help}'[Show story stealth help message]'
+                ;;
+              ls)
+                _arguments -s \
+                  '(-C --chat)'{-C,--chat}'[Target chat or channel ID (default: personal account)]:value:' \
+                  '(-n --limit)'{-n,--limit}'[Maximum number of stories to display (default: 20)]:value:' \
+                  '(-p --pinned)'{-p,--pinned}'[List stories posted to profile/chat page]' \
+                  '--posts[Alias for --pinned (list profile/chat page posts)]' \
+                  '(-a --archived)'{-a,--archived}'[List archived stories]' \
+                  '(-A --all)'{-A,--all}'[List active, pinned, and archived stories]' \
+                  '(-h --help)'{-h,--help}'[Show story list help message]'
+                ;;
+              delete)
+                _arguments -s \
+                  '(-s --story-id)'{-s,--story-id}'[Story identifier to delete]:value:' \
+                  '(-C --chat)'{-C,--chat}'[Target chat or channel ID (default: personal account)]:value:' \
+                  '(-h --help)'{-h,--help}'[Show story delete help message]'
+                ;;
+            esac
+          fi
+          ;;
+        status)
+          if (( CURRENT == 2 )); then
+            _arguments '1:subcommand:(ls set clear current)'
+          else
+            case $words[2] in
+              ls)
+                _arguments -s \
+                  '(-f --filter)'{-f,--filter}'[Filter emojis by unicode character, description, pack name, or ID]:value:' \
+                  '(-r --recent)'{-r,--recent}'[Show recent custom emoji statuses]' \
+                  '(-p --packs)'{-p,--packs}'[Show installed custom emoji packs]' \
+                  '(-h --help)'{-h,--help}'[Show status ls help message]'
+                ;;
+              set)
+                _arguments -s \
+                  '(-e --emoji)'{-e,--emoji}'[Custom emoji sticker/status identifier (integer string)]:value:' \
+                  '(-d --duration)'{-d,--duration}'[Status active duration (e.g. '\''1h'\'', '\''30m'\'', '\''1d'\'', or seconds; default: indefinite)]:value:' \
+                  '(-C --chat)'{-C,--chat}'[Target supergroup or channel ID (for boosted chat status)]:value:' \
+                  '(-h --help)'{-h,--help}'[Show status set help message]'
+                ;;
+              clear)
+                _arguments -s \
+                  '(-C --chat)'{-C,--chat}'[Target supergroup or channel ID (for boosted chat status)]:value:' \
+                  '(-h --help)'{-h,--help}'[Show status clear help message]'
+                ;;
+              current)
+                _arguments -s \
+                  '(-h --help)'{-h,--help}'[Show status current help]'
+                ;;
+            esac
+          fi
+          ;;
+        completion)
+          if (( CURRENT == 2 )); then
+            _arguments '1:subcommand:(bash zsh fish)'
+          else
+            case $words[2] in
+              bash)
+                _arguments -s \
+                  '(-h --help)'{-h,--help}'[Show completion bash help message]'
+                ;;
+              zsh)
+                _arguments -s \
+                  '(-h --help)'{-h,--help}'[Show completion zsh help message]'
+                ;;
+              fish)
+                _arguments -s \
+                  '(-h --help)'{-h,--help}'[Show completion fish help message]'
+                ;;
+            esac
+          fi
+          ;;
+      esac
+      ;;
+  esac
+}
+
+_grm "$@"

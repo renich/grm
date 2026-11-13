@@ -4,8 +4,11 @@
 
 namespace grm {
 
+[[nodiscard]] CommandSpec get_auth_spec();
 [[nodiscard]] CommandSpec get_login_spec();
 [[nodiscard]] CommandSpec get_logout_spec();
+[[nodiscard]] CommandSpec get_config_spec();
+[[nodiscard]] CommandSpec get_doctor_spec();
 [[nodiscard]] CommandSpec get_chat_spec();
 [[nodiscard]] CommandSpec get_msg_spec();
 [[nodiscard]] CommandSpec get_topic_spec();

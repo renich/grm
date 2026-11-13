@@ -234,6 +234,62 @@ int main() {
                 no_creds.error().contains("credentials"));
   }
 
+  // Test 18: Semantic ExitCode classification and Stage 1/2 routing
+  {
+    TEST_ASSERT(grm::App::classify_error("Unknown command: foo") ==
+                grm::ExitCode::Usage);
+    TEST_ASSERT(grm::App::classify_error("Not authenticated. Run login") ==
+                grm::ExitCode::Auth);
+    TEST_ASSERT(grm::App::classify_error("Request timeout after 10s") ==
+                grm::ExitCode::Timeout);
+    TEST_ASSERT(grm::App::classify_error("TDLib returned error") ==
+                grm::ExitCode::TdError);
+    TEST_ASSERT(grm::App::classify_error("Partial batch failure") ==
+                grm::ExitCode::PartialBatch);
+
+    TEST_ASSERT(app.run({"auth", "--help"}).value_or(-1) == 0);
+    TEST_ASSERT(app.run({"config", "--help"}).value_or(-1) == 0);
+    TEST_ASSERT(app.run({"doctor", "--help"}).value_or(-1) == 0);
+
+    auto unknown = app.run({"nonexistent-cmd"});
+    TEST_ASSERT(!unknown.has_value());
+    TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);
+
+    auto missing_pw_file = app.run({"login", "--password-file"});
+    TEST_ASSERT(!missing_pw_file.has_value());
+    TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);
+
+    auto pw_stdin_no_creds = app.run({"login", "--password-stdin"});
+    TEST_ASSERT(!pw_stdin_no_creds.has_value());
+    TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Auth);
+
+    // Stage 2 stub routing verification
+    for (const auto &cmd_pair : std::vector<std::vector<std::string>>{
+             {"chat", "leave"},
+             {"chat", "archive"},
+             {"chat", "unarchive"},
+             {"chat", "mute"},
+             {"chat", "unmute"},
+             {"chat", "unread"},
+             {"msg", "react"},
+             {"msg", "reactions"},
+             {"msg", "scheduled"},
+             {"msg", "read"},
+             {"msg", "draft"},
+             {"msg", "link"},
+             {"folder", "info"},
+             {"folder", "invite"},
+             {"topic", "link"},
+             {"file", "info"},
+             {"file", "upload"},
+             {"status", "current"},
+         }) {
+      auto r = app.run(cmd_pair);
+      TEST_ASSERT(!r.has_value());
+      TEST_ASSERT(!r.error().contains("Unknown"));
+    }
+  }
+
   std::cout << "test_cli_routing passed successfully!\n";
   return 0;
 }

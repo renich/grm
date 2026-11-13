@@ -1,4 +1,5 @@
 #include "grm/app.hpp"
+#include "grm/command_registry.hpp"
 #include <iostream>
 #include <string>
 
@@ -51,6 +52,28 @@ int main() {
     auto res_help = app.run({"completion", sh, "--help"});
     if (!res_help.has_value() || *res_help != 0) {
       std::cerr << "Test 6 failed for shell " << sh << '\n';
+      return 1;
+    }
+  }
+
+  // Test 7: Registry completion output contains v0.11.0 global flags & commands
+  const auto &registry = grm::CommandRegistry::get_instance();
+  for (const auto &sh : {"bash", "zsh"}) {
+    const std::string script = registry.render_completion(sh);
+    for (const auto *needle :
+         {"--profile", "--dry-run", "--fields", "doctor", "config", "auth"}) {
+      if (!script.contains(needle)) {
+        std::cerr << "Test 7 failed for " << sh << ": missing " << needle
+                  << '\n';
+        return 1;
+      }
+    }
+  }
+  const std::string fish_script = registry.render_completion("fish");
+  for (const auto *needle :
+       {"-l profile", "-l dry-run", "-l fields", "doctor", "config", "auth"}) {
+    if (!fish_script.contains(needle)) {
+      std::cerr << "Test 7 failed for fish: missing " << needle << '\n';
       return 1;
     }
   }

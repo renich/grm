@@ -7,7 +7,10 @@
 
 namespace grm {
 
-static std::expected<int32_t, std::string> parse_int32(std::string_view str) {
+namespace {
+
+[[nodiscard]] std::expected<int32_t, std::string>
+parse_int32_local(std::string_view str) {
   int32_t val = 0;
   auto [ptr, ec] = std::from_chars(str.data(), str.data() + str.size(), val);
   if (ec != std::errc{} || ptr != str.data() + str.size()) {
@@ -16,7 +19,8 @@ static std::expected<int32_t, std::string> parse_int32(std::string_view str) {
   return val;
 }
 
-static std::expected<int64_t, std::string> parse_int64(std::string_view str) {
+[[nodiscard]] std::expected<int64_t, std::string>
+parse_int64_local(std::string_view str) {
   int64_t val = 0;
   auto [ptr, ec] = std::from_chars(str.data(), str.data() + str.size(), val);
   if (ec != std::errc{} || ptr != str.data() + str.size()) {
@@ -25,18 +29,32 @@ static std::expected<int64_t, std::string> parse_int64(std::string_view str) {
   return val;
 }
 
+[[nodiscard]] std::expected<SortOrder, std::string>
+parse_sort_order(std::string_view val) {
+  if (val == "asc") {
+    return SortOrder::Asc;
+  }
+  if (val == "desc") {
+    return SortOrder::Desc;
+  }
+  return std::unexpected("Invalid --sort value '" + std::string(val) +
+                         "': expected 'asc' or 'desc'");
+}
+
+} // namespace
+
 std::expected<ListOptions, std::string>
 ListOptions::parse(const std::vector<std::string> &args,
                    std::vector<std::string> &positional_args) {
   ListOptions opts;
 
   for (size_t i = 0; i < args.size(); ++i) {
-    std::string_view arg(args[i]);
+    const std::string_view arg(args[i]);
     if (arg == "-n" || arg == "--limit") {
       if (i + 1 >= args.size()) {
         return std::unexpected("Missing value for " + args[i]);
       }
-      auto lim = parse_int32(args[++i]);
+      auto lim = parse_int32_local(args[++i]);
       if (!lim) {
         return std::unexpected(lim.error());
       }
@@ -45,7 +63,7 @@ ListOptions::parse(const std::vector<std::string> &args,
       }
       opts.limit = *lim;
     } else if (arg.starts_with("--limit=")) {
-      auto lim = parse_int32(arg.substr(8));
+      auto lim = parse_int32_local(arg.substr(8));
       if (!lim) {
         return std::unexpected(lim.error());
       }
@@ -57,13 +75,13 @@ ListOptions::parse(const std::vector<std::string> &args,
       if (i + 1 >= args.size()) {
         return std::unexpected("Missing value for " + args[i]);
       }
-      auto tid = parse_int64(args[++i]);
+      auto tid = parse_int64_local(args[++i]);
       if (!tid) {
         return std::unexpected(tid.error());
       }
       opts.topic_id = *tid;
     } else if (arg.starts_with("--topic=")) {
-      auto tid = parse_int64(arg.substr(8));
+      auto tid = parse_int64_local(arg.substr(8));
       if (!tid) {
         return std::unexpected(tid.error());
       }
@@ -83,6 +101,21 @@ ListOptions::parse(const std::vector<std::string> &args,
         return std::unexpected(ts.error());
       }
       opts.since_timestamp = *ts;
+    } else if (arg == "-U" || arg == "--until") {
+      if (i + 1 >= args.size()) {
+        return std::unexpected("Missing value for " + args[i]);
+      }
+      auto ts = App::parse_since_timestamp(args[++i]);
+      if (!ts) {
+        return std::unexpected(ts.error());
+      }
+      opts.until_timestamp = *ts;
+    } else if (arg.starts_with("--until=")) {
+      auto ts = App::parse_since_timestamp(arg.substr(8));
+      if (!ts) {
+        return std::unexpected(ts.error());
+      }
+      opts.until_timestamp = *ts;
     } else if (arg == "-f" || arg == "--filter" || arg == "--sender") {
       if (i + 1 >= args.size()) {
         return std::unexpected("Missing value for " + args[i]);
@@ -94,13 +127,36 @@ ListOptions::parse(const std::vector<std::string> &args,
       opts.filter_patterns.emplace_back(arg.substr(eq + 1));
     } else if (arg == "-r" || arg == "--reverse") {
       opts.reverse_order = true;
+    } else if (arg == "--has-media") {
+      opts.has_media = true;
+    } else if (arg == "--unread") {
+      opts.unread_only = true;
+    } else if (arg == "--sort") {
+      if (i + 1 >= args.size()) {
+        return std::unexpected("Missing value for --sort");
+      }
+      auto s = parse_sort_order(args[++i]);
+      if (!s) {
+        return std::unexpected(s.error());
+      }
+      opts.sort_order = *s;
+      opts.sort_explicit = true;
+      opts.reverse_order = (*s == SortOrder::Asc);
+    } else if (arg.starts_with("--sort=")) {
+      auto s = parse_sort_order(arg.substr(7));
+      if (!s) {
+        return std::unexpected(s.error());
+      }
+      opts.sort_order = *s;
+      opts.sort_explicit = true;
+      opts.reverse_order = (*s == SortOrder::Asc);
     } else if (arg == "--") {
       for (size_t j = i + 1; j < args.size(); ++j) {
         positional_args.push_back(args[j]);
       }
       break;
     } else if (arg.starts_with('-')) {
-      if (parse_int64(arg).has_value()) {
+      if (parse_int64_local(arg).has_value()) {
         positional_args.push_back(args[i]);
       } else {
         return std::unexpected("Unknown option: " + args[i]);
@@ -149,9 +205,21 @@ bool ListOptions::matches_filter_multi(
 }
 
 bool ListOptions::matches_since(int64_t timestamp) const {
-  if (since_timestamp <= 0)
+  if (since_timestamp <= 0) {
     return true;
+  }
   return timestamp >= since_timestamp;
+}
+
+bool ListOptions::matches_until(int64_t timestamp) const {
+  if (until_timestamp <= 0) {
+    return true;
+  }
+  return timestamp <= until_timestamp;
+}
+
+bool ListOptions::matches_time_range(int64_t timestamp) const {
+  return matches_since(timestamp) && matches_until(timestamp);
 }
 
 } // namespace grm

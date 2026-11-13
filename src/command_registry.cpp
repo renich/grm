@@ -9,9 +9,265 @@
 
 namespace grm {
 
+namespace {
+
+[[nodiscard]] const std::vector<OptionSpec> &global_option_specs() {
+  static const std::vector<OptionSpec> opts = {
+      {"-h", "--help", "", "Show summary help screen", {}},
+      {
+          "-H",
+          "--help=all",
+          "",
+          "Show exhaustive help for all commands and subcommands",
+          {},
+      },
+      {"-V", "--version", "", "Display version and build environment info", {}},
+      {"-v", "--verbose", "", "Enable verbose TDLib state output", {}},
+      {"-d", "--debug", "", "Enable debug tracing", {}},
+      {"-q", "--quiet", "", "Suppress non-error informational messages", {}},
+      {"-c", "--config", "<file>", "Path to custom configuration file", {}},
+      {"", "--profile", "<name>", "Active profile name (default: default)", {}},
+      {
+          "-T",
+          "--test-dc",
+          "",
+          "Connect to Telegram Test Data Center environment",
+          {},
+      },
+      {
+          "",
+          "--dry-run",
+          "",
+          "Preview mutating operations without sending to Telegram",
+          {},
+      },
+      {
+          "-F",
+          "--format",
+          "<fmt>",
+          "Output format: human, markdown, json, jsonl, plain, csv (default: "
+          "auto)",
+          {"human", "markdown", "json", "jsonl", "plain", "csv"},
+      },
+      {
+          "-p, -P",
+          "--pretty",
+          "",
+          "Pretty-print JSON output formatting (with -F json)",
+          {},
+      },
+      {
+          "",
+          "--fields",
+          "<csv>",
+          "Comma-separated field projection for structured/table output",
+          {},
+      },
+      {
+          "-N",
+          "--name-format",
+          "<fmt>",
+          "Sender name format: full, username",
+          {"full", "username"},
+      },
+      {
+          "-u",
+          "--username",
+          "",
+          "Display sender @username instead of full name",
+          {},
+      },
+      {"", "--full-name", "", "Display sender full name", {}},
+      {
+          "",
+          "--color",
+          "<mode>",
+          "Set ANSI color mode: auto, always, never (or --no-color)",
+          {"auto", "always", "never"},
+      },
+  };
+  return opts;
+}
+
+[[nodiscard]] std::string escape_sq_zsh(std::string_view input) {
+  std::string out;
+  out.reserve(input.size());
+  for (const char ch : input) {
+    if (ch == '\'') {
+      out += "'\\''";
+    } else if (ch == '[' || ch == ']') {
+      out += '\\';
+      out += ch;
+    } else {
+      out += ch;
+    }
+  }
+  return out;
+}
+
+[[nodiscard]] std::string escape_sq_fish(std::string_view input) {
+  std::string out;
+  out.reserve(input.size());
+  for (const char ch : input) {
+    if (ch == '\'') {
+      out += "\\'";
+    } else {
+      out += ch;
+    }
+  }
+  return out;
+}
+
+[[nodiscard]] std::string join_flag_words(const std::vector<OptionSpec> &opts) {
+  std::string out = "-h --help";
+  for (const auto &opt : opts) {
+    if (opt.short_flag != "-h" && !opt.short_flag.empty()) {
+      for (size_t pos = 0; pos < opt.short_flag.size();) {
+        while (pos < opt.short_flag.size() &&
+               (opt.short_flag[pos] == ' ' || opt.short_flag[pos] == ',')) {
+          ++pos;
+        }
+        const size_t end = opt.short_flag.find_first_of(" ,", pos);
+        const auto tok = opt.short_flag.substr(pos, end - pos);
+        if (!tok.empty()) {
+          out += ' ';
+          out += tok;
+        }
+        if (end == std::string::npos) {
+          break;
+        }
+        pos = end;
+      }
+    }
+    if (opt.long_flag != "--help" && !opt.long_flag.empty()) {
+      out += ' ';
+      out += opt.long_flag;
+    }
+  }
+  return out;
+}
+
+void write_zsh_option_specs(std::ostream &out,
+                            const std::vector<OptionSpec> &opts,
+                            const std::string &indent, bool trailing_bs) {
+  for (size_t i = 0; i < opts.size(); ++i) {
+    const auto &opt = opts[i];
+    std::vector<std::string> flags;
+    if (!opt.short_flag.empty()) {
+      for (size_t pos = 0; pos < opt.short_flag.size();) {
+        while (pos < opt.short_flag.size() &&
+               (opt.short_flag[pos] == ' ' || opt.short_flag[pos] == ',')) {
+          ++pos;
+        }
+        const size_t end = opt.short_flag.find_first_of(" ,", pos);
+        if (pos < opt.short_flag.size()) {
+          flags.push_back(opt.short_flag.substr(pos, end - pos));
+        }
+        if (end == std::string::npos) {
+          break;
+        }
+        pos = end;
+      }
+    }
+    if (!opt.long_flag.empty()) {
+      flags.push_back(opt.long_flag);
+    }
+    if (flags.empty()) {
+      continue;
+    }
+
+    out << indent;
+    if (flags.size() == 1) {
+      out << '\'' << flags[0] << '[' << escape_sq_zsh(opt.description) << ']';
+    } else {
+      out << "'(";
+      for (size_t f = 0; f < flags.size(); ++f) {
+        if (f > 0) {
+          out << ' ';
+        }
+        out << flags[f];
+      }
+      out << ")'{";
+      for (size_t f = 0; f < flags.size(); ++f) {
+        if (f > 0) {
+          out << ',';
+        }
+        out << flags[f];
+      }
+      out << "}'[" << escape_sq_zsh(opt.description) << ']';
+    }
+
+    if (!opt.value_hint.empty()) {
+      std::string hint = opt.value_hint;
+      std::ranges::replace_if(
+          hint, [](char c) { return c == '<' || c == '>' || c == '|'; }, ' ');
+      if (!opt.choices.empty()) {
+        out << ":value:(";
+        for (size_t c = 0; c < opt.choices.size(); ++c) {
+          if (c > 0) {
+            out << ' ';
+          }
+          out << opt.choices[c];
+        }
+        out << ")";
+      } else if (hint.contains("file") || hint.contains("path")) {
+        out << ":file:_files";
+      } else {
+        out << ":value:";
+      }
+    }
+    out << '\'';
+    if (trailing_bs || i + 1 < opts.size()) {
+      out << " \\";
+    }
+    out << '\n';
+  }
+}
+
+void write_fish_option_specs(std::ostream &out, std::string_view cond,
+                             const std::vector<OptionSpec> &opts) {
+  for (const auto &opt : opts) {
+    out << "complete -c grm -n '" << cond << '\'';
+    if (!opt.short_flag.empty()) {
+      const size_t first_flag = opt.short_flag.find('-');
+      if (first_flag != std::string::npos &&
+          first_flag + 1 < opt.short_flag.size()) {
+        const size_t end = opt.short_flag.find_first_of(" ,", first_flag);
+        const auto sflag =
+            opt.short_flag.substr(first_flag + 1, end - first_flag - 1);
+        if (sflag.size() == 1) {
+          out << " -s " << sflag;
+        }
+      }
+    }
+    if (!opt.long_flag.empty() && opt.long_flag.starts_with("--") &&
+        !opt.long_flag.contains('=')) {
+      out << " -l " << opt.long_flag.substr(2);
+    }
+    if (!opt.choices.empty()) {
+      out << " -x -a '";
+      for (size_t i = 0; i < opt.choices.size(); ++i) {
+        if (i > 0) {
+          out << ' ';
+        }
+        out << opt.choices[i];
+      }
+      out << '\'';
+    } else if (!opt.value_hint.empty()) {
+      out << " -r";
+    }
+    out << " -d '" << escape_sq_fish(opt.description) << "'\n";
+  }
+}
+
+} // namespace
+
 CommandRegistry::CommandRegistry() {
+  commands_.push_back(get_auth_spec());
   commands_.push_back(get_login_spec());
   commands_.push_back(get_logout_spec());
+  commands_.push_back(get_config_spec());
+  commands_.push_back(get_doctor_spec());
   commands_.push_back(get_chat_spec());
   commands_.push_back(get_msg_spec());
   commands_.push_back(get_topic_spec());
@@ -32,27 +288,22 @@ std::string CommandRegistry::render_global_help() const {
   std::stringstream ss;
   ss << "grm: Telegram CLI client " << BANNER_VERSION << "\n\n"
      << "Usage: grm [OPTION]... [COMMAND] [ARGS]...\n\n"
-     << "Global Options:\n"
-     << "  -h, --help            Show summary help screen\n"
-     << "  -H, --help=all        Show exhaustive help for all commands and "
-        "subcommands\n"
-     << "  -V, --version         Display version and build environment info\n"
-     << "  -v, --verbose         Enable verbose TDLib state output\n"
-     << "  -d, --debug           Enable debug tracing\n"
-     << "  -q, --quiet           Suppress non-error informational messages\n"
-     << "  -c, --config <file>   Path to custom configuration file\n"
-     << "  -T, --test-dc         Connect to Telegram Test Data Center "
-        "environment\n"
-     << "  -F, --format <fmt>    Output format: human, markdown, json, jsonl, "
-        "plain (default: auto)\n"
-     << "  -p, -P, --pretty      Pretty-print JSON output\n"
-     << "  -N, --name-format <f> Sender name format: full, username\n"
-     << "  -u, --username        Display sender @username instead of full "
-        "name\n"
-     << "      --full-name       Display sender full name\n"
-     << "      --color <mode>    Set ANSI color mode: auto, always, never (or "
-        "--no-color)\n\n"
-     << "Commands:\n";
+     << "Global Options:\n";
+  for (const auto &opt : global_option_specs()) {
+    std::string flags;
+    if (!opt.short_flag.empty() && !opt.long_flag.empty()) {
+      flags = std::format("{}, {}", opt.short_flag, opt.long_flag);
+    } else if (!opt.short_flag.empty()) {
+      flags = opt.short_flag;
+    } else {
+      flags = "    " + opt.long_flag;
+    }
+    if (!opt.value_hint.empty()) {
+      flags += " " + opt.value_hint;
+    }
+    ss << std::format("  {:<25} {}\n", flags, opt.description);
+  }
+  ss << "\nCommands:\n";
 
   for (const auto &cmd : commands_) {
     ss << std::format("  {:<21} {}\n", cmd.name, cmd.description);
@@ -304,68 +555,7 @@ std::string CommandRegistry::render_global_help_json(bool pretty) const {
                              VERSION.data(), static_cast<int>(VERSION.size())));
 
   json_object *global_opts_arr = json_object_new_array();
-  const std::vector<OptionSpec> global_opts = {
-      {"-h", "--help", "", "Show summary help screen", {}},
-      {
-          "-H",
-          "--help=all",
-          "",
-          "Show exhaustive help for all commands and subcommands",
-          {},
-      },
-      {"-V", "--version", "", "Display version and build environment info", {}},
-      {"-v", "--verbose", "", "Enable verbose TDLib state output", {}},
-      {"-d", "--debug", "", "Enable debug tracing", {}},
-      {"-q", "--quiet", "", "Suppress non-error informational messages", {}},
-      {"-c", "--config", "<file>", "Path to custom configuration file", {}},
-      {
-          "-T",
-          "--test-dc",
-          "",
-          "Connect to Telegram Test Data Center environment",
-          {},
-      },
-      {
-          "-F",
-          "--format",
-          "<fmt>",
-          "Output format: human, markdown, json, jsonl, plain (default: auto)",
-          {"human", "markdown", "json", "jsonl", "plain"},
-      },
-      {
-          "-p, -P",
-          "--pretty",
-          "",
-          "Pretty-print JSON output formatting (with -F json)",
-          {},
-      },
-      {
-          "-N",
-          "--name-format",
-          "<fmt>",
-          "Sender name format: full, username",
-          {"full", "username"},
-      },
-      {
-          "-u",
-          "--username",
-          "",
-          "Display sender @username instead of full name",
-          {},
-      },
-      {"", "--full-name", "", "Display sender full name", {}},
-      {
-          "",
-          "--color",
-          "<mode>",
-          "Set ANSI color mode: auto, always, never (or --no-color)",
-          {
-              "auto",
-              "always",
-              "never",
-          },
-      },
-  };
+  const auto &global_opts = global_option_specs();
 
   for (const auto &opt : global_opts) {
     json_object *o = json_object_new_object();
@@ -542,68 +732,7 @@ std::string CommandRegistry::render_all_help_json(bool pretty) const {
                              VERSION.data(), static_cast<int>(VERSION.size())));
 
   json_object *global_opts_arr = json_object_new_array();
-  const std::vector<OptionSpec> global_opts = {
-      {"-h", "--help", "", "Show summary help screen", {}},
-      {
-          "-H",
-          "--help=all",
-          "",
-          "Show exhaustive help for all commands and subcommands",
-          {},
-      },
-      {"-V", "--version", "", "Display version and build environment info", {}},
-      {"-v", "--verbose", "", "Enable verbose TDLib state output", {}},
-      {"-d", "--debug", "", "Enable debug tracing", {}},
-      {"-q", "--quiet", "", "Suppress non-error informational messages", {}},
-      {"-c", "--config", "<file>", "Path to custom configuration file", {}},
-      {
-          "-T",
-          "--test-dc",
-          "",
-          "Connect to Telegram Test Data Center environment",
-          {},
-      },
-      {
-          "-F",
-          "--format",
-          "<fmt>",
-          "Output format: human, markdown, json, jsonl, plain (default: auto)",
-          {"human", "markdown", "json", "jsonl", "plain"},
-      },
-      {
-          "-p, -P",
-          "--pretty",
-          "",
-          "Pretty-print JSON output formatting (with -F json)",
-          {},
-      },
-      {
-          "-N",
-          "--name-format",
-          "<fmt>",
-          "Sender name format: full, username",
-          {"full", "username"},
-      },
-      {
-          "-u",
-          "--username",
-          "",
-          "Display sender @username instead of full name",
-          {},
-      },
-      {"", "--full-name", "", "Display sender full name", {}},
-      {
-          "",
-          "--color",
-          "<mode>",
-          "Set ANSI color mode: auto, always, never (or --no-color)",
-          {
-              "auto",
-              "always",
-              "never",
-          },
-      },
-  };
+  const auto &global_opts = global_option_specs();
 
   for (const auto &opt : global_opts) {
     json_object *o = json_object_new_object();
@@ -673,7 +802,6 @@ std::string CommandRegistry::render_all_help_json(bool pretty) const {
 }
 
 std::string CommandRegistry::render_completion(const std::string &shell) const {
-
   if (shell == "bash") {
     std::stringstream ss;
     ss << "#!/usr/bin/bash\n"
@@ -683,9 +811,8 @@ std::string CommandRegistry::render_completion(const std::string &shell) const {
        << "  local cur prev words cword\n"
        << "  _init_completion || return\n\n";
 
-    std::string global_opts =
-        "-h --help --help=all -V --version -v --verbose -d --debug -q --quiet "
-        "-c --config -T --test-dc -F --format --color --no-color";
+    std::string global_opts = join_flag_words(global_option_specs());
+    global_opts += " --no-color";
 
     std::string cmd_list_str;
     for (size_t i = 0; i < commands_.size(); ++i) {
@@ -698,7 +825,24 @@ std::string CommandRegistry::render_completion(const std::string &shell) const {
     ss << "  local global_opts=\"" << global_opts << "\"\n";
     ss << "  local commands=\"" << cmd_list_str << "\"\n\n";
 
-    ss << R"(  if [[ ${cword} -eq 1 ]]; then
+    ss << R"(  local cmd_idx=0
+  local i=1
+  while [[ ${i} -lt ${cword} ]]; do
+    case "${words[i]}" in
+      -c|--config|--profile|-F|--format|--fields|-N|--name-format|--color)
+        ((i+=2))
+        ;;
+      -*)
+        ((i++))
+        ;;
+      *)
+        cmd_idx=${i}
+        break
+        ;;
+    esac
+  done
+
+  if [[ ${cmd_idx} -eq 0 ]]; then
     if [[ "${cur}" == -* ]]; then
       COMPREPLY=($(compgen -W "${global_opts}" -- "${cur}"))
     else
@@ -707,7 +851,8 @@ std::string CommandRegistry::render_completion(const std::string &shell) const {
     return 0
   fi
 
-  local command="${words[1]}"
+  local command="${words[cmd_idx]}"
+  local sub_idx=$((cmd_idx + 1))
 
   case "${command}" in
 )";
@@ -717,21 +862,9 @@ std::string CommandRegistry::render_completion(const std::string &shell) const {
       if (!cmd.subcommands.empty()) {
         if (cmd.subcommands.size() == 1 &&
             cmd.subcommands[0].name == cmd.name) {
-          std::string flags = "-h --help";
-          for (const auto &opt : cmd.subcommands[0].options) {
-            if (opt.short_flag != "-h" && opt.long_flag != "--help") {
-              if (!opt.short_flag.empty()) {
-                flags += " " + opt.short_flag;
-              }
-              if (!opt.long_flag.empty()) {
-                flags += " " + opt.long_flag;
-              }
-            }
-          }
-          ss << "      if [[ ${cword} -ge 2 ]]; then\n";
-          ss << "        COMPREPLY=($(compgen -W \"" << flags
+          const std::string flags = join_flag_words(cmd.subcommands[0].options);
+          ss << "      COMPREPLY=($(compgen -W \"" << flags
              << "\" -- \"${cur}\"))\n";
-          ss << "      fi\n";
         } else {
           std::string sub_names;
           for (size_t j = 0; j < cmd.subcommands.size(); ++j) {
@@ -740,7 +873,7 @@ std::string CommandRegistry::render_completion(const std::string &shell) const {
             }
             sub_names += cmd.subcommands[j].name;
           }
-          ss << "      if [[ ${cword} -eq 2 ]]; then\n";
+          ss << "      if [[ ${cword} -eq ${sub_idx} ]]; then\n";
           ss << "        if [[ \"${cur}\" == -* ]]; then\n";
           ss << "          COMPREPLY=($(compgen -W \"-h --help\" -- "
                 "\"${cur}\"))\n";
@@ -750,18 +883,8 @@ std::string CommandRegistry::render_completion(const std::string &shell) const {
           ss << "        fi\n";
 
           for (const auto &sub : cmd.subcommands) {
-            std::string flags = "-h --help";
-            for (const auto &opt : sub.options) {
-              if (opt.short_flag != "-h" && opt.long_flag != "--help") {
-                if (!opt.short_flag.empty()) {
-                  flags += " " + opt.short_flag;
-                }
-                if (!opt.long_flag.empty()) {
-                  flags += " " + opt.long_flag;
-                }
-              }
-            }
-            ss << R"(      elif [[ "${words[2]}" == ")" << sub.name
+            const std::string flags = join_flag_words(sub.options);
+            ss << R"(      elif [[ "${words[sub_idx]}" == ")" << sub.name
                << R"(" ]]; then)" << "\n";
             ss << "        COMPREPLY=($(compgen -W \"" << flags
                << "\" -- \"${cur}\"))\n";
@@ -792,40 +915,22 @@ complete -F _grm_completions grm
        << "# Zsh completion script for grm (Group & Telegram Manager CLI)\n"
        << "# Generated dynamically by introspection of CommandRegistry\n\n"
        << "_grm() {\n"
+       << "  local context state state_descr line\n"
+       << "  typeset -A opt_args\n\n"
        << "  local -a commands\n"
        << "  commands=(\n";
 
     for (const auto &cmd : commands_) {
-      std::string desc = cmd.description;
-      size_t pos = 0;
-      while ((pos = desc.find('\'', pos)) != std::string::npos) {
-        desc.replace(pos, 1, "'\\''");
-        pos += 4;
-      }
-      ss << "    '" << cmd.name << ":" << desc << "'\n";
+      ss << "    '" << cmd.name << ":" << escape_sq_zsh(cmd.description)
+         << "'\n";
     }
 
-    ss << R"(  )
-
-  _arguments -s \
-    '(-h --help)'{-h,--help}'[Show help screen]' \
-    '--help=all[Show exhaustive master help]' \
-    '(-V --version)'{-V,--version}'[Display version information]' \
-    '(-v --verbose)'{-v,--verbose}'[Enable verbose TDLib log output]' \
-    '(-d --debug)'{-d,--debug}'[Enable debug tracing]' \
-    '(-q --quiet)'{-q,--quiet}'[Suppress non-error messages]' \
-    '(-c --config)'{-c,--config}'[Custom config file path]:file:_files' \
-    '(-T --test-dc)'{-T,--test-dc}'[Connect to Test DC]' \
-    '(-F --format)'{-F,--format}'[Output format]:format:(human markdown json jsonl plain)' \
-    '(-p -P --pretty)'{-p,-P,--pretty}'[Pretty-print JSON output]' \
-    '(-N --name-format)'{-N,--name-format}'[Sender name format]:format:(full username)' \
-    '(-u --username)'{-u,--username}'[Show sender @username]' \
-    '--full-name[Show sender full name]' \
-    '--color[Color mode]:mode:(auto always never)' \
-    '1: :->command' \
-    '*:: :->args'
-
-  case $state in
+    ss << "  )\n\n  _arguments -s \\\n";
+    write_zsh_option_specs(ss, global_option_specs(), "    ", true);
+    ss << "    '--no-color[Disable ANSI colors]' \\\n"
+       << "    '1: :->command' \\\n"
+       << "    '*:: :->args'\n\n"
+       << R"(  case $state in
     command)
       _describe -t commands 'grm command' commands
       ;;
@@ -836,7 +941,13 @@ complete -F _grm_completions grm
     for (const auto &cmd : commands_) {
       const bool is_single_cmd =
           (cmd.subcommands.size() == 1 && cmd.subcommands[0].name == cmd.name);
-      if (!cmd.subcommands.empty() && !is_single_cmd) {
+      if (is_single_cmd) {
+        ss << "        " << cmd.name << ")\n";
+        ss << "          _arguments -s \\\n";
+        write_zsh_option_specs(ss, cmd.subcommands[0].options, "            ",
+                               false);
+        ss << "          ;;\n";
+      } else if (!cmd.subcommands.empty()) {
         std::string sub_list;
         for (size_t j = 0; j < cmd.subcommands.size(); ++j) {
           if (j > 0) {
@@ -845,7 +956,18 @@ complete -F _grm_completions grm
           sub_list += cmd.subcommands[j].name;
         }
         ss << "        " << cmd.name << ")\n";
-        ss << "          _arguments '1:subcommand:(" << sub_list << ")'\n";
+        ss << "          if (( CURRENT == 2 )); then\n";
+        ss << "            _arguments '1:subcommand:(" << sub_list << ")'\n";
+        ss << "          else\n";
+        ss << "            case $words[2] in\n";
+        for (const auto &sub : cmd.subcommands) {
+          ss << "              " << sub.name << ")\n";
+          ss << "                _arguments -s \\\n";
+          write_zsh_option_specs(ss, sub.options, "                  ", false);
+          ss << "                ;;\n";
+        }
+        ss << "            esac\n";
+        ss << "          fi\n";
         ss << "          ;;\n";
       }
     }
@@ -861,33 +983,88 @@ _grm "$@"
   }
 
   if (shell == "fish") {
-    auto escape_fish_sq = [](std::string_view input) {
-      std::string out;
-      out.reserve(input.size());
-      for (char ch : input) {
-        if (ch == '\'') {
-          out += "\\'";
-        } else {
-          out += ch;
-        }
-      }
-      return out;
-    };
-
     std::stringstream ss;
     ss << "# Fish completion script for grm\n"
-       << "# Generated dynamically by introspection of CommandRegistry\n";
+       << "# Generated dynamically by introspection of CommandRegistry\n\n"
+       << R"fish(function __grm_cmd
+  set -l tokens (commandline -opc)
+  set -l skip 0
+  for tok in $tokens[2..]
+    if test $skip -eq 1
+      set skip 0
+      continue
+    end
+    switch $tok
+      case -c --config --profile -F --format --fields -N --name-format --color
+        set skip 1
+      case '-*'
+        continue
+      case '*'
+        echo $tok
+        return 0
+    end
+  end
+  return 1
+end
+
+function __grm_in_cmd -a target
+  set -l cmd (__grm_cmd)
+  test "$cmd" = "$target"
+end
+
+function __grm_subcmd
+  set -l tokens (commandline -opc)
+  set -l skip 0
+  set -l seen_cmd 0
+  for tok in $tokens[2..]
+    if test $skip -eq 1
+      set skip 0
+      continue
+    end
+    switch $tok
+      case -c --config --profile -F --format --fields -N --name-format --color
+        set skip 1
+      case '-*'
+        continue
+      case '*'
+        if test $seen_cmd -eq 0
+          set seen_cmd 1
+        else
+          echo $tok
+          return 0
+        end
+    end
+  end
+  return 1
+end
+
+function __grm_in_subcmd -a cmd sub
+  test "(__grm_cmd)" = "$cmd"; and test "(__grm_subcmd)" = "$sub"
+end
+
+)fish";
+
+    write_fish_option_specs(ss, "not __grm_cmd >/dev/null",
+                            global_option_specs());
+    ss << "complete -c grm -n 'not __grm_cmd >/dev/null' -l no-color -d "
+          "'Disable ANSI color output'\n";
 
     for (const auto &cmd : commands_) {
-      ss << "complete -c grm -f -n '__fish_use_subcommand' -a '" << cmd.name
-         << "' -d '" << escape_fish_sq(cmd.description) << "'\n";
-      if (cmd.subcommands.size() == 1 && cmd.subcommands[0].name == cmd.name) {
+      ss << "complete -c grm -f -n 'not __grm_cmd >/dev/null' -a '" << cmd.name
+         << "' -d '" << escape_sq_fish(cmd.description) << "'\n";
+      const bool is_single_cmd =
+          (cmd.subcommands.size() == 1 && cmd.subcommands[0].name == cmd.name);
+      if (is_single_cmd) {
+        write_fish_option_specs(ss, "__grm_in_cmd " + cmd.name,
+                                cmd.subcommands[0].options);
         continue;
       }
       for (const auto &sub : cmd.subcommands) {
-        ss << "complete -c grm -f -n '__fish_seen_subcommand_from " << cmd.name
-           << "' -a '" << sub.name << "' -d '"
-           << escape_fish_sq(sub.description) << "'\n";
+        ss << "complete -c grm -f -n '__grm_in_cmd " << cmd.name
+           << "; and not __grm_subcmd >/dev/null' -a '" << sub.name << "' -d '"
+           << escape_sq_fish(sub.description) << "'\n";
+        write_fish_option_specs(
+            ss, "__grm_in_subcmd " + cmd.name + " " + sub.name, sub.options);
       }
     }
     return ss.str();

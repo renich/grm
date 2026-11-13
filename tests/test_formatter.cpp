@@ -191,6 +191,50 @@ int main() {
     TEST_ASSERT(!color_out.str().contains(": Line1"));
   }
 
+  // Test 7: CSV escaping, --fields projection, --pretty toggle, and
+  // print_mutation_result
+  {
+    TEST_ASSERT(grm::fmt::escape_csv_cell("plain") == "plain");
+    TEST_ASSERT(grm::fmt::escape_csv_cell("a,b\"c") == "\"a,b\"\"c\"");
+
+    std::vector<grm::fmt::ChatItem> chats = {
+        {-1001, "chatTypeSupergroup", "Team, \"Alpha\"", 3, 1700000000},
+    };
+    std::ostringstream csv_out;
+    grm::fmt::Formatter::print_chats(chats, grm::fmt::OutputFormat::Csv,
+                                     grm::fmt::ColorMode::Never, csv_out, false,
+                                     false, {"id", "title", "unread_count"});
+    TEST_ASSERT(csv_out.str() ==
+                "id,title,unread_count\n-1001,\"Team, \"\"Alpha\"\"\",3\n");
+
+    std::ostringstream compact_json;
+    grm::fmt::Formatter::print_chats(chats, grm::fmt::OutputFormat::Json,
+                                     grm::fmt::ColorMode::Never, compact_json,
+                                     false, false, {"id", "title"});
+    TEST_ASSERT(!compact_json.str().contains("\n  \"status\""));
+    TEST_ASSERT(compact_json.str().contains(
+        R"({"id":-1001,"title":"Team, \"Alpha\""})"));
+
+    std::ostringstream pretty_json;
+    grm::fmt::Formatter::print_chats(chats, grm::fmt::OutputFormat::Json,
+                                     grm::fmt::ColorMode::Never, pretty_json,
+                                     false, true, {"id", "title"});
+    TEST_ASSERT(pretty_json.str().contains("{\n  \"status\": \"success\""));
+
+    grm::fmt::MutationResult mut;
+    mut.status = "dry_run";
+    mut.action = "msg.send";
+    mut.dry_run = true;
+    mut.message = "Would send message";
+    mut.details = {{"chat_id", "-1001", true}};
+    std::ostringstream mut_out;
+    grm::fmt::Formatter::print_mutation_result(
+        mut, grm::fmt::OutputFormat::JsonL, grm::fmt::ColorMode::Never,
+        mut_out);
+    TEST_ASSERT(mut_out.str().contains(R"("dry_run":true)"));
+    TEST_ASSERT(mut_out.str().contains(R"("chat_id":-1001)"));
+  }
+
   std::cout << "test_formatter passed successfully!\n";
   return 0;
 }

@@ -1,3 +1,4 @@
+#include "grm/app.hpp"
 #include "grm/config.hpp"
 #include <cstdlib>
 #include <filesystem>
@@ -149,6 +150,140 @@ void test_config_env_overrides() {
   std::cout << "[PASS] test_config_env_overrides\n";
 }
 
+void test_config_profiles_and_validation() {
+  TEST_ASSERT(grm::Config::validate_profile_name("default").has_value());
+  TEST_ASSERT(grm::Config::validate_profile_name("work-1_prod").has_value());
+  TEST_ASSERT(!grm::Config::validate_profile_name("").has_value());
+  TEST_ASSERT(!grm::Config::validate_profile_name(".").has_value());
+  TEST_ASSERT(!grm::Config::validate_profile_name("..").has_value());
+  TEST_ASSERT(!grm::Config::validate_profile_name(".hidden").has_value());
+  TEST_ASSERT(!grm::Config::validate_profile_name("foo/bar").has_value());
+  TEST_ASSERT(!grm::Config::validate_profile_name("bad name").has_value());
+
+  const auto temp_dir =
+      std::filesystem::temp_directory_path() / "grm_test_profiles";
+  std::filesystem::remove_all(temp_dir);
+  std::filesystem::create_directories(temp_dir);
+
+  const char *orig_xdg_cfg = std::getenv("XDG_CONFIG_HOME");
+  const char *orig_xdg_data = std::getenv("XDG_DATA_HOME");
+  std::string saved_cfg = orig_xdg_cfg != nullptr ? orig_xdg_cfg : "";
+  std::string saved_data = orig_xdg_data != nullptr ? orig_xdg_data : "";
+
+  setenv("XDG_CONFIG_HOME", (temp_dir / "cfg").c_str(), 1);
+  setenv("XDG_DATA_HOME", (temp_dir / "data").c_str(), 1);
+  setenv("GRM_PROFILE", "work", 1);
+
+  auto cfg_env = grm::Config::load();
+  TEST_ASSERT(cfg_env.has_value());
+  TEST_ASSERT(cfg_env->profile == "work");
+  TEST_ASSERT(cfg_env->db_dir ==
+              temp_dir / "data" / "grm" / "profiles" / "work");
+  TEST_ASSERT(!cfg_env->db_dir.string().contains("tdlib_db"));
+
+  // CLI override wins over GRM_PROFILE
+  auto cfg_cli = grm::Config::load({}, "staging");
+  TEST_ASSERT(cfg_cli.has_value());
+  TEST_ASSERT(cfg_cli->profile == "staging");
+  TEST_ASSERT(cfg_cli->db_dir ==
+              temp_dir / "data" / "grm" / "profiles" / "staging");
+
+  // Invalid profile override fails cleanly
+  auto cfg_bad = grm::Config::load({}, "../escape");
+  TEST_ASSERT(!cfg_bad.has_value());
+
+  unsetenv("GRM_PROFILE");
+  if (orig_xdg_cfg != nullptr) {
+    setenv("XDG_CONFIG_HOME", saved_cfg.c_str(), 1);
+  } else {
+    unsetenv("XDG_CONFIG_HOME");
+  }
+  if (orig_xdg_data != nullptr) {
+    setenv("XDG_DATA_HOME", saved_data.c_str(), 1);
+  } else {
+    unsetenv("XDG_DATA_HOME");
+  }
+
+  std::filesystem::remove_all(temp_dir);
+  std::cout << "[PASS] test_config_profiles_and_validation\n";
+}
+
+void test_config_cmd_and_doctor() {
+  const auto temp_dir =
+      std::filesystem::temp_directory_path() / "grm_test_cmd_config";
+  std::filesystem::remove_all(temp_dir);
+  std::filesystem::create_directories(temp_dir);
+
+  grm::Config cfg;
+  cfg.profile = "ci";
+  cfg.config_dir = temp_dir / "cfg";
+  cfg.config_path = cfg.config_dir / "config.json";
+  cfg.db_dir = temp_dir / "data" / "profiles" / "ci";
+  std::filesystem::create_directories(cfg.db_dir);
+
+  // Dry-run config init must NOT write config.json
+  {
+    grm::CliOptions dry_opts;
+    dry_opts.dry_run = true;
+    dry_opts.format = grm::fmt::OutputFormat::Json;
+    grm::App app(cfg, dry_opts);
+    auto r = app.run(
+        {"config", "init", "--api-id", "12345", "--api-hash", "secret123"});
+    TEST_ASSERT(r.has_value() && *r == 0);
+    TEST_ASSERT(!std::filesystem::exists(cfg.config_path));
+  }
+
+  // Real config init writes 0600 JSON, config set updates key, config path/get
+  {
+    grm::CliOptions opts;
+    opts.format = grm::fmt::OutputFormat::Json;
+    grm::App app(cfg, opts);
+    auto r_init = app.run(
+        {"config", "init", "--api-id", "12345", "--api-hash", "secret123"});
+    TEST_ASSERT(r_init.has_value() && *r_init == 0);
+    TEST_ASSERT(std::filesystem::exists(cfg.config_path));
+
+    const auto perms = std::filesystem::status(cfg.config_path).permissions();
+    TEST_ASSERT((perms & (std::filesystem::perms::group_all |
+                          std::filesystem::perms::others_all)) ==
+                std::filesystem::perms::none);
+
+    auto r_set = app.run({"config", "set", "format", "csv"});
+    TEST_ASSERT(r_set.has_value() && *r_set == 0);
+
+    auto reloaded = grm::Config::load(cfg.config_path, "ci");
+    TEST_ASSERT(reloaded.has_value());
+    TEST_ASSERT(reloaded->api_id == 12345);
+    TEST_ASSERT(reloaded->api_hash == "secret123");
+    TEST_ASSERT(reloaded->default_format == grm::fmt::OutputFormat::Csv);
+
+    auto r_path = app.run({"config", "path"});
+    TEST_ASSERT(r_path.has_value() && *r_path == 0);
+
+    auto r_get = app.run({"config", "get", "profile"});
+    TEST_ASSERT(r_get.has_value() && *r_get == 0);
+  }
+
+  // Doctor with valid config + TDLib 1.8.70
+  {
+    cfg.api_id = 12345;
+    cfg.api_hash = "secret123";
+    grm::CliOptions opts;
+    opts.format = grm::fmt::OutputFormat::Json;
+    grm::App app(cfg, opts);
+    std::ostringstream oss;
+    auto *old_buf = std::cout.rdbuf(oss.rdbuf());
+    auto r_doc = app.run({"doctor"});
+    std::cout.rdbuf(old_buf);
+    TEST_ASSERT(r_doc.has_value() && *r_doc == 0);
+    TEST_ASSERT(oss.str().contains("\"tdlib_version\":\"1.8.70\""));
+    TEST_ASSERT(oss.str().contains("\"status\":\"healthy\""));
+  }
+
+  std::filesystem::remove_all(temp_dir);
+  std::cout << "[PASS] test_config_cmd_and_doctor\n";
+}
+
 int main() {
   std::cout << "Running Config unit tests...\n";
   test_config_missing_custom_file();
@@ -156,6 +291,8 @@ int main() {
   test_config_empty_xdg();
   test_config_custom_file();
   test_config_env_overrides();
+  test_config_profiles_and_validation();
+  test_config_cmd_and_doctor();
   std::cout << "All Config tests passed successfully.\n";
   return 0;
 }

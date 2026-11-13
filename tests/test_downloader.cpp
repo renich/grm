@@ -35,11 +35,25 @@ void test_file_type_filtering() {
         "Photo match");
   check(grm::Downloader::matches_file_type("messageVideo", "video"),
         "Video match");
+  check(grm::Downloader::matches_file_type("messageAudio", "audio"),
+        "Audio match");
+  check(grm::Downloader::matches_file_type("messageVoiceNote", "voice"),
+        "Voice match");
+  check(grm::Downloader::matches_file_type("messageAnimation", "animation"),
+        "Animation match");
+  check(grm::Downloader::matches_file_type("messageSticker", "sticker"),
+        "Sticker match");
+  check(grm::Downloader::matches_file_type("messageVideoNote", "video_note"),
+        "Video note match");
   check(grm::Downloader::matches_file_type("messageDocument", "doc"),
         "Doc match");
+  check(grm::Downloader::matches_file_type("messageDocument", "document"),
+        "Document alias match");
   check(grm::Downloader::matches_file_type("messagePhoto", "all"), "All match");
   check(!grm::Downloader::matches_file_type("messagePhoto", "video"),
         "Mismatch check");
+  check(!grm::Downloader::matches_file_type("messageSticker", "photo"),
+        "Sticker/photo mismatch check");
   std::cout << "[PASS] test_file_type_filtering\n";
 }
 

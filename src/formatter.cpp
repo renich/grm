@@ -1,14 +1,14 @@
 #include "grm/formatter.hpp"
 #include "grm/json_utils.hpp"
-#include "grm/logger.hpp"
 
+#include <algorithm>
 #include <chrono>
-#include <cmath>
 #include <cstdlib>
 #include <ctime>
 #include <format>
 #include <iomanip>
 #include <iostream>
+#include <ranges>
 #include <sstream>
 #include <unistd.h>
 
@@ -26,18 +26,365 @@ constexpr std::string_view COLOR_YELLOW = "\033[33m";
 constexpr std::string_view COLOR_RED = "\033[31m";
 constexpr std::string_view COLOR_GRAY = "\033[90m";
 
+struct RenderedField {
+  std::string key;
+  std::string label;
+  std::string value;
+  bool raw_json{false};
+};
+
+[[nodiscard]] std::vector<std::string_view> split_lines(std::string_view text) {
+  std::vector<std::string_view> lines;
+  size_t start = 0;
+  size_t pos = 0;
+  while ((pos = text.find('\n', start)) != std::string_view::npos) {
+    lines.push_back(text.substr(start, pos - start));
+    start = pos + 1;
+  }
+  lines.push_back(text.substr(start));
+  return lines;
+}
+
+[[nodiscard]] bool field_wanted(std::string_view key,
+                                const std::vector<std::string> &fields) {
+  return fields.empty() || std::ranges::contains(fields, key);
+}
+
+[[nodiscard]] std::vector<RenderedField>
+project_fields(const std::vector<RenderedField> &all_fields,
+               const std::vector<std::string> &requested) {
+  if (requested.empty()) {
+    return all_fields;
+  }
+  std::vector<RenderedField> selected;
+  selected.reserve(requested.size());
+  for (const auto &req : requested) {
+    auto it = std::ranges::find_if(
+        all_fields, [&](const RenderedField &f) { return f.key == req; });
+    if (it != all_fields.end()) {
+      selected.push_back(*it);
+    }
+  }
+  return selected;
+}
+
+void write_json_fields(std::ostream &out,
+                       const std::vector<RenderedField> &fields, bool pretty,
+                       size_t indent) {
+  const std::string pad(indent, ' ');
+  const std::string inner_pad(indent + 2, ' ');
+  out << '{';
+  if (pretty && !fields.empty()) {
+    out << '\n';
+  }
+  for (size_t i = 0; i < fields.size(); ++i) {
+    const auto &f = fields[i];
+    if (pretty) {
+      out << inner_pad << '"' << escape_json_string(f.key) << "\": ";
+    } else {
+      out << '"' << escape_json_string(f.key) << "\":";
+    }
+    if (f.raw_json) {
+      out << f.value;
+    } else {
+      out << '"' << escape_json_string(f.value) << '"';
+    }
+    if (i + 1 < fields.size()) {
+      out << (pretty ? ",\n" : ",");
+    } else if (pretty) {
+      out << '\n';
+    }
+  }
+  if (pretty && !fields.empty()) {
+    out << pad;
+  }
+  out << '}';
+}
+
+void write_json_envelope(std::ostream &out,
+                         const std::vector<std::vector<RenderedField>> &rows,
+                         bool pretty, bool envelope) {
+  if (envelope) {
+    if (pretty) {
+      out << "{\n  \"status\": \"success\",\n  \"count\": " << rows.size()
+          << ",\n  \"data\": [";
+      if (!rows.empty()) {
+        out << '\n';
+      }
+    } else {
+      out << R"({"status":"success","count":)" << rows.size() << R"(,"data":[)";
+    }
+  } else {
+    out << '[';
+    if (pretty && !rows.empty()) {
+      out << '\n';
+    }
+  }
+
+  const size_t item_indent = envelope ? 4 : 2;
+  const std::string item_pad = pretty ? std::string(item_indent, ' ') : "";
+  for (size_t i = 0; i < rows.size(); ++i) {
+    if (pretty) {
+      out << item_pad;
+    }
+    write_json_fields(out, rows[i], pretty, item_indent);
+    if (i + 1 < rows.size()) {
+      out << (pretty ? ",\n" : ",");
+    } else if (pretty) {
+      out << '\n';
+    }
+  }
+
+  if (envelope) {
+    if (pretty) {
+      out << (rows.empty() ? "]\n}\n" : "  ]\n}\n");
+    } else {
+      out << "]}\n";
+    }
+  } else {
+    out << "]\n";
+  }
+}
+
+void write_jsonl_rows(std::ostream &out,
+                      const std::vector<std::vector<RenderedField>> &rows) {
+  for (const auto &row : rows) {
+    write_json_fields(out, row, false, 0);
+    out << '\n';
+  }
+}
+
+void write_csv_rows(std::ostream &out,
+                    const std::vector<std::vector<RenderedField>> &rows,
+                    const std::vector<RenderedField> &schema_fields) {
+  for (size_t i = 0; i < schema_fields.size(); ++i) {
+    if (i > 0) {
+      out << ',';
+    }
+    out << escape_csv_cell(schema_fields[i].key);
+  }
+  out << '\n';
+  for (const auto &row : rows) {
+    for (size_t i = 0; i < row.size(); ++i) {
+      if (i > 0) {
+        out << ',';
+      }
+      out << escape_csv_cell(row[i].value);
+    }
+    out << '\n';
+  }
+}
+
+void write_markdown_projected(
+    std::ostream &out, const std::vector<std::vector<RenderedField>> &rows,
+    const std::vector<RenderedField> &schema_fields) {
+  out << '|';
+  for (const auto &f : schema_fields) {
+    out << ' ' << f.label << " |";
+  }
+  out << "\n|";
+  for (size_t i = 0; i < schema_fields.size(); ++i) {
+    out << " :--- |";
+  }
+  out << '\n';
+  for (const auto &row : rows) {
+    out << '|';
+    for (const auto &f : row) {
+      out << ' ' << escape_markdown_table_cell(f.value) << " |";
+    }
+    out << '\n';
+  }
+}
+
+void write_table_projected(std::ostream &out,
+                           const std::vector<std::vector<RenderedField>> &rows,
+                           const std::vector<RenderedField> &schema_fields,
+                           bool use_color) {
+  std::vector<size_t> widths(schema_fields.size(), 0);
+  for (size_t i = 0; i < schema_fields.size(); ++i) {
+    widths[i] = schema_fields[i].label.size();
+  }
+  for (const auto &row : rows) {
+    for (size_t i = 0; i < row.size() && i < widths.size(); ++i) {
+      widths[i] = std::max(widths[i], row[i].value.size());
+    }
+  }
+
+  if (use_color) {
+    out << COLOR_BOLD;
+  }
+  size_t total_width = 0;
+  for (size_t i = 0; i < schema_fields.size(); ++i) {
+    if (i > 0) {
+      out << "  ";
+      total_width += 2;
+    }
+    out << std::left << std::setw(static_cast<int>(widths[i]))
+        << schema_fields[i].label;
+    total_width += widths[i];
+  }
+  if (use_color) {
+    out << COLOR_RESET;
+  }
+  out << '\n';
+  if (use_color) {
+    out << COLOR_GRAY << std::string(total_width, '-') << COLOR_RESET << '\n';
+  } else {
+    out << std::string(total_width, '-') << '\n';
+  }
+
+  for (const auto &row : rows) {
+    for (size_t i = 0; i < row.size() && i < widths.size(); ++i) {
+      if (i > 0) {
+        out << "  ";
+      }
+      out << std::left << std::setw(static_cast<int>(widths[i]))
+          << row[i].value;
+    }
+    out << '\n';
+  }
+}
+
+[[nodiscard]] std::vector<RenderedField>
+chat_schema_fields(const ChatItem &c = {}) {
+  return {
+      {"id", "CHAT ID", std::to_string(c.id), true},
+      {"type", "TYPE", std::string(humanize_chat_type(c.type)), false},
+      {"title", "TITLE", c.title, false},
+      {"unread_count", "UNREAD", std::to_string(c.unread_count), true},
+      {
+          "last_message_date",
+          "LAST DATE",
+          std::to_string(c.last_message_date),
+          true,
+      },
+      {
+          "last_message_iso",
+          "LAST ACTIVITY",
+          format_iso8601(c.last_message_date),
+          false,
+      },
+  };
+}
+
+[[nodiscard]] std::vector<RenderedField>
+topic_schema_fields(const TopicItem &t = {}) {
+  return {
+      {"id", "TOPIC ID", std::to_string(t.id), true},
+      {"name", "NAME", t.name, false},
+      {
+          "messages_count",
+          "MESSAGES COUNT",
+          std::to_string(t.message_count),
+          true,
+      },
+      {
+          "custom_emoji_id",
+          "CUSTOM EMOJI ID",
+          std::to_string(t.custom_emoji_id),
+          true,
+      },
+      {"icon_color", "ICON COLOR", std::to_string(t.icon_color), true},
+      {
+          "last_message_date",
+          "LAST DATE",
+          std::to_string(t.last_message_date),
+          true,
+      },
+      {
+          "last_message_iso",
+          "LAST ACTIVITY",
+          format_iso8601(t.last_message_date),
+          false,
+      },
+  };
+}
+
+[[nodiscard]] std::vector<RenderedField>
+message_schema_fields(const MessageItem &m = {}) {
+  return {
+      {"id", "MESSAGE ID", std::to_string(m.id), true},
+      {"chat_id", "CHAT ID", std::to_string(m.chat_id), true},
+      {"topic_id", "TOPIC ID", std::to_string(m.topic_id), true},
+      {"date", "DATE", std::to_string(m.date), true},
+      {"date_iso", "DATE ISO", format_iso8601(m.date), false},
+      {"sender", "SENDER", m.sender, false},
+      {"text", "TEXT", m.text, false},
+      {
+          "has_attachment",
+          "HAS ATTACHMENT",
+          m.has_attachment ? "true" : "false",
+          true,
+      },
+      {"attachment_type", "ATTACHMENT TYPE", m.attachment_type, false},
+  };
+}
+
+[[nodiscard]] std::vector<RenderedField>
+folder_schema_fields(const ChatFolderSummary &f = {}) {
+  return {
+      {"id", "ID", std::to_string(f.id), true},
+      {"title", "TITLE", f.title, false},
+      {"icon", "ICON", f.icon, false},
+      {"color_id", "COLOR ID", std::to_string(f.color_id), true},
+      {"include_groups", "GROUPS", f.include_groups ? "true" : "false", true},
+      {
+          "include_channels",
+          "CHANNELS",
+          f.include_channels ? "true" : "false",
+          true,
+      },
+      {"include_bots", "BOTS", f.include_bots ? "true" : "false", true},
+      {
+          "include_contacts",
+          "CONTACTS",
+          f.include_contacts ? "true" : "false",
+          true,
+      },
+      {
+          "include_non_contacts",
+          "NON-CONTACTS",
+          f.include_non_contacts ? "true" : "false",
+          true,
+      },
+      {"exclude_muted", "EXCL MUTED", f.exclude_muted ? "true" : "false", true},
+      {"exclude_read", "EXCL READ", f.exclude_read ? "true" : "false", true},
+      {
+          "exclude_archived",
+          "EXCL ARCHIVED",
+          f.exclude_archived ? "true" : "false",
+          true,
+      },
+  };
+}
+
+[[nodiscard]] std::vector<RenderedField>
+user_schema_fields(const UserItem &u = {}) {
+  return {
+      {"id", "USER ID", std::to_string(u.id), true},
+      {"first_name", "FIRST NAME", u.first_name, false},
+      {"last_name", "LAST NAME", u.last_name, false},
+      {"username", "USERNAME", u.username, false},
+      {"phone_number", "PHONE", u.phone_number, false},
+      {"status", "STATUS", u.status, false},
+  };
+}
+
 } // namespace
 
 std::string_view humanize_chat_type(std::string_view tdlib_type) {
-  if (tdlib_type == "chatTypeSupergroup")
+  if (tdlib_type == "chatTypeSupergroup") {
     return "Supergroup";
-  if (tdlib_type == "chatTypeBasicGroup")
+  }
+  if (tdlib_type == "chatTypeBasicGroup") {
     return "Basic Group";
-  if (tdlib_type == "chatTypePrivate")
+  }
+  if (tdlib_type == "chatTypePrivate") {
     return "Private Chat";
-  if (tdlib_type == "chatTypeSecret")
+  }
+  if (tdlib_type == "chatTypeSecret") {
     return "Secret Chat";
-
+  }
   if (tdlib_type.starts_with("chatType")) {
     return tdlib_type.substr(8);
   }
@@ -45,13 +392,15 @@ std::string_view humanize_chat_type(std::string_view tdlib_type) {
 }
 
 std::string_view humanize_auth_code_type(std::string_view tdlib_type) {
-  if (tdlib_type == "authenticationCodeTypeTelegramMessage")
+  if (tdlib_type == "authenticationCodeTypeTelegramMessage") {
     return "In-App Message";
-  if (tdlib_type == "authenticationCodeTypeSms")
+  }
+  if (tdlib_type == "authenticationCodeTypeSms") {
     return "SMS";
-  if (tdlib_type == "authenticationCodeTypeCall")
+  }
+  if (tdlib_type == "authenticationCodeTypeCall") {
     return "Phone Call";
-
+  }
   if (tdlib_type.starts_with("authenticationCodeType")) {
     return tdlib_type.substr(22);
   }
@@ -59,15 +408,17 @@ std::string_view humanize_auth_code_type(std::string_view tdlib_type) {
 }
 
 std::string humanize_bytes(int64_t bytes) {
-  if (bytes < 0)
+  if (bytes < 0) {
     return "0 B";
-  if (bytes < 1024)
+  }
+  if (bytes < 1024) {
     return std::format("{} B", bytes);
+  }
   constexpr double kKiB = 1024.0;
   constexpr double kMiB = 1024.0 * 1024.0;
   constexpr double kGiB = 1024.0 * 1024.0 * 1024.0;
 
-  auto val = static_cast<double>(bytes);
+  const auto val = static_cast<double>(bytes);
   if (val < kMiB) {
     return std::format("{:.1f} KiB", val / kKiB);
   }
@@ -78,35 +429,43 @@ std::string humanize_bytes(int64_t bytes) {
 }
 
 std::string humanize_relative_time(int64_t timestamp_sec, int64_t now_sec) {
-  if (timestamp_sec <= 0)
+  if (timestamp_sec <= 0) {
     return "Never";
+  }
   if (now_sec <= 0) {
     now_sec = std::chrono::duration_cast<std::chrono::seconds>(
                   std::chrono::system_clock::now().time_since_epoch())
                   .count();
   }
 
-  int64_t diff = now_sec - timestamp_sec;
-  if (diff < -5)
+  const int64_t diff = now_sec - timestamp_sec;
+  if (diff < -5) {
     return "In the future";
-  if (diff < 30)
+  }
+  if (diff < 30) {
     return "Just now";
-  if (diff < 60)
+  }
+  if (diff < 60) {
     return std::format("{}s ago", diff);
-  if (diff < 3600)
+  }
+  if (diff < 3600) {
     return std::format("{}m ago", diff / 60);
-  if (diff < 86400)
+  }
+  if (diff < 86400) {
     return std::format("{}h ago", diff / 3600);
-  if (diff < 604800)
+  }
+  if (diff < 604800) {
     return std::format("{}d ago", diff / 86400);
+  }
 
   return format_iso8601(timestamp_sec);
 }
 
 std::string format_iso8601(int64_t timestamp_sec) {
-  if (timestamp_sec <= 0)
+  if (timestamp_sec <= 0) {
     return "";
-  auto t = static_cast<std::time_t>(timestamp_sec);
+  }
+  const auto t = static_cast<std::time_t>(timestamp_sec);
   std::tm tm_buf{};
 #if defined(_POSIX_C_SOURCE) || defined(_GNU_SOURCE)
   gmtime_r(&t, &tm_buf);
@@ -118,6 +477,41 @@ std::string format_iso8601(int64_t timestamp_sec) {
   return ss.str();
 }
 
+std::string escape_markdown_table_cell(std::string_view text) {
+  std::string escaped;
+  escaped.reserve(text.size() * 2);
+  for (const char c : text) {
+    if (c == '\n') {
+      escaped += "<br>";
+    } else if (c == '|') {
+      escaped += "\\|";
+    } else {
+      escaped += c;
+    }
+  }
+  return escaped;
+}
+
+std::string escape_csv_cell(std::string_view text) {
+  const bool needs_quotes = text.contains(',') || text.contains('"') ||
+                            text.contains('\n') || text.contains('\r');
+  if (!needs_quotes) {
+    return std::string(text);
+  }
+  std::string out;
+  out.reserve(text.size() + 4);
+  out += '"';
+  for (const char c : text) {
+    if (c == '"') {
+      out += "\"\"";
+    } else {
+      out += c;
+    }
+  }
+  out += '"';
+  return out;
+}
+
 bool should_use_color(ColorMode mode) {
   if (mode == ColorMode::Never) {
     return false;
@@ -125,12 +519,10 @@ bool should_use_color(ColorMode mode) {
   if (mode == ColorMode::Always) {
     return true;
   }
-
   const char *no_color = std::getenv("NO_COLOR");
-  if (no_color && no_color[0] != '\0') {
+  if (no_color != nullptr && no_color[0] != '\0') {
     return false;
   }
-
   return isatty(STDOUT_FILENO) != 0;
 }
 
@@ -143,44 +535,38 @@ OutputFormat resolve_format(OutputFormat requested_format, bool is_tty_stream) {
 
 void Formatter::print_chats(const std::vector<ChatItem> &chats,
                             OutputFormat format, ColorMode color_mode,
-                            std::ostream &out, bool verbose) {
+                            std::ostream &out, bool verbose, bool pretty,
+                            const std::vector<std::string> &fields) {
   const bool is_tty =
       (out.rdbuf() == std::cout.rdbuf() && isatty(STDOUT_FILENO) != 0);
   const OutputFormat fmt = resolve_format(format, is_tty);
   const bool use_color = should_use_color(color_mode);
 
-  if (fmt == OutputFormat::Json) {
-    out << "{\n  \"status\": \"success\",\n  \"count\": " << chats.size()
-        << ",\n  \"data\": [\n";
-    for (size_t i = 0; i < chats.size(); ++i) {
-      const auto &c = chats[i];
-      out << std::format("    {{\n"
-                         "      \"id\": {},\n"
-                         "      \"type\": \"{}\",\n"
-                         "      \"title\": \"{}\",\n"
-                         "      \"unread_count\": {},\n"
-                         "      \"last_message_date\": {},\n"
-                         "      \"last_message_iso\": \"{}\"\n"
-                         "    }}{}",
-                         c.id, escape_json_string(humanize_chat_type(c.type)),
-                         escape_json_string(c.title), c.unread_count,
-                         c.last_message_date,
-                         format_iso8601(c.last_message_date),
-                         (i + 1 < chats.size() ? ",\n" : "\n"));
-    }
-    out << "  ]\n}\n";
-    return;
-  }
-
-  if (fmt == OutputFormat::JsonL) {
+  const auto schema = project_fields(chat_schema_fields(), fields);
+  if (fmt == OutputFormat::Json || fmt == OutputFormat::JsonL ||
+      fmt == OutputFormat::Csv || !fields.empty()) {
+    std::vector<std::vector<RenderedField>> rows;
+    rows.reserve(chats.size());
     for (const auto &c : chats) {
-      out << std::format(
-          R"({{"id":{},"type":"{}","title":"{}","unread_count":{},"last_message_date":{},"last_message_iso":"{}"}})"
-          "\n",
-          c.id, escape_json_string(humanize_chat_type(c.type)),
-          escape_json_string(c.title), c.unread_count, c.last_message_date,
-          format_iso8601(c.last_message_date));
+      rows.push_back(project_fields(chat_schema_fields(c), fields));
     }
+    if (fmt == OutputFormat::Json) {
+      write_json_envelope(out, rows, pretty, true);
+      return;
+    }
+    if (fmt == OutputFormat::JsonL) {
+      write_jsonl_rows(out, rows);
+      return;
+    }
+    if (fmt == OutputFormat::Csv) {
+      write_csv_rows(out, rows, schema);
+      return;
+    }
+    if (fmt == OutputFormat::Markdown) {
+      write_markdown_projected(out, rows, schema);
+      return;
+    }
+    write_table_projected(out, rows, schema, use_color);
     return;
   }
 
@@ -251,42 +637,71 @@ void Formatter::print_chats(const std::vector<ChatItem> &chats,
 
 void Formatter::print_topics(const std::vector<TopicItem> &topics,
                              OutputFormat format, ColorMode color_mode,
-                             std::ostream &out, bool verbose) {
+                             std::ostream &out, bool verbose, bool pretty,
+                             const std::vector<std::string> &fields) {
   const bool is_tty =
       (out.rdbuf() == std::cout.rdbuf() && isatty(STDOUT_FILENO) != 0);
   const OutputFormat fmt = resolve_format(format, is_tty);
   const bool use_color = should_use_color(color_mode);
 
-  if (fmt == OutputFormat::Json) {
-    out << "{\n  \"status\": \"success\",\n  \"count\": " << topics.size()
-        << ",\n  \"data\": [\n";
-    for (size_t i = 0; i < topics.size(); ++i) {
-      const auto &t = topics[i];
-      out << std::format("    {{\n"
-                         "      \"id\": {},\n"
-                         "      \"name\": \"{}\",\n"
-                         "      \"messages_count\": {},\n"
-                         "      \"custom_emoji_id\": {},\n"
-                         "      \"last_message_date\": {},\n"
-                         "      \"last_message_iso\": \"{}\"\n"
-                         "    }}{}",
-                         t.id, escape_json_string(t.name), t.message_count,
-                         t.custom_emoji_id, t.last_message_date,
-                         format_iso8601(t.last_message_date),
-                         (i + 1 < topics.size() ? ",\n" : "\n"));
-    }
-    out << "  ]\n}\n";
-    return;
-  }
-
-  if (fmt == OutputFormat::JsonL) {
+  if (fmt == OutputFormat::Json || fmt == OutputFormat::JsonL ||
+      fmt == OutputFormat::Csv || !fields.empty()) {
+    const auto schema = project_fields(topic_schema_fields(), fields);
+    std::vector<std::vector<RenderedField>> rows;
+    rows.reserve(topics.size());
     for (const auto &t : topics) {
-      out << std::format(
-          R"({{"id":{},"name":"{}","messages_count":{},"custom_emoji_id":{},"last_message_date":{},"last_message_iso":"{}"}})"
-          "\n",
-          t.id, escape_json_string(t.name), t.message_count, t.custom_emoji_id,
-          t.last_message_date, format_iso8601(t.last_message_date));
+      // Preserve historical JSON fields when no --fields specified
+      if (fields.empty() &&
+          (fmt == OutputFormat::Json || fmt == OutputFormat::JsonL)) {
+        rows.push_back({
+            {"id", "TOPIC ID", std::to_string(t.id), true},
+            {"name", "NAME", t.name, false},
+            {
+                "messages_count",
+                "MESSAGES COUNT",
+                std::to_string(t.message_count),
+                true,
+            },
+            {
+                "custom_emoji_id",
+                "CUSTOM EMOJI ID",
+                std::to_string(t.custom_emoji_id),
+                true,
+            },
+            {
+                "last_message_date",
+                "LAST DATE",
+                std::to_string(t.last_message_date),
+                true,
+            },
+            {
+                "last_message_iso",
+                "LAST ACTIVITY",
+                format_iso8601(t.last_message_date),
+                false,
+            },
+        });
+      } else {
+        rows.push_back(project_fields(topic_schema_fields(t), fields));
+      }
     }
+    if (fmt == OutputFormat::Json) {
+      write_json_envelope(out, rows, pretty, true);
+      return;
+    }
+    if (fmt == OutputFormat::JsonL) {
+      write_jsonl_rows(out, rows);
+      return;
+    }
+    if (fmt == OutputFormat::Csv) {
+      write_csv_rows(out, rows, schema);
+      return;
+    }
+    if (fmt == OutputFormat::Markdown) {
+      write_markdown_projected(out, rows, schema);
+      return;
+    }
+    write_table_projected(out, rows, schema, use_color);
     return;
   }
 
@@ -349,78 +764,40 @@ void Formatter::print_topics(const std::vector<TopicItem> &topics,
   }
 }
 
-static std::vector<std::string_view> split_lines(std::string_view text) {
-  std::vector<std::string_view> lines;
-  size_t start = 0;
-  size_t pos = 0;
-  while ((pos = text.find('\n', start)) != std::string_view::npos) {
-    lines.push_back(text.substr(start, pos - start));
-    start = pos + 1;
-  }
-  lines.push_back(text.substr(start));
-  return lines;
-}
-
-std::string escape_markdown_table_cell(std::string_view text) {
-  std::string escaped;
-  escaped.reserve(text.size() * 2);
-  for (char c : text) {
-    if (c == '\n') {
-      escaped += "<br>";
-    } else if (c == '|') {
-      escaped += "\\|";
-    } else {
-      escaped += c;
-    }
-  }
-  return escaped;
-}
-
 void Formatter::print_messages(const std::vector<MessageItem> &messages,
                                OutputFormat format, ColorMode color_mode,
-                               std::ostream &out, bool verbose) {
+                               std::ostream &out, bool verbose, bool pretty,
+                               const std::vector<std::string> &fields) {
   const bool is_tty =
       (out.rdbuf() == std::cout.rdbuf() && isatty(STDOUT_FILENO) != 0);
   const OutputFormat fmt = resolve_format(format, is_tty);
   const bool use_color = should_use_color(color_mode);
 
-  if (fmt == OutputFormat::Json) {
-    out << "{\n  \"status\": \"success\",\n  \"count\": " << messages.size()
-        << ",\n  \"data\": [\n";
-    for (size_t i = 0; i < messages.size(); ++i) {
-      const auto &m = messages[i];
-      out << std::format("    {{\n"
-                         "      \"id\": {},\n"
-                         "      \"chat_id\": {},\n"
-                         "      \"date\": {},\n"
-                         "      \"date_iso\": \"{}\",\n"
-                         "      \"sender\": \"{}\",\n"
-                         "      \"text\": \"{}\",\n"
-                         "      \"has_attachment\": {},\n"
-                         "      \"attachment_type\": \"{}\"\n"
-                         "    }}{}",
-                         m.id, m.chat_id, m.date, format_iso8601(m.date),
-                         escape_json_string(m.sender),
-                         escape_json_string(m.text),
-                         (m.has_attachment ? "true" : "false"),
-                         escape_json_string(m.attachment_type),
-                         (i + 1 < messages.size() ? ",\n" : "\n"));
-    }
-    out << "  ]\n}\n";
-    return;
-  }
-
-  if (fmt == OutputFormat::JsonL) {
+  if (fmt == OutputFormat::Json || fmt == OutputFormat::JsonL ||
+      fmt == OutputFormat::Csv || !fields.empty()) {
+    const auto schema = project_fields(message_schema_fields(), fields);
+    std::vector<std::vector<RenderedField>> rows;
+    rows.reserve(messages.size());
     for (const auto &m : messages) {
-      out << std::format(
-          R"({{"id":{},"chat_id":{},"date":{},"date_iso":"{}","sender":"{}",)"
-          R"("text":"{}","has_attachment":{},"attachment_type":"{}"}})"
-          "\n",
-          m.id, m.chat_id, m.date, format_iso8601(m.date),
-          escape_json_string(m.sender), escape_json_string(m.text),
-          (m.has_attachment ? "true" : "false"),
-          escape_json_string(m.attachment_type));
+      rows.push_back(project_fields(message_schema_fields(m), fields));
     }
+    if (fmt == OutputFormat::Json) {
+      write_json_envelope(out, rows, pretty, true);
+      return;
+    }
+    if (fmt == OutputFormat::JsonL) {
+      write_jsonl_rows(out, rows);
+      return;
+    }
+    if (fmt == OutputFormat::Csv) {
+      write_csv_rows(out, rows, schema);
+      return;
+    }
+    if (fmt == OutputFormat::Markdown) {
+      write_markdown_projected(out, rows, schema);
+      return;
+    }
+    write_table_projected(out, rows, schema, use_color);
     return;
   }
 
@@ -438,7 +815,7 @@ void Formatter::print_messages(const std::vector<MessageItem> &messages,
 
   // Human/Plain mode
   for (const auto &m : messages) {
-    auto lines = split_lines(m.text);
+    const auto lines = split_lines(m.text);
     if (lines.empty()) {
       continue;
     }
@@ -476,59 +853,38 @@ void Formatter::print_messages(const std::vector<MessageItem> &messages,
 
 void Formatter::print_folders(const std::vector<ChatFolderSummary> &folders,
                               OutputFormat format, ColorMode color_mode,
-                              std::ostream &out, bool verbose) {
+                              std::ostream &out, bool verbose, bool pretty,
+                              const std::vector<std::string> &fields) {
   const bool is_tty =
       (out.rdbuf() == std::cout.rdbuf() && isatty(STDOUT_FILENO) != 0);
   const OutputFormat fmt = resolve_format(format, is_tty);
   const bool use_color = should_use_color(color_mode);
 
-  if (fmt == OutputFormat::Json) {
-    out << "[\n";
-    for (size_t i = 0; i < folders.size(); ++i) {
-      const auto &f = folders[i];
-      out << std::format(
-          "  {{\n"
-          "    \"id\": {},\n"
-          "    \"title\": \"{}\",\n"
-          "    \"icon\": \"{}\",\n"
-          "    \"color_id\": {},\n"
-          "    \"include_groups\": {},\n"
-          "    \"include_channels\": {},\n"
-          "    \"include_bots\": {},\n"
-          "    \"include_contacts\": {},\n"
-          "    \"include_non_contacts\": {},\n"
-          "    \"exclude_muted\": {},\n"
-          "    \"exclude_read\": {},\n"
-          "    \"exclude_archived\": {}\n"
-          "  }}{}",
-          f.id, escape_json_string(f.title), escape_json_string(f.icon),
-          f.color_id, f.include_groups ? "true" : "false",
-          f.include_channels ? "true" : "false",
-          f.include_bots ? "true" : "false",
-          f.include_contacts ? "true" : "false",
-          f.include_non_contacts ? "true" : "false",
-          f.exclude_muted ? "true" : "false", f.exclude_read ? "true" : "false",
-          f.exclude_archived ? "true" : "false",
-          (i + 1 < folders.size()) ? ",\n" : "\n");
-    }
-    out << "]\n";
-    return;
-  }
-
-  if (fmt == OutputFormat::JsonL) {
+  if (fmt == OutputFormat::Json || fmt == OutputFormat::JsonL ||
+      fmt == OutputFormat::Csv || !fields.empty()) {
+    const auto schema = project_fields(folder_schema_fields(), fields);
+    std::vector<std::vector<RenderedField>> rows;
+    rows.reserve(folders.size());
     for (const auto &f : folders) {
-      out << std::format(
-          R"({{"id":{},"title":"{}","icon":"{}","color_id":{},"include_groups":{},"include_channels":{},"include_bots":{},"include_contacts":{},"include_non_contacts":{},"exclude_muted":{},"exclude_read":{},"exclude_archived":{}}})"
-          "\n",
-          f.id, escape_json_string(f.title), escape_json_string(f.icon),
-          f.color_id, f.include_groups ? "true" : "false",
-          f.include_channels ? "true" : "false",
-          f.include_bots ? "true" : "false",
-          f.include_contacts ? "true" : "false",
-          f.include_non_contacts ? "true" : "false",
-          f.exclude_muted ? "true" : "false", f.exclude_read ? "true" : "false",
-          f.exclude_archived ? "true" : "false");
+      rows.push_back(project_fields(folder_schema_fields(f), fields));
     }
+    if (fmt == OutputFormat::Json) {
+      write_json_envelope(out, rows, pretty, false);
+      return;
+    }
+    if (fmt == OutputFormat::JsonL) {
+      write_jsonl_rows(out, rows);
+      return;
+    }
+    if (fmt == OutputFormat::Csv) {
+      write_csv_rows(out, rows, schema);
+      return;
+    }
+    if (fmt == OutputFormat::Markdown) {
+      write_markdown_projected(out, rows, schema);
+      return;
+    }
+    write_table_projected(out, rows, schema, use_color);
     return;
   }
 
@@ -538,18 +894,24 @@ void Formatter::print_folders(const std::vector<ChatFolderSummary> &folders,
     out << "|---|---|---|---|---|\n";
     for (const auto &f : folders) {
       std::string cats;
-      if (f.include_groups)
+      if (f.include_groups) {
         cats += "Groups ";
-      if (f.include_channels)
+      }
+      if (f.include_channels) {
         cats += "Channels ";
-      if (f.include_bots)
+      }
+      if (f.include_bots) {
         cats += "Bots ";
-      if (f.include_contacts)
+      }
+      if (f.include_contacts) {
         cats += "Contacts ";
-      if (f.include_non_contacts)
+      }
+      if (f.include_non_contacts) {
         cats += "Non-Contacts ";
-      if (cats.empty())
+      }
+      if (cats.empty()) {
         cats = "Explicit IDs";
+      }
 
       out << std::format("| {} | {} | {} | {} | {} |\n", f.id,
                          escape_markdown_table_cell(f.title), cats,
@@ -569,20 +931,26 @@ void Formatter::print_folders(const std::vector<ChatFolderSummary> &folders,
 
   for (const auto &f : folders) {
     std::string cats;
-    if (f.include_groups)
+    if (f.include_groups) {
       cats += "[Groups] ";
-    if (f.include_channels)
+    }
+    if (f.include_channels) {
       cats += "[Channels] ";
-    if (f.include_bots)
+    }
+    if (f.include_bots) {
       cats += "[Bots] ";
-    if (f.include_contacts)
+    }
+    if (f.include_contacts) {
       cats += "[Contacts] ";
-    if (f.include_non_contacts)
+    }
+    if (f.include_non_contacts) {
       cats += "[NonContacts] ";
-    if (cats.empty())
+    }
+    if (cats.empty()) {
       cats = "[Custom]";
+    }
 
-    std::string counts =
+    const std::string counts =
         std::format("{} pinned/{} incl", f.pinned_chat_ids.size(),
                     f.included_chat_ids.size());
 
@@ -618,44 +986,39 @@ void Formatter::print_folders(const std::vector<ChatFolderSummary> &folders,
 
 void Formatter::print_users(const std::vector<UserItem> &users,
                             OutputFormat format, ColorMode color_mode,
-                            std::ostream &out, bool verbose) {
+                            std::ostream &out, bool verbose, bool pretty,
+                            const std::vector<std::string> &fields) {
   (void)verbose;
   const bool is_tty =
       (out.rdbuf() == std::cout.rdbuf() && isatty(STDOUT_FILENO) != 0);
   const OutputFormat fmt = resolve_format(format, is_tty);
   const bool use_color = should_use_color(color_mode);
 
-  if (fmt == OutputFormat::Json) {
-    out << "[\n";
-    for (size_t i = 0; i < users.size(); ++i) {
-      const auto &u = users[i];
-      out << std::format(
-          "  {{\n"
-          "    \"id\": {},\n"
-          "    \"first_name\": \"{}\",\n"
-          "    \"last_name\": \"{}\",\n"
-          "    \"username\": \"{}\",\n"
-          "    \"phone_number\": \"{}\",\n"
-          "    \"status\": \"{}\"\n"
-          "  }}{}",
-          u.id, escape_json_string(u.first_name),
-          escape_json_string(u.last_name), escape_json_string(u.username),
-          escape_json_string(u.phone_number), escape_json_string(u.status),
-          (i + 1 < users.size()) ? ",\n" : "\n");
-    }
-    out << "]\n";
-    return;
-  }
-
-  if (fmt == OutputFormat::JsonL) {
+  if (fmt == OutputFormat::Json || fmt == OutputFormat::JsonL ||
+      fmt == OutputFormat::Csv || !fields.empty()) {
+    const auto schema = project_fields(user_schema_fields(), fields);
+    std::vector<std::vector<RenderedField>> rows;
+    rows.reserve(users.size());
     for (const auto &u : users) {
-      out << std::format(
-          R"({{"id":{},"first_name":"{}","last_name":"{}","username":"{}","phone_number":"{}","status":"{}"}})"
-          "\n",
-          u.id, escape_json_string(u.first_name),
-          escape_json_string(u.last_name), escape_json_string(u.username),
-          escape_json_string(u.phone_number), escape_json_string(u.status));
+      rows.push_back(project_fields(user_schema_fields(u), fields));
     }
+    if (fmt == OutputFormat::Json) {
+      write_json_envelope(out, rows, pretty, false);
+      return;
+    }
+    if (fmt == OutputFormat::JsonL) {
+      write_jsonl_rows(out, rows);
+      return;
+    }
+    if (fmt == OutputFormat::Csv) {
+      write_csv_rows(out, rows, schema);
+      return;
+    }
+    if (fmt == OutputFormat::Markdown) {
+      write_markdown_projected(out, rows, schema);
+      return;
+    }
+    write_table_projected(out, rows, schema, use_color);
     return;
   }
 
@@ -663,7 +1026,7 @@ void Formatter::print_users(const std::vector<UserItem> &users,
     out << "| User ID | Name | Username | Phone | Status |\n";
     out << "|---|---|---|---|---|\n";
     for (const auto &u : users) {
-      std::string fullname =
+      const std::string fullname =
           u.first_name + (u.last_name.empty() ? "" : " " + u.last_name);
       out << std::format("| {} | {} | {} | {} | {} |\n", u.id,
                          escape_markdown_table_cell(fullname),
@@ -684,9 +1047,9 @@ void Formatter::print_users(const std::vector<UserItem> &users,
   out << std::string(75, '-') << "\n";
 
   for (const auto &u : users) {
-    std::string fullname =
+    const std::string fullname =
         u.first_name + (u.last_name.empty() ? "" : " " + u.last_name);
-    std::string uname = u.username.empty() ? "-" : "@" + u.username;
+    const std::string uname = u.username.empty() ? "-" : "@" + u.username;
     if (use_color) {
       out << std::format("{}{:<15}{} {}{:<25}{} {}{:<20}{} {}{:<15}{}\n",
                          COLOR_CYAN, u.id, COLOR_RESET, COLOR_BOLD, fullname,
@@ -701,129 +1064,226 @@ void Formatter::print_users(const std::vector<UserItem> &users,
 
 void Formatter::print_search_summary(const SearchSummary &summary,
                                      OutputFormat format, ColorMode color_mode,
-                                     std::ostream &out, bool verbose) {
+                                     std::ostream &out, bool verbose,
+                                     bool pretty,
+                                     const std::vector<std::string> &fields) {
   const bool is_tty =
       (out.rdbuf() == std::cout.rdbuf() && isatty(STDOUT_FILENO) != 0);
   const OutputFormat fmt = resolve_format(format, is_tty);
 
+  if (fmt == OutputFormat::Csv) {
+    const std::vector<RenderedField> schema = {
+        {"kind", "KIND", "", false},     {"id", "ID", "", false},
+        {"title", "TITLE", "", false},   {"sender", "SENDER", "", false},
+        {"date_iso", "DATE", "", false}, {"text", "TEXT", "", false},
+    };
+    const auto active_schema = project_fields(schema, fields);
+    std::vector<std::vector<RenderedField>> rows;
+    const auto add_chats = [&](std::string_view kind,
+                               const std::vector<ChatItem> &items) {
+      for (const auto &c : items) {
+        rows.push_back(project_fields(
+            {
+                {"kind", "KIND", std::string(kind), false},
+                {"id", "ID", std::to_string(c.id), true},
+                {"title", "TITLE", c.title, false},
+                {
+                    "sender",
+                    "SENDER",
+                    std::string(humanize_chat_type(c.type)),
+                    false,
+                },
+                {
+                    "date_iso",
+                    "DATE",
+                    format_iso8601(c.last_message_date),
+                    false,
+                },
+                {"text", "TEXT", "", false},
+            },
+            fields));
+      }
+    };
+    add_chats("chat", summary.chats);
+    add_chats("supergroup", summary.supergroups);
+    for (const auto &u : summary.users) {
+      const std::string fullname =
+          u.first_name + (u.last_name.empty() ? "" : " " + u.last_name);
+      rows.push_back(project_fields(
+          {
+              {"kind", "KIND", "user", false},
+              {"id", "ID", std::to_string(u.id), true},
+              {"title", "TITLE", fullname, false},
+              {"sender", "SENDER", u.username, false},
+              {"date_iso", "DATE", "", false},
+              {"text", "TEXT", u.status, false},
+          },
+          fields));
+    }
+    const auto add_msgs = [&](std::string_view kind,
+                              const std::vector<MessageItem> &items) {
+      for (const auto &m : items) {
+        rows.push_back(project_fields(
+            {
+                {"kind", "KIND", std::string(kind), false},
+                {"id", "ID", std::to_string(m.id), true},
+                {"title", "TITLE", std::to_string(m.chat_id), true},
+                {"sender", "SENDER", m.sender, false},
+                {"date_iso", "DATE", format_iso8601(m.date), false},
+                {"text", "TEXT", m.text, false},
+            },
+            fields));
+      }
+    };
+    add_msgs("message", summary.messages);
+    add_msgs("file", summary.files);
+    write_csv_rows(out, rows, active_schema);
+    return;
+  }
+
   if (fmt == OutputFormat::Json || fmt == OutputFormat::JsonL) {
-    const bool compact = (fmt == OutputFormat::JsonL);
-    const std::string_view item_sep = compact ? "," : ",\n";
-    const std::string_view item_end = compact ? "" : "\n  ";
-    const auto write_chats_arr = [&](const std::vector<ChatItem> &items) {
-      out << "[";
+    const bool compact = (fmt == OutputFormat::JsonL) || !pretty;
+    const auto render_chats_arr =
+        [&](const std::vector<ChatItem> &items) -> std::string {
+      std::ostringstream ss;
+      ss << '[';
       for (size_t i = 0; i < items.size(); ++i) {
         const auto &c = items[i];
         if (!compact && i == 0) {
-          out << "\n";
+          ss << '\n';
         }
-        out << std::format(
-            R"({}{{"id":{},"type":"{}","title":"{}","unread_count":{},"last_message_date":{},"last_message_iso":"{}"}}{})",
-            compact ? "" : "    ", c.id,
-            escape_json_string(humanize_chat_type(c.type)),
-            escape_json_string(c.title), c.unread_count, c.last_message_date,
-            format_iso8601(c.last_message_date),
-            (i + 1 < items.size()) ? item_sep : item_end);
+        if (!compact) {
+          ss << "    ";
+        }
+        write_json_fields(ss, chat_schema_fields(c), false, 0);
+        if (i + 1 < items.size()) {
+          ss << (compact ? "," : ",\n");
+        } else if (!compact) {
+          ss << "\n  ";
+        }
       }
-      out << "]";
+      ss << ']';
+      return ss.str();
     };
-    const auto write_users_arr = [&](const std::vector<UserItem> &items) {
-      out << "[";
+    const auto render_users_arr =
+        [&](const std::vector<UserItem> &items) -> std::string {
+      std::ostringstream ss;
+      ss << '[';
       for (size_t i = 0; i < items.size(); ++i) {
         const auto &u = items[i];
         if (!compact && i == 0) {
-          out << "\n";
+          ss << '\n';
         }
-        out << std::format(
-            R"({}{{"id":{},"first_name":"{}","last_name":"{}","username":"{}","phone_number":"{}","status":"{}"}}{})",
-            compact ? "" : "    ", u.id, escape_json_string(u.first_name),
-            escape_json_string(u.last_name), escape_json_string(u.username),
-            escape_json_string(u.phone_number), escape_json_string(u.status),
-            (i + 1 < items.size()) ? item_sep : item_end);
+        if (!compact) {
+          ss << "    ";
+        }
+        write_json_fields(ss, user_schema_fields(u), false, 0);
+        if (i + 1 < items.size()) {
+          ss << (compact ? "," : ",\n");
+        } else if (!compact) {
+          ss << "\n  ";
+        }
       }
-      out << "]";
+      ss << ']';
+      return ss.str();
     };
-    const auto write_msgs_arr = [&](const std::vector<MessageItem> &items) {
-      out << "[";
+    const auto render_msgs_arr =
+        [&](const std::vector<MessageItem> &items) -> std::string {
+      std::ostringstream ss;
+      ss << '[';
       for (size_t i = 0; i < items.size(); ++i) {
         const auto &m = items[i];
         if (!compact && i == 0) {
-          out << "\n";
+          ss << '\n';
         }
-        out << std::format(
-            R"({}{{"id":{},"chat_id":{},"date":{},"date_iso":"{}","sender":"{}","text":"{}","has_attachment":{},"attachment_type":"{}"}}{})",
-            compact ? "" : "    ", m.id, m.chat_id, m.date,
-            format_iso8601(m.date), escape_json_string(m.sender),
-            escape_json_string(m.text), m.has_attachment ? "true" : "false",
-            escape_json_string(m.attachment_type),
-            (i + 1 < items.size()) ? item_sep : item_end);
+        if (!compact) {
+          ss << "    ";
+        }
+        write_json_fields(ss, message_schema_fields(m), false, 0);
+        if (i + 1 < items.size()) {
+          ss << (compact ? "," : ",\n");
+        } else if (!compact) {
+          ss << "\n  ";
+        }
       }
-      out << "]";
+      ss << ']';
+      return ss.str();
     };
 
-    if (compact) {
-      out << std::format(
-          R"({{"query":"{}","chats_count":{},"supergroups_count":{},"users_count":{},"messages_count":{},"files_count":{},"chats":)",
-          escape_json_string(summary.query), summary.chats.size(),
-          summary.supergroups.size(), summary.users.size(),
-          summary.messages.size(), summary.files.size());
-      write_chats_arr(summary.chats);
-      out << ",\"supergroups\":";
-      write_chats_arr(summary.supergroups);
-      out << ",\"users\":";
-      write_users_arr(summary.users);
-      out << ",\"messages\":";
-      write_msgs_arr(summary.messages);
-      out << ",\"files\":";
-      write_msgs_arr(summary.files);
-      out << "}\n";
-    } else {
-      out << std::format(
-          "{{\n  \"query\": \"{}\",\n  \"chats_count\": {},\n"
-          "  \"supergroups_count\": {},\n  \"users_count\": {},\n"
-          "  \"messages_count\": {},\n  \"files_count\": {},\n"
-          "  \"chats\": ",
-          escape_json_string(summary.query), summary.chats.size(),
-          summary.supergroups.size(), summary.users.size(),
-          summary.messages.size(), summary.files.size());
-      write_chats_arr(summary.chats);
-      out << ",\n  \"supergroups\": ";
-      write_chats_arr(summary.supergroups);
-      out << ",\n  \"users\": ";
-      write_users_arr(summary.users);
-      out << ",\n  \"messages\": ";
-      write_msgs_arr(summary.messages);
-      out << ",\n  \"files\": ";
-      write_msgs_arr(summary.files);
-      out << "\n}\n";
-    }
+    const std::vector<RenderedField> top_fields = project_fields(
+        {
+            {"query", "QUERY", summary.query, false},
+            {
+                "chats_count",
+                "CHATS",
+                std::to_string(summary.chats.size()),
+                true,
+            },
+            {
+                "supergroups_count",
+                "SUPERGROUPS",
+                std::to_string(summary.supergroups.size()),
+                true,
+            },
+            {
+                "users_count",
+                "USERS",
+                std::to_string(summary.users.size()),
+                true,
+            },
+            {
+                "messages_count",
+                "MESSAGES",
+                std::to_string(summary.messages.size()),
+                true,
+            },
+            {
+                "files_count",
+                "FILES",
+                std::to_string(summary.files.size()),
+                true,
+            },
+            {"chats", "CHATS", render_chats_arr(summary.chats), true},
+            {
+                "supergroups",
+                "SUPERGROUPS",
+                render_chats_arr(summary.supergroups),
+                true,
+            },
+            {"users", "USERS", render_users_arr(summary.users), true},
+            {"messages", "MESSAGES", render_msgs_arr(summary.messages), true},
+            {"files", "FILES", render_msgs_arr(summary.files), true},
+        },
+        fields);
+    write_json_fields(out, top_fields, !compact, 0);
+    out << '\n';
     return;
   }
 
   out << "=== SEARCH RESULTS FOR: \"" << summary.query << "\" ===\n\n";
-  if (!summary.chats.empty()) {
+  if (!summary.chats.empty() && field_wanted("chats", fields)) {
     out << "--- CHATS (" << summary.chats.size() << ") ---\n";
-    print_chats(summary.chats, format, color_mode, out, verbose);
+    print_chats(summary.chats, format, color_mode, out, verbose, pretty);
     out << "\n";
   }
-  if (!summary.supergroups.empty()) {
+  if (!summary.supergroups.empty() && field_wanted("supergroups", fields)) {
     out << "--- SUPERGROUPS (" << summary.supergroups.size() << ") ---\n";
-    print_chats(summary.supergroups, format, color_mode, out, verbose);
+    print_chats(summary.supergroups, format, color_mode, out, verbose, pretty);
     out << "\n";
   }
-  if (!summary.users.empty()) {
+  if (!summary.users.empty() && field_wanted("users", fields)) {
     out << "--- USERS (" << summary.users.size() << ") ---\n";
-    print_users(summary.users, format, color_mode, out, verbose);
+    print_users(summary.users, format, color_mode, out, verbose, pretty);
     out << "\n";
   }
-  if (!summary.messages.empty()) {
+  if (!summary.messages.empty() && field_wanted("messages", fields)) {
     out << "--- MESSAGES (" << summary.messages.size() << ") ---\n";
-    print_messages(summary.messages, format, color_mode, out, verbose);
+    print_messages(summary.messages, format, color_mode, out, verbose, pretty);
     out << "\n";
   }
-  if (!summary.files.empty()) {
+  if (!summary.files.empty() && field_wanted("files", fields)) {
     out << "--- FILES & ATTACHMENTS (" << summary.files.size() << ") ---\n";
-    print_messages(summary.files, format, color_mode, out, verbose);
+    print_messages(summary.files, format, color_mode, out, verbose, pretty);
     out << "\n";
   }
 
@@ -835,32 +1295,35 @@ void Formatter::print_search_summary(const SearchSummary &summary,
 }
 
 void Formatter::print_error(const ErrorPayload &err, OutputFormat format,
-                            ColorMode color_mode, std::ostream &out) {
+                            ColorMode color_mode, std::ostream &out,
+                            bool pretty) {
   const bool is_tty =
       (out.rdbuf() == std::cerr.rdbuf() && isatty(STDERR_FILENO) != 0);
   const OutputFormat fmt = resolve_format(format, is_tty);
   const bool use_color = should_use_color(color_mode);
 
+  const std::vector<RenderedField> err_fields = {
+      {"status", "STATUS", "error", false},
+      {"code", "CODE", std::to_string(err.code), true},
+      {"error_type", "ERROR TYPE", err.error_type, false},
+      {"message", "MESSAGE", err.message, false},
+      {"remediation", "REMEDIATION", err.remediation, false},
+  };
+
   if (fmt == OutputFormat::Json) {
-    out << std::format("{{\n"
-                       "  \"status\": \"error\",\n"
-                       "  \"code\": {},\n"
-                       "  \"error_type\": \"{}\",\n"
-                       "  \"message\": \"{}\",\n"
-                       "  \"remediation\": \"{}\"\n"
-                       "}}\n",
-                       err.code, escape_json_string(err.error_type),
-                       escape_json_string(err.message),
-                       escape_json_string(err.remediation));
+    write_json_fields(out, err_fields, pretty, 0);
+    out << '\n';
     return;
   }
 
   if (fmt == OutputFormat::JsonL) {
-    out << std::format(
-        R"({{"status":"error","code":{},"error_type":"{}","message":"{}","remediation":"{}"}})"
-        "\n",
-        err.code, escape_json_string(err.error_type),
-        escape_json_string(err.message), escape_json_string(err.remediation));
+    write_json_fields(out, err_fields, false, 0);
+    out << '\n';
+    return;
+  }
+
+  if (fmt == OutputFormat::Csv) {
+    write_csv_rows(out, {err_fields}, err_fields);
     return;
   }
 
@@ -880,30 +1343,104 @@ void Formatter::print_error(const ErrorPayload &err, OutputFormat format,
   }
 }
 
+void Formatter::print_mutation_result(const MutationResult &result,
+                                      OutputFormat format, ColorMode color_mode,
+                                      std::ostream &out, bool pretty,
+                                      const std::vector<std::string> &fields) {
+  const bool is_tty =
+      (out.rdbuf() == std::cout.rdbuf() && isatty(STDOUT_FILENO) != 0);
+  const OutputFormat fmt = resolve_format(format, is_tty);
+  const bool use_color = should_use_color(color_mode);
+
+  std::vector<RenderedField> all_fields = {
+      {"status", "STATUS", result.status, false},
+      {"action", "ACTION", result.action, false},
+      {"dry_run", "DRY RUN", result.dry_run ? "true" : "false", true},
+      {"message", "MESSAGE", result.message, false},
+  };
+  for (const auto &d : result.details) {
+    all_fields.push_back({d.key, d.key, d.value, d.raw_json});
+  }
+
+  const auto selected = project_fields(all_fields, fields);
+
+  if (fmt == OutputFormat::Json) {
+    write_json_fields(out, selected, pretty, 0);
+    out << '\n';
+    return;
+  }
+  if (fmt == OutputFormat::JsonL) {
+    write_json_fields(out, selected, false, 0);
+    out << '\n';
+    return;
+  }
+  if (fmt == OutputFormat::Csv) {
+    write_csv_rows(out, {selected}, selected);
+    return;
+  }
+  if (fmt == OutputFormat::Markdown) {
+    write_markdown_projected(out, {selected}, selected);
+    return;
+  }
+
+  if (!fields.empty()) {
+    write_table_projected(out, {selected}, selected, use_color);
+    return;
+  }
+
+  const std::string_view tag = result.dry_run ? "[DRY-RUN]" : "[OK]";
+  if (use_color) {
+    out << (result.dry_run ? COLOR_YELLOW : COLOR_GREEN) << tag << COLOR_RESET
+        << ' ' << result.message << '\n';
+  } else {
+    out << tag << ' ' << result.message << '\n';
+  }
+  for (const auto &d : result.details) {
+    out << "  " << d.key << ": " << d.value << '\n';
+  }
+}
+
+void Formatter::print_mutation_result(const MutationResult &result,
+                                      const RenderOptions &opts,
+                                      std::ostream &out) {
+  print_mutation_result(result, opts.format, opts.color_mode, out, opts.pretty,
+                        opts.fields);
+}
+
 void Formatter::render(const RenderablePayload &payload,
                        std::string_view /*command_name*/, OutputFormat format,
-                       ColorMode color_mode, std::ostream &out, bool verbose) {
+                       ColorMode color_mode, std::ostream &out, bool verbose,
+                       bool pretty, const std::vector<std::string> &fields) {
   std::visit(
       [&](const auto &data) {
         using T = std::decay_t<decltype(data)>;
         if constexpr (std::is_same_v<T, std::vector<ChatItem>>) {
-          print_chats(data, format, color_mode, out, verbose);
+          print_chats(data, format, color_mode, out, verbose, pretty, fields);
         } else if constexpr (std::is_same_v<T, std::vector<TopicItem>>) {
-          print_topics(data, format, color_mode, out, verbose);
+          print_topics(data, format, color_mode, out, verbose, pretty, fields);
         } else if constexpr (std::is_same_v<T, std::vector<MessageItem>>) {
-          print_messages(data, format, color_mode, out, verbose);
+          print_messages(data, format, color_mode, out, verbose, pretty,
+                         fields);
         } else if constexpr (std::is_same_v<T,
                                             std::vector<ChatFolderSummary>>) {
-          print_folders(data, format, color_mode, out, verbose);
+          print_folders(data, format, color_mode, out, verbose, pretty, fields);
         } else if constexpr (std::is_same_v<T, std::vector<UserItem>>) {
-          print_users(data, format, color_mode, out, verbose);
+          print_users(data, format, color_mode, out, verbose, pretty, fields);
         } else if constexpr (std::is_same_v<T, SearchSummary>) {
-          print_search_summary(data, format, color_mode, out, verbose);
+          print_search_summary(data, format, color_mode, out, verbose, pretty,
+                               fields);
         } else if constexpr (std::is_same_v<T, ErrorPayload>) {
-          print_error(data, format, color_mode, out);
+          print_error(data, format, color_mode, out, pretty);
         }
       },
       payload);
+}
+
+void Formatter::render(const RenderablePayload &payload,
+                       std::string_view command_name, const RenderOptions &opts,
+                       std::ostream &out) {
+  render(payload, command_name, opts.format, opts.color_mode, out, opts.verbose,
+         opts.pretty, opts.fields);
 }
 
 } // namespace grm::fmt
