@@ -201,6 +201,7 @@ if(BUILD_TESTING)
         test_config
         test_story
         test_status
+        test_uploader
     )
 
     foreach(test_name IN LISTS GRM_TESTS)
