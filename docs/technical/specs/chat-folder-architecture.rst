@@ -5,7 +5,7 @@ Technical Architecture: Chat Folder Management Engine
 Overview
 --------
 
-This technical sub-specification details the TDLib JSON API integration patterns for Telegram chat folder management (Requirement ID: ``[TECH-006]``).
+This technical sub-specification details the TDLib ``1.8.70`` JSON API integration patterns for Telegram chat folder management (Requirement ID: ``[TECH-006]``).
 
 TDLib Method Mappings
 ---------------------
@@ -13,12 +13,14 @@ TDLib Method Mappings
 1. **Get Chat Folders (``getChatFolders``)**:
 
    * Payload: ``{"@type": "getChatFolders", "main_chat_list_position": 0}``
-   * Response: ``chatFolders`` object containing array ``chat_folders`` of ``chatFolderInfo`` items (``id``, ``title``, ``icon``, ``color_id``).
+   * Response: ``chatFolders`` object containing array ``chat_folders`` of ``chatFolderInfo`` items (``id``, ``title``, ``icon``,
+     ``color_id``).
 
 2. **Get Detailed Chat Folder Settings (``getChatFolder``)**:
 
+   * Used by ``grm folder info <id>`` and ``grm folder edit <id>`` (read-modify-write merge).
    * Payload: ``{"@type": "getChatFolder", "chat_folder_id": <id>}``
-   * Response: ``chatFolder`` object containing title, icon, colors, and chat filter criteria.
+   * Response: ``chatFolder`` object containing title, icon, colors, and all inclusion/exclusion chat filter criteria.
 
 3. **Create Chat Folder (``createChatFolder``)**:
 
@@ -51,27 +53,23 @@ TDLib Method Mappings
 
 4. **Edit Chat Folder (``editChatFolder``)**:
 
-   Payload:
-
-   .. code-block:: json
-
-      {
-        "@type": "editChatFolder",
-        "chat_folder_id": 1,
-        "folder": {
-          "@type": "chatFolder",
-          "title": "<updated_title>"
-        }
-      }
-
-   Response: ``ok`` or ``chatFolderInfo``.
+   Reads current state via ``getChatFolder``, applies CLI updates across ``title``, ``icon``, ``color_id``,
+   ``pinned_chat_ids``, ``included_chat_ids``, ``excluded_chat_ids``, and all eight inclusion/exclusion boolean flags, and
+   submits the merged ``chatFolder`` object via ``editChatFolder``.
 
 5. **Delete Chat Folder (``deleteChatFolder``)**:
 
    * Payload: ``{"@type": "deleteChatFolder", "chat_folder_id": <id>}``
    * Response: ``ok``.
 
-6. **Filter Chat Listing by Folder (``getChats``)**:
+6. **Chat Folder Invite Links**:
+
+   * ``getChatFolderInviteLinks``: ``{"@type": "getChatFolderInviteLinks", "chat_folder_id": <id>}``
+   * ``createChatFolderInviteLink``: ``{"@type": "createChatFolderInviteLink", "chat_folder_id": <id>, "name": "<label>",
+     "chat_ids": [...]}``
+   * ``deleteChatFolderInviteLink``: ``{"@type": "deleteChatFolderInviteLink", "chat_folder_id": <id>, "invite_link": "<url>"}``
+
+7. **Filter Chat Listing by Folder (``getChats``)**:
 
    Payload:
 

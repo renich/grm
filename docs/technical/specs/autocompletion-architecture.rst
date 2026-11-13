@@ -5,49 +5,34 @@ Technical Architecture: Shell Autocompletion
 Overview
 --------
 
-This technical architecture document describes the design of subcommand-level help dispatch in C++23 and the completion generator logic in Bash.
+This technical architecture document describes the design of subcommand-level help dispatch and AOT multi-shell completion script generation in ``CommandRegistry`` (``include/grm/command_registry.hpp``, ``src/command_registry.cpp``, and ``src/command_specs.cpp``).
 
 C++23 Subcommand Help Dispatch
 ------------------------------
 
-In ``src/app.cpp``, ``App::run()`` checks for ``-h`` or ``--help`` in subcommand argument vectors before executing command logic:
+In ``src/app.cpp``, ``App::run()`` routes ``-h``/``--help`` on any command or subcommand directly to ``CommandRegistry`` help renderers (``print_command_help()``, ``print_subcommand_help()``) supporting ``human``, ``markdown``, ``json``, and ``jsonl`` formats without initializing TDLib.
 
-.. code-block:: cpp
+Multi-Shell AOT Completion Engine
+---------------------------------
 
-   bool is_help_requested(const std::vector<std::string> &args) {
-     for (const auto &arg : args) {
-       if (arg == "-h" || arg == "--help") {
-         return true;
-       }
-     }
-     return false;
-   }
+Defined in ``CommandRegistry::render_completion(std::string_view shell)`` and invoked via ``grm completion <bash|zsh|fish>``:
 
-When ``is_help_requested()`` is true, execution routes to dedicated help functions:
+1. **Single Source of Truth**:
 
-- ``print_login_help()``
-- ``print_chat_help()``
-- ``print_msg_help()``
-- ``print_send_help()``
-- ``print_topic_help()``
+   * Global flags (including ``--profile``, ``--dry-run``, ``--fields``, ``-p|-P|--pretty``, ``-N|--name-format``, ``-u``,
+     ``--full-name``, ``-F|--format``, ``--color``, ``-T|--test-dc``, etc.) and all ``CommandSpec``/``SubcommandSpec``/``OptionSpec``
+     entries are introspected directly from ``CommandRegistry``.
 
-Bash Autocompletion Engine
---------------------------
+2. **Full Option-Complete Parity Across Shells**:
 
-File: ``completions/grm.bash``
+   * ``completions/grm.bash`` (Bash): Completes global flags, top-level commands, subcommands, subcommand option flags, and
+     static ``OptionSpec::value_hints`` enums.
+   * ``completions/_grm`` (Zsh): Uses ``_arguments``/``_describe`` with per-command and per-subcommand option specifications and
+     descriptions.
+   * ``completions/grm.fish`` (Fish): Emits ``complete -c grm`` rules for global flags, commands, subcommands, and per-subcommand
+     short/long flags and argument value lists.
 
-The script hooks into Bash completion via ``complete -F _grm_completions grm``:
+3. **Build & Packaging Integration**:
 
-1. **Top-Level Commands**:
-   Completes ``login``, ``chat``, ``msg``, ``send``, ``topic``, and global flags (``-h``, ``--help``, ``-V``, ``--version``, ``-v``, ``--verbose``, ``-d``, ``--debug``, ``-q``, ``--quiet``, ``-c``, ``--config``).
-
-2. **Subcommands & Flags**:
-
-   - ``grm login`` $\rightarrow$ ``-p``, ``--phone``, ``-k``, ``--code``
-   - ``grm chat`` $\rightarrow$ ``ls``
-   - ``grm msg`` $\rightarrow$ ``ls``, ``export``, ``search``
-   - ``grm msg export <chat_id>`` $\rightarrow$ ``csv``, ``json``
-   - ``grm send`` $\rightarrow$ ``file``
-   - ``grm send file`` $\rightarrow$ ``-C``, ``--caption``, ``-t``, ``--topic``
-   - ``grm topic`` $\rightarrow$ ``ls``
-
+   * ``GNUmakefile`` and ``packaging/grm.spec`` install and package all three completion artifacts into system and user
+     directories (``bash-completion/completions/grm``, ``zsh/site-functions/_grm``, ``fish/vendor_completions.d/grm.fish``).

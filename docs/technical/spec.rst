@@ -18,6 +18,7 @@ grm Technical Architecture
    specs/coding-standards
    specs/threat-model
    specs/release-procedure
+   specs/automation-profiles-architecture
 
 Architectural Blueprint
 =======================
@@ -62,5 +63,8 @@ Technical Traceability Matrix
 | ``[TECH-009]``    | Story & Status Engine      | ``[FUNC-015]``        |
 +-------------------+----------------------------+-----------------------+
 | ``[TECH-010]``    | Release Procedure Playbook | ``[FUNC-001]``        |
++-------------------+----------------------------+-----------------------+
+| ``[TECH-011]``    | Automation, Profiles &     | ``[FUNC-016]``        |
+|                   | Exit-Code Engine           |                       |
 +-------------------+----------------------------+-----------------------+
 

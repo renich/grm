@@ -5,15 +5,15 @@ Technical Architecture: Formatter & Output Distribution
 Overview
 --------
 
-This specification describes the C++23 design for the **grm::formatter** domain module. The module encapsulates output formatting, ANSI color palette management, type humanization dictionaries, and structured table generation across Human, Markdown, JSON, and Plain output modes.
+This specification describes the C++23 design for the **grm::fmt** domain module. The module encapsulates output formatting, ANSI color palette management, type humanization dictionaries, field projection (``--fields``), compact vs pretty JSON control (``--pretty``), structured mutation results, and structured JSON/JsonL error payloads across Human, Markdown, JSON, JsonL, and Plain output modes.
 
 Architecture & Domain Boundaries
 --------------------------------
 
-The formatting architecture is organized into clean domain headers and source files:
-
-- ``include/grm/formatter.hpp``: Public API declarations for format modes, ANSI color wrappers, human type transformers, and table renderers.
-- ``src/formatter.cpp``: Implementation of ANSI styling, TTY detection (``isatty``), string alignment, and format rendering.
+- ``include/grm/formatter.hpp``: Public API declarations for format modes, ANSI color wrappers, field projection, mutation result
+  rendering, error rendering, and table/JSON renderers.
+- ``src/formatter.cpp``: Implementation of ANSI styling, TTY detection (``isatty``), string alignment, field projection, and
+  format rendering.
 
 Data Types & Enums
 ------------------
@@ -25,15 +25,16 @@ Output Format & Color Mode Enums
 
    namespace grm::fmt {
 
-   enum class OutputFormat {
+   enum class OutputFormat : std::uint8_t {
      Auto,      // Human-readable grid for TTY, plain for non-TTY
      Human,     // Rich ANSI colored grid with human labels
      Markdown,  // GitHub Flavored Markdown tables
-     Json,      // Structured JSON serialization
+     Json,      // Compact JSON by default; indented when pretty=true
+     JsonL,     // One compact JSON object per line (NDJSON)
      Plain      // Grid alignment without ANSI colors
    };
 
-   enum class ColorMode {
+   enum class ColorMode : std::uint8_t {
      Auto,    // Enable colors if stdout is TTY and NO_COLOR is unset
      Always,  // Force ANSI color codes
      Never    // Suppress all ANSI color codes
@@ -41,54 +42,26 @@ Output Format & Color Mode Enums
 
    } // namespace grm::fmt
 
-ANSI Color Palette Manager
-~~~~~~~~~~~~~~~~~~~~~~~~~~
+Formatter Rendering Interface
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The formatter provides lightweight, zero-allocation ANSI styling helpers:
+* ``Formatter::render(payload, command_name, format, color_mode, out, verbose, pretty, fields)``:
 
-- **Reset**: ``\033[0m``
-- **Bold**: ``\033[1m``
-- **Dim**: ``\033[2m``
-- **Cyan** (Chat IDs/Accents): ``\033[36m``
-- **Green** (Titles/Success): ``\033[32m``
-- **Yellow** (Topics/Warnings): ``\033[33m``
-- **Blue** (Info/Badges): ``\033[34m``
-- **Red** (Errors): ``\033[31m``
+  * **Pretty Control**: ``OutputFormat::Json`` emits compact single-line JSON when ``pretty == false`` and indented JSON when
+    ``pretty == true`` (via ``-p|-P|--pretty``). ``OutputFormat::JsonL`` always emits one compact JSON object per line.
+  * **Field Projection**: When ``fields`` (from ``--fields <csv>``) is non-empty, JSON/JsonL objects include only requested
+    keys, and Markdown/Human/CSV outputs render only requested columns in specified order.
 
-Type Humanization Mappings
-~~~~~~~~~~~~~~~~~~~~~~~~~~
+* ``Formatter::print_mutation_result(...)``:
 
-Raw TDLib JSON type strings are mapped using non-allocating ``std::string_view`` lookup functions:
+  * Under ``Json`` or ``JsonL``, emits a structured mutation record on ``stdout`` (``ok``, ``action``, target entity IDs,
+    ``dry_run``, and action-specific metadata).
+  * Under Human/Markdown/Plain, prints a clean confirmation or dry-run preview.
 
-.. code-block:: cpp
+* ``Formatter::print_error(err, format, color_mode, out)``:
 
-   std::string_view humanize_chat_type(std::string_view tdlib_type);
-   std::string_view humanize_auth_code_type(std::string_view tdlib_type);
-
-Table & List Rendering Interface
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-The ``Formatter`` class presents clean static and instance methods for rendering data structures:
-
-.. code-block:: cpp
-
-   struct ChatItem {
-     int64_t id;
-     std::string type;
-     std::string title;
-   };
-
-   struct TopicItem {
-     int64_t id;
-     std::string name;
-     int64_t message_count;
-   };
-
-   class Formatter {
-   public:
-     static void print_chats(const std::vector<ChatItem> &chats, OutputFormat format, ColorMode color_mode);
-     static void print_topics(const std::vector<TopicItem> &topics, OutputFormat format, ColorMode color_mode);
-   };
+  * Invoked by ``main()`` when ``-F json`` or ``-F jsonl`` is active, serializing ``ErrorPayload{code, error_type, message,
+    remediation}`` as structured JSON/JsonL.
 
 TTY Auto-Detection Logic
 ------------------------
