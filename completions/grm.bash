@@ -6,7 +6,7 @@ _grm_completions() {
   local cur prev words cword
   _init_completion || return
 
-  local global_opts="-h --help --help=all -V --version -v --verbose -d --debug -q --quiet -c --config -T --test-dc -F --format --color --no-color"
+  local global_opts="-h --help -H --help=all -V --version -v --verbose -d --debug -q --quiet -c --config -T --test-dc -F --format -p -P --pretty -N --name-format -u --username --full-name --color --no-color"
   local commands="login logout chat msg topic file folder search story status completion"
 
   if [[ ${cword} -eq 1 ]]; then
@@ -74,7 +74,7 @@ _grm_completions() {
       elif [[ "${words[2]}" == "edit" ]]; then
         COMPREPLY=($(compgen -W "-h --help" -- "${cur}"))
       elif [[ "${words[2]}" == "search" ]]; then
-        COMPREPLY=($(compgen -W "-h --help -q --query -t --topic -n --limit" -- "${cur}"))
+        COMPREPLY=($(compgen -W "-h --help -q --query -t --topic -S --since -f --filter --sender -n --limit" -- "${cur}"))
       elif [[ "${words[2]}" == "export" ]]; then
         COMPREPLY=($(compgen -W "-h --help -f --format -o --output -t --topic -n --limit" -- "${cur}"))
       elif [[ "${words[2]}" == "pin" ]]; then
@@ -93,7 +93,7 @@ _grm_completions() {
           COMPREPLY=($(compgen -W "ls create info edit close reopen pin unpin delete" -- "${cur}"))
         fi
       elif [[ "${words[2]}" == "ls" ]]; then
-        COMPREPLY=($(compgen -W "-h --help -n --limit" -- "${cur}"))
+        COMPREPLY=($(compgen -W "-h --help -n --limit -S --since -f --filter" -- "${cur}"))
       elif [[ "${words[2]}" == "create" ]]; then
         COMPREPLY=($(compgen -W "-h --help -e --emoji --icon-color" -- "${cur}"))
       elif [[ "${words[2]}" == "info" ]]; then
@@ -175,7 +175,7 @@ _grm_completions() {
       elif [[ "${words[2]}" == "info" ]]; then
         COMPREPLY=($(compgen -W "-h --help -s --story-id -C --chat" -- "${cur}"))
       elif [[ "${words[2]}" == "viewers" ]]; then
-        COMPREPLY=($(compgen -W "-h --help -s --story-id -n --limit -q --query -C --chat" -- "${cur}"))
+        COMPREPLY=($(compgen -W "-h --help -s --story-id -n --limit -q --query" -- "${cur}"))
       elif [[ "${words[2]}" == "pin" ]]; then
         COMPREPLY=($(compgen -W "-h --help -s --story-id -C --chat" -- "${cur}"))
       elif [[ "${words[2]}" == "unpin" ]]; then
@@ -187,7 +187,7 @@ _grm_completions() {
       elif [[ "${words[2]}" == "stealth" ]]; then
         COMPREPLY=($(compgen -W "-h --help" -- "${cur}"))
       elif [[ "${words[2]}" == "ls" ]]; then
-        COMPREPLY=($(compgen -W "-h --help -C --chat -n --limit -p --pinned -a --archived -A --all" -- "${cur}"))
+        COMPREPLY=($(compgen -W "-h --help -C --chat -n --limit -p --pinned --posts -a --archived -A --all" -- "${cur}"))
       elif [[ "${words[2]}" == "delete" ]]; then
         COMPREPLY=($(compgen -W "-h --help -s --story-id -C --chat" -- "${cur}"))
       fi

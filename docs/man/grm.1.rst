@@ -27,6 +27,9 @@ GLOBAL OPTIONS
 -h, --help
    Display command or subcommand help message and exit.
 
+-H, --help=all
+   Display comprehensive help across all commands and exit.
+
 -V, --version
    Output version and build information.
 
@@ -47,6 +50,9 @@ GLOBAL OPTIONS
 
 -F, --format *FMT*
    Set output format: ``human``, ``markdown``, ``json``, ``jsonl`` (or ``ndjson``), or ``plain`` (default: ``auto``).
+
+-p, -P, --pretty
+   Pretty-print JSON output (only applies to ``-F json``).
 
 -N, --name-format *FMT*
    Set sender name display format: ``username`` (default, e.g. ``@username``) or ``fullname`` (e.g. ``First Last``).
@@ -87,7 +93,7 @@ grm logout
 chat
 ----
 
-grm chat ls [-n *LIMIT*] [-S *SINCE*] [-f *PATTERN*]
+grm chat ls [-n *LIMIT*] [-S *SINCE*] [-f *PATTERN*] [-F *FOLDER_ID*]
    List active conversations, groups, channels, and private chats.
 
    -n, --limit *N*
@@ -99,10 +105,13 @@ grm chat ls [-n *LIMIT*] [-S *SINCE*] [-f *PATTERN*]
    -f, --filter *PATTERN*
       Filter chats by title, type, or ID (case-insensitive substring or regex). Can be passed multiple times.
 
+   -F, --folder *ID*
+      Filter chats by folder ID.
+
 grm chat create group [--private|--public] "*TITLE*"
    Create a new basic group or supergroup.
 
-grm chat create channel [--private|--public] "*TITLE*" ["*DESCRIPTION*"]
+grm chat create channel [--private|--public] "*TITLE*"
    Create a new broadcast channel.
 
 grm chat info *CHAT_ID*
@@ -147,23 +156,26 @@ grm msg ls [-n *LIMIT*] [-t *TOPIC_ID*] [-S *SINCE*] [-f *PATTERN*] [-r] *CHAT_I
 grm msg pin *CHAT_ID* *MESSAGE_ID*
    Pin a specific message in a chat or supergroup.
 
-grm msg unpin *CHAT_ID* *MESSAGE_ID*
-   Unpin a specific message in a chat or supergroup.
+grm msg unpin [-a] *CHAT_ID* [*MESSAGE_ID*]
+   Unpin a specific message or all pinned messages in a chat or supergroup.
 
-grm msg unpin-all *CHAT_ID*
-   Unpin all pinned messages in a chat or supergroup.
+   -a, --all
+      Unpin all pinned messages in the chat.
 
-grm msg export [-f csv|json] [-o *FILE*] [-t *TOPIC_ID*] *CHAT_ID*
-   Export chat history to CSV or JSON file.
+grm msg export [-f csv|json|jsonl|ndjson] [-o *FILE*] [-t *TOPIC_ID*] [-n *LIMIT*] *CHAT_ID*
+   Export chat history to CSV, JSON, or JSONL/NDJSON file.
 
    -f, --format *FMT*
-      Export format: ``csv`` or ``json``.
+      Export format: ``csv``, ``json``, ``jsonl``, or ``ndjson``.
 
    -o, --output *FILE*
       Output target file path.
 
    -t, --topic *TOPIC_ID*
       Target specific forum topic ID.
+
+   -n, --limit *N*
+      Maximum number of messages to export.
 
 grm msg search [-q "*QUERY*"] [-n *LIMIT*] [-t *TOPIC_ID*] [-S *SINCE*] [-f *PATTERN*] *CHAT_ID*
    Search message history using pattern or regex filter.
@@ -183,7 +195,7 @@ grm msg search [-q "*QUERY*"] [-n *LIMIT*] [-t *TOPIC_ID*] [-S *SINCE*] [-f *PAT
    -f, --filter, --sender *PATTERN*
       Filter messages by sender username, display name, or handle (case-insensitive substring or regex).
 
-grm msg send [-a *FILE*] [-m] [-C "*CAPTION*"] [-t *TOPIC_ID*] *CHAT_ID* ["*MESSAGE*"]
+grm msg send [-a *FILE*] [-m] [-C "*CAPTION*"] [-t *TOPIC_ID*] [-r *MSG_ID*] *CHAT_ID* ["*MESSAGE*"]
    Send text message, document, or media attachment. Supports native Telegram Markdown formatting
    (``**bold**``, ``__italic__``, ``~~strike~~``, ``||spoiler||``, inline/fenced code, links).
 
@@ -198,6 +210,9 @@ grm msg send [-a *FILE*] [-m] [-C "*CAPTION*"] [-t *TOPIC_ID*] *CHAT_ID* ["*MESS
 
    -t, --topic *TOPIC_ID*
       Target specific forum topic ID.
+
+   -r, --reply-to *MSG_ID*
+      Reply to a specific message ID.
 
 grm msg info *CHAT_ID* *MESSAGE_ID*
    Display detailed JSON payload for a message.
@@ -301,7 +316,7 @@ grm file get [-A] [-o *OUTPUT*] [-t *TOPIC_ID*] [-n *LIMIT*] [--type photo|video
 story
 -----
 
-grm story post [-f *PATH* | -p *PATH* | -v *PATH*] [-c *CAPTION*] [--privacy everyone|contacts|close_friends] [--period *TIME*] [--pinned] [--protect] [-C *CHAT_ID*]
+grm story post [-f *PATH* | -p *PATH* | -v *PATH*] [-c *CAPTION*] [--privacy everyone|contacts|close_friends] [--period *TIME*] [--pinned] [--protect] [-l *URL*] [-r *EMOJI*] [-C *CHAT_ID*]
    Publish a photo or video story.
 
    -f, --file *PATH*
@@ -346,7 +361,7 @@ grm story ls [-C *CHAT_ID*] [-n *LIMIT*] [-p] [-a] [-A]
    -n, --limit *LIMIT*
       Maximum stories to display (default: 20).
 
-   -p, --pinned
+   -p, --pinned, --posts
       List stories posted to profile/chat page (profile posts).
 
    -a, --archived
@@ -371,10 +386,10 @@ grm story edit -s *STORY_ID* [-p *PHOTO*] [-v *VIDEO*] [-c *CAPTION*] [-l *URL*]
       New story caption.
 
    -l, --link *URL*
-      Clickable link sticker overlay URL.
+      Clickable link sticker overlay URL (requires ``-p``/``-v`` media replacement).
 
    -r, --reaction *EMOJI*
-      Interactive suggested reaction sticker button.
+      Interactive suggested reaction sticker button (requires ``-p``/``-v`` media replacement).
 
    -C, --chat *CHAT_ID*
       Target chat or channel ID.
@@ -388,7 +403,7 @@ grm story info -s *STORY_ID* [-C *CHAT_ID*]
    -C, --chat *CHAT_ID*
       Target chat or channel ID.
 
-grm story viewers -s *STORY_ID* [-n *LIMIT*] [-q *QUERY*] [-C *CHAT_ID*]
+grm story viewers -s *STORY_ID* [-n *LIMIT*] [-q *QUERY*]
    List viewers and reactions for a published story.
 
    -s, --story-id *ID*
@@ -399,9 +414,6 @@ grm story viewers -s *STORY_ID* [-n *LIMIT*] [-q *QUERY*] [-C *CHAT_ID*]
 
    -q, --query *TEXT*
       Filter viewers by name or username.
-
-   -C, --chat *CHAT_ID*
-      Target chat or channel ID.
 
 grm story pin -s *STORY_ID* [-C *CHAT_ID*]
    Pin story to chat page/profile under permanent Posts.
@@ -612,33 +624,6 @@ EXIT STATUS
 
 2
    Invalid CLI arguments or usage syntax error.
-
-PLANNED FEATURES & ROADMAP
-==========================
-
-The following feature modules represent the planned functional roadmap for **grm**:
-
-Contact Management
-------------------
-
-* ``grm contact ls``: List saved contacts and online availability status (TDLib ``getContacts``).
-* ``grm contact info <user_id|phone|handle>``: Inspect user profile details and bio (TDLib ``getUser``, ``getUserFullInfo``).
-* ``grm contact add <phone> <first_name> [last_name] [--share-phone]``: Import or add new contact (TDLib ``addContact``, ``importContacts``).
-* ``grm contact delete <user_id>``: Remove user from contacts (TDLib ``removeContacts``).
-
-Silent & Scheduled Messages
----------------------------
-
-* ``grm msg send <chat_id> "<message>" [--silent] [--schedule-at "<datetime|duration>"] [--send-when-online]``: Send silent notifications (TDLib ``disable_notification``), schedule delivery at date/time (TDLib ``messageSchedulingStateSendAtDate``), or deliver when online (TDLib ``messageSchedulingStateSendWhenOnline``).
-* ``grm msg scheduled ls <chat_id>``: View pending scheduled messages.
-* ``grm msg scheduled delete <chat_id> <message_id>``: Cancel pending scheduled message.
-
-Audio & Voice Note Engine
--------------------------
-
-* ``grm audio send <chat_id> <file_path> [--title "<title>"] [--performer "<performer>"] [--silent]``: Send audio files with metadata (TDLib ``inputMessageAudio``).
-* ``grm audio voice <chat_id> <voice_ogg_path> [--convert] [--silent]``: Send OGG/Opus voice notes (TDLib ``inputMessageVoiceNote``).
-* ``grm audio info <file_path>``: Inspect audio duration, sample rate, channels, and codec via libsox.
 
 ENVIRONMENT
 ===========

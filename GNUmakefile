@@ -117,7 +117,8 @@ lint: release doc-check
 	fi
 
 analyze:
-	$(SCAN_BUILD) --status-bugs $(CMAKE) --build $(BUILD_DIR) --clean-first
+	$(SCAN_BUILD) $(CMAKE) -B $(BUILD_DIR)-analyze -G Ninja -DCMAKE_BUILD_TYPE=Debug -DENABLE_ASAN=OFF -DENABLE_TSAN=OFF
+	$(SCAN_BUILD) --status-bugs $(CMAKE) --build $(BUILD_DIR)-analyze --clean-first
 
 # Documentation
 doc-check:
@@ -172,10 +173,13 @@ install-man:
 
 install-completions: release
 	install -d $(DESTDIR)$(BASH_COMPLETION_DIR)
-	@if [ -x $(BUILD_DIR)/grm ]; then \
-		$(BUILD_DIR)/grm completion bash > completions/grm.bash 2>/dev/null || true; \
+	@if [ -x $(BUILD_DIR)/grm ] && $(BUILD_DIR)/grm completion bash > $(BUILD_DIR)/grm.bash.tmp 2>/dev/null; then \
+		mv $(BUILD_DIR)/grm.bash.tmp $(BUILD_DIR)/grm.bash; \
+		install -m 0644 $(BUILD_DIR)/grm.bash $(DESTDIR)$(BASH_COMPLETION_DIR)/grm; \
+	else \
+		rm -f $(BUILD_DIR)/grm.bash.tmp; \
+		install -m 0644 completions/grm.bash $(DESTDIR)$(BASH_COMPLETION_DIR)/grm; \
 	fi
-	install -m 0644 completions/grm.bash $(DESTDIR)$(BASH_COMPLETION_DIR)/grm
 
 uninstall:
 	rm -f $(DESTDIR)$(BINDIR)/grm

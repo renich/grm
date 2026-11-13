@@ -25,9 +25,11 @@ forum topics, media uploads/downloads, folders, stories, and emoji statuses.
 %autosetup -n %{name}-v%{version} -p1
 
 %build
-%cmake -G Ninja -DCMAKE_BUILD_TYPE=Release
+%cmake -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=clang++ -DGRM_EMBED_USER_RPATH=OFF -DCMAKE_SKIP_RPATH=ON
 %cmake_build
 rst2man docs/man/grm.1.rst %{name}.1
+sed -i 's/\.SH Name/\.SH NAME/' %{name}.1
+sed -i 's/\.SH Author/\.SH Authors/' %{name}.1
 
 %install
 %cmake_install

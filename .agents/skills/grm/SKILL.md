@@ -142,7 +142,7 @@ grm chat info -1002312480906 -F json
 grm chat create group --private "Internal Ops"
 
 # Create a new broadcast channel
-grm chat create channel --public "News Wire" "Official public release updates"
+grm chat create channel --public "News Wire"
 
 # Update chat title or description
 grm chat set-title -1002312480906 "NorTK Operations"
@@ -222,7 +222,7 @@ grm msg pin -1002312480906 3801088000
 grm msg unpin -1002312480906 3801088000
 
 # Unpin all messages in a chat
-grm msg unpin-all -1002312480906
+grm msg unpin --all -1002312480906
 
 # Delete message (alias: rm; optional: --for-everyone)
 grm msg delete --for-everyone -1002312480906 3801088000
@@ -266,7 +266,7 @@ grm topic delete -1003950065700 2
 Download attachments directly from chat history or bulk download media by type.
 
 ```bash
-# Download specific attachments by message ID (alias: download-all)
+# Download specific attachments by message ID (use -A|--all to bulk download)
 grm file get -o ~/Downloads -1002312480906 3801088000 3801088005
 
 # Bulk download all documents from a chat or topic
@@ -345,7 +345,7 @@ grm story info --story-id 42 -F json
 # List story viewers and reactions (alias: interactions)
 grm story viewers --story-id 42 --limit 50
 
-# Edit story media or caption
+# Edit story media and/or caption (interactive overlays require -p or -v media replacement)
 grm story edit --story-id 42 --caption "Updated caption text"
 
 # Pin/unpin story to profile page "Posts" tab

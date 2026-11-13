@@ -37,6 +37,21 @@ void test_duration_parsing() {
   auto d_invalid = grm::parse_duration_string("invalid");
   TEST_ASSERT(!d_invalid.has_value());
 
+  auto d_overflow = grm::parse_duration_string("9999999999h");
+  TEST_ASSERT(!d_overflow.has_value());
+
+  auto d_overflow_s = grm::parse_duration_string("999999999999s");
+  TEST_ASSERT(!d_overflow_s.has_value());
+
+  auto d_overflow_multi = grm::parse_duration_string("1000000w1000000w");
+  TEST_ASSERT(!d_overflow_multi.has_value());
+
+  auto d_negative = grm::parse_duration_string("-5m");
+  TEST_ASSERT(!d_negative.has_value());
+
+  auto d_neg_num = grm::parse_duration_string("-10");
+  TEST_ASSERT(!d_neg_num.has_value());
+
   std::cout << "[PASS] test_duration_parsing\n";
 }
 
@@ -44,9 +59,10 @@ void test_status_args_parsing() {
   {
     grm::StatusSetOptions opts;
     std::string err;
-    std::vector<std::string> args = {"--emoji",    "5368324170671202288",
-                                     "--duration", "2h",
-                                     "--chat",     "-10012345"};
+    std::vector<std::string> args = {
+        "--emoji", "5368324170671202288", "--duration", "2h",
+        "--chat",  "-10012345",
+    };
     bool ok = grm::parse_status_set_args(args, opts, err);
     TEST_ASSERT(ok);
     TEST_ASSERT(opts.custom_emoji_id == "5368324170671202288");
@@ -93,6 +109,42 @@ void test_status_args_parsing() {
     TEST_ASSERT(opts.packs);
     TEST_ASSERT(!opts.recent);
     TEST_ASSERT(opts.filter == "💻");
+  }
+
+  {
+    // Conflicting --recent and --packs rejected
+    grm::StatusListOptions opts;
+    std::string err;
+    std::vector<std::string> args = {"--recent", "--packs"};
+    bool ok = grm::parse_status_ls_args(args, opts, err);
+    TEST_ASSERT(!ok);
+    TEST_ASSERT(!err.empty());
+  }
+
+  {
+    // Non-numeric and zero custom emoji IDs rejected
+    grm::StatusSetOptions opts;
+    std::string err;
+    TEST_ASSERT(!grm::parse_status_set_args({"--emoji", "abc"}, opts, err));
+    TEST_ASSERT(!err.empty());
+    err.clear();
+    TEST_ASSERT(!grm::parse_status_set_args({"--emoji", "0"}, opts, err));
+    TEST_ASSERT(!err.empty());
+  }
+
+  {
+    // Truncated flags rejected across status subcommands
+    grm::StatusListOptions ls_opts;
+    grm::StatusSetOptions set_opts;
+    grm::StatusClearOptions clear_opts;
+    std::string err;
+    TEST_ASSERT(!grm::parse_status_ls_args({"--filter"}, ls_opts, err));
+    TEST_ASSERT(!grm::parse_status_set_args({"--emoji"}, set_opts, err));
+    TEST_ASSERT(!grm::parse_status_set_args({"--emoji", "12345", "--duration"},
+                                            set_opts, err));
+    TEST_ASSERT(!grm::parse_status_set_args({"--emoji", "12345", "--chat"},
+                                            set_opts, err));
+    TEST_ASSERT(!grm::parse_status_clear_args({"--chat"}, clear_opts, err));
   }
 
   std::cout << "[PASS] test_status_args_parsing\n";

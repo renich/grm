@@ -36,6 +36,9 @@ main() {
   # Update CMakeLists.txt
   sed -i -E "s/^project\(grm VERSION [0-9]+\.[0-9]+\.[0-9]+/project(grm VERSION ${target_version}/" CMakeLists.txt
 
+  # Update GNUmakefile fallback VERSION
+  sed -i -E "s/^VERSION \?= [0-9]+\.[0-9]+\.[0-9]+/VERSION ?= ${target_version}/" GNUmakefile
+
   # Update docs/conf.py if present
   if [[ -f docs/conf.py ]]; then
     sed -i -E "s/^release = .*/release = '${target_version}'/" docs/conf.py
@@ -56,7 +59,7 @@ main() {
   if grep -q "\[Unreleased\]" CHANGELOG.rst; then
     sed -i "/\[Unreleased\]/a \\
 \\
-[${target_version}] - ${release_date}\\
+[${target_version}] — ${release_date}\\
 ====================" CHANGELOG.rst
   fi
 
@@ -65,7 +68,7 @@ main() {
   make doc-check
 
   echo "==> Creating release commit..."
-  git add CMakeLists.txt docs/conf.py CHANGELOG.rst packaging/ 2>/dev/null || true
+  git add CMakeLists.txt GNUmakefile docs/conf.py CHANGELOG.rst packaging/ 2>/dev/null || true
   git commit -m "chore(release): bump version to ${target_version}"
 
   echo "==> Creating GPG-signed tag v${target_version}..."

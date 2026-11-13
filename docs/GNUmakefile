@@ -73,7 +73,7 @@ doc-check:
 		echo "Warning: crstlint not found in PATH; skipping crstlint scan."; \
 	fi
 	@if command -v $(RSTCHECK) >/dev/null 2>&1; then \
-		$(RSTCHECK) --config .rstcheck.cfg user/grm.rst man/grm.1.rst adrs/*.rst 2>/dev/null || true; \
+		$(RSTCHECK) --config .rstcheck.cfg user/grm.rst man/grm.1.rst adrs/*.rst; \
 	fi
 
 install-man: man

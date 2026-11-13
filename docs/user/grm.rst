@@ -104,7 +104,7 @@ grm logout
 Chat & Group Management
 -----------------------
 
-grm chat ls [-n|--limit <N>] [-S|--since <duration|date>] [-f|--filter <pattern>]
+grm chat ls [-n|--limit <N>] [-S|--since <duration|date>] [-f|--filter <pattern>] [-F|--folder <id>]
    List active chats, supergroups, channels, and private conversations.
 
    -n, --limit <N>
@@ -116,10 +116,13 @@ grm chat ls [-n|--limit <N>] [-S|--since <duration|date>] [-f|--filter <pattern>
    -f, --filter <pattern>
       Filter chats by title, type, or ID (case-insensitive substring or regex). Can be passed multiple times.
 
+   -F, --folder <id>
+      Filter chats by folder ID.
+
 grm chat create group [--private|--public] "<title>"
    Create a new basic group or supergroup.
 
-grm chat create channel [--private|--public] "<title>" ["<description>"]
+grm chat create channel [--private|--public] "<title>"
    Create a new broadcast channel.
 
 grm chat info <chat_id>
@@ -164,23 +167,26 @@ grm msg ls [-n|--limit <N>] [-t|--topic <id>] [-S|--since <duration|date>] [-f|-
 grm msg pin <chat_id> <message_id>
    Pin a specific message in a chat or supergroup.
 
-grm msg unpin <chat_id> <message_id>
-   Unpin a specific message in a chat or supergroup.
+grm msg unpin [-a|--all] <chat_id> [<message_id>]
+   Unpin a specific message or all pinned messages in a chat or supergroup.
 
-grm msg unpin-all <chat_id>
-   Unpin all pinned messages in a chat or supergroup.
+   -a, --all
+      Unpin all pinned messages in the chat.
 
-grm msg export [-f|--format csv|json] [-o|--output <file>] [-t|--topic <id>] <chat_id>
-   Export chat or topic history to a CSV or JSON file.
+grm msg export [-f|--format csv|json|jsonl|ndjson] [-o|--output <file>] [-t|--topic <id>] [-n|--limit <N>] <chat_id>
+   Export chat or topic history to a CSV, JSON, or JSONL/NDJSON file.
 
    -f, --format <fmt>
-      Export file format: ``csv`` or ``json``.
+      Export file format: ``csv``, ``json``, ``jsonl``, or ``ndjson``.
 
    -o, --output <file>
       Output target file path.
 
    -t, --topic <id>
       Target specific forum topic ID.
+
+   -n, --limit <N>
+      Maximum number of messages to export.
 
 grm msg search [-q|--query "<query>"] [-n|--limit <N>] [-t|--topic <id>] [-S|--since <duration|date>] [-f|--filter <pattern>] <chat_id>
    Search message history using query pattern or regex.
@@ -200,7 +206,7 @@ grm msg search [-q|--query "<query>"] [-n|--limit <N>] [-t|--topic <id>] [-S|--s
    -f, --filter, --sender <pattern>
       Filter messages by sender username, display name, or handle (case-insensitive substring or regex).
 
-grm msg send [-a|--attach <file>] [-m|--media] [-C|--caption "<text>"] [-t|--topic <id>] <chat_id> ["<message>"]
+grm msg send [-a|--attach <file>] [-m|--media] [-C|--caption "<text>"] [-t|--topic <id>] [-r|--reply-to <msg_id>] <chat_id> ["<message>"]
    Send a text message, document, or media file attachment. Supports native Telegram Markdown formatting
    (``**bold**``, ``__italic__``, ``~~strike~~``, ``||spoiler||``, inline/fenced code, links).
 
@@ -215,6 +221,9 @@ grm msg send [-a|--attach <file>] [-m|--media] [-C|--caption "<text>"] [-t|--top
 
    -t, --topic <id>
       Target specific forum topic ID.
+
+   -r, --reply-to <msg_id>
+      Reply to a specific message ID.
 
 grm msg info <chat_id> <message_id>
    View detailed message JSON metadata.
@@ -297,7 +306,7 @@ grm topic delete <supergroup_id> <topic_id>
 Story Management
 ----------------
 
-grm story post [-f|--file <path>|-p|--photo <path>|-v|--video <path>] [--caption <caption>] [--privacy everyone|contacts|close_friends] [--period <time>] [--pinned] [--protect] [-l|--link <url>] [-r|--reaction <emoji>] [-C|--chat <id>]
+grm story post [-f|--file <path>|-p|--photo <path>|-v|--video <path>] [-c|--caption <caption>] [--privacy everyone|contacts|close_friends] [--period <time>] [--pinned] [--protect] [-l|--link <url>] [-r|--reaction <emoji>] [-C|--chat <id>]
    Publish a new photo or video story with optional link and reaction sticker overlays.
 
    -f, --file <path>
@@ -349,10 +358,10 @@ grm story edit -s|--story-id <id> [--photo <path>|--video <path>] [--caption <ca
       New story caption.
 
    -l, --link <url>
-      Add or update clickable link sticker overlay URL.
+      Add or update clickable link sticker overlay URL (requires ``-p``/``-v`` media replacement).
 
    -r, --reaction <emoji>
-      Add or update interactive reaction button emoji.
+      Add or update interactive reaction button emoji (requires ``-p``/``-v`` media replacement).
 
    -C, --chat <id>
       Target chat or channel ID (default: personal account).
@@ -366,7 +375,7 @@ grm story info -s|--story-id <id> [-C|--chat <id>]
    -C, --chat <id>
       Target chat or channel ID.
 
-grm story viewers -s|--story-id <id> [-n|--limit <N>] [-q|--query <text>] [-C|--chat <id>]
+grm story viewers -s|--story-id <id> [-n|--limit <N>] [-q|--query <text>]
    List viewers and reactions for a story posted by your account.
 
    -s, --story-id <id>
@@ -377,9 +386,6 @@ grm story viewers -s|--story-id <id> [-n|--limit <N>] [-q|--query <text>] [-C|--
 
    -q, --query <text>
       Filter viewers by name or username.
-
-   -C, --chat <id>
-      Target chat or channel ID.
 
 grm story pin -s|--story-id <id> [-C|--chat <id>]
    Pin an active story to your profile page under the permanent "Posts" tab.
@@ -683,44 +689,6 @@ Examples
       # Forward as a copy without original forward header into forum topic 5
       grm msg forward -c -t 5 -100123456789 -100987654321 42 43 44
 
-Planned Features & Architectural Roadmap
-========================================
-
-The following feature specifications define the planned functional roadmap for **grm**:
-
-Contact Management
-------------------
-
-Complete management for Telegram contact lists and user profiles:
-
-* ``grm contact ls``: List all saved Telegram contacts and their online availability status via ``getContacts``.
-* ``grm contact info <user_id|phone|handle>``: Inspect user profile details, bio, phone number, and restrictions via ``getUser`` and ``getUserFullInfo``.
-* ``grm contact add <phone> <first_name> [last_name] [--share-phone]``: Import or add a new user to contacts via ``addContact`` and ``importContacts``.
-* ``grm contact delete <user_id>``: Remove user from contacts list via ``removeContacts``.
-
-Silent & Scheduled Messages
----------------------------
-
-Advanced message delivery controls utilizing TDLib's ``messageSendOptions``:
-
-* ``grm msg send <chat_id> "<message>" [--silent] [--schedule-at "<datetime|duration>"] [--send-when-online]``:
-
-  * ``--silent``/``-s``: Delivers the message silently without triggering sound or vibration notifications (``disable_notification: true``).
-  * ``--schedule-at "<datetime|duration>"``: Schedules delivery at a specific date/time or relative duration via ``messageSchedulingStateSendAtDate``.
-  * ``--send-when-online``: Delivers private chat messages automatically when the recipient comes online via ``messageSchedulingStateSendWhenOnline``.
-
-* ``grm msg scheduled ls <chat_id>``: View pending scheduled messages in a chat or topic thread.
-* ``grm msg scheduled delete <chat_id> <message_id>``: Cancel and delete a pending scheduled message.
-
-Audio & Voice Note Engine
--------------------------
-
-First-class audio transmission and voice note processing:
-
-* ``grm audio send <chat_id> <file_path> [--title "<title>"] [--performer "<performer>"] [--silent]``: Send audio files with metadata via ``inputMessageAudio``.
-* ``grm audio voice <chat_id> <voice_ogg_path> [--convert] [--silent]``: Send voice notes (OGG/Opus format) via ``inputMessageVoiceNote``.
-* ``grm audio info <file_path>``: Inspect audio duration, sample rate, channels, and codec details via libsox.
-
 Project Roadmap & Status
 ========================
 
@@ -730,7 +698,7 @@ The following features and specifications have been implemented and verified:
 - [x] **Introspective Shell Completion**: Native ``grm completion <bash|zsh|fish>`` engine with dynamic loader wrapper script.
 - [x] **GNU Standard Makefile**: Default ``PREFIX ?= /usr/local`` with ``PREFIX_USER ?= $(HOME)/.local`` for non-root ``make install-local`` and ``make install-user``.
 - [x] **File Engine Consolidation**: Unified ``grm file get [-A|--all] <chat_id> [<message_ids...>]`` syntax.
-- [x] **Message Pin & Unpin**: Consolidated ``grm msg pin``, ``grm msg unpin``, and ``grm msg unpin-all``.
+- [x] **Message Pin & Unpin**: Consolidated ``grm msg pin`` and ``grm msg unpin [-a|--all]``.
 - [x] **Chat Folder Management**: Full CRUD via ``grm folder ls|create|edit|delete``.
 - [x] **Universal Cross-Domain Search**: Multi-domain search via ``grm search [chats|supergroups|channels|msgs|users|files]``.
 - [x] **Story & Emoji Status Management**: Full lifecycle support via ``grm story`` and ``grm status``.

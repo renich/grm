@@ -44,10 +44,11 @@ void test_story_post_arg_parsing() {
   {
     grm::StoryPostOptions opts;
     std::string err;
-    std::vector<std::string> args = {"--photo",   "test.jpg",  "--caption",
-                                     "Hello",     "--privacy", "contacts",
-                                     "--period",  "12h",       "--pinned",
-                                     "--protect", "--chat",    "12345"};
+    std::vector<std::string> args = {
+        "--photo",   "test.jpg",  "--caption", "Hello",
+        "--privacy", "contacts",  "--period",  "12h",
+        "--pinned",  "--protect", "--chat",    "12345",
+    };
     bool ok = grm::parse_story_post_args(args, opts, err);
     TEST_ASSERT(ok);
     TEST_ASSERT(opts.photo_path == "test.jpg");
@@ -63,8 +64,12 @@ void test_story_post_arg_parsing() {
   {
     grm::StoryPostOptions opts;
     std::string err;
-    std::vector<std::string> args = {"--video", "clip.mp4", "--privacy",
-                                     "close_friends"};
+    std::vector<std::string> args = {
+        "--video",
+        "clip.mp4",
+        "--privacy",
+        "close_friends",
+    };
     bool ok = grm::parse_story_post_args(args, opts, err);
     TEST_ASSERT(ok);
     TEST_ASSERT(opts.video_path == "clip.mp4");
@@ -77,8 +82,12 @@ void test_story_post_arg_parsing() {
     // Both photo and video error
     grm::StoryPostOptions opts;
     std::string err;
-    std::vector<std::string> args = {"--photo", "test.jpg", "--video",
-                                     "test.mp4"};
+    std::vector<std::string> args = {
+        "--photo",
+        "test.jpg",
+        "--video",
+        "test.mp4",
+    };
     bool ok = grm::parse_story_post_args(args, opts, err);
     TEST_ASSERT(!ok);
     TEST_ASSERT(!err.empty());
@@ -98,8 +107,12 @@ void test_story_post_arg_parsing() {
     // Invalid privacy
     grm::StoryPostOptions opts;
     std::string err;
-    std::vector<std::string> args = {"--photo", "test.jpg", "--privacy",
-                                     "public_only"};
+    std::vector<std::string> args = {
+        "--photo",
+        "test.jpg",
+        "--privacy",
+        "public_only",
+    };
     bool ok = grm::parse_story_post_args(args, opts, err);
     TEST_ASSERT(!ok);
   }
@@ -145,9 +158,10 @@ void test_story_ls_and_delete_args() {
   {
     grm::StoryEditOptions opts;
     std::string err;
-    std::vector<std::string> args = {"--story-id",  "42",      "--caption",
-                                     "New Caption", "--photo", "/tmp/test.jpg",
-                                     "--chat",      "98765"};
+    std::vector<std::string> args = {
+        "--story-id",    "42",     "--caption", "New Caption", "--photo",
+        "/tmp/test.jpg", "--chat", "98765",
+    };
     bool ok = grm::parse_story_edit_args(args, opts, err);
     TEST_ASSERT(ok);
     TEST_ASSERT(opts.story_id == 42);
@@ -288,14 +302,25 @@ void test_story_info_and_viewers_args() {
   {
     grm::StoryViewersOptions opts;
     std::string err;
-    std::vector<std::string> args = {"--story-id", "101",   "--limit", "25",
-                                     "--query",    "alice", "-C",      "12345"};
+    std::vector<std::string> args = {
+        "--story-id", "101", "--limit", "25", "--query", "alice",
+    };
     bool ok = grm::parse_story_viewers_args(args, opts, err);
     TEST_ASSERT(ok);
     TEST_ASSERT(opts.story_id == 101);
     TEST_ASSERT(opts.limit == 25);
     TEST_ASSERT(opts.query == "alice");
-    TEST_ASSERT(opts.chat_id == 12345);
+  }
+
+  {
+    // --chat is rejected on story viewers (TDLib getStoryInteractions only
+    // supports personal stories)
+    grm::StoryViewersOptions opts;
+    std::string err;
+    std::vector<std::string> args = {"--story-id", "101", "-C", "12345"};
+    bool ok = grm::parse_story_viewers_args(args, opts, err);
+    TEST_ASSERT(!ok);
+    TEST_ASSERT(!err.empty());
   }
 
   std::cout << "[PASS] test_story_info_and_viewers_args\n";
@@ -326,8 +351,9 @@ void test_story_pin_react_privacy_args() {
   {
     grm::StoryReactOptions opts;
     std::string err;
-    std::vector<std::string> args = {"--story-id", "55", "--emoji",
-                                     "🔥",         "-C", "777"};
+    std::vector<std::string> args = {
+        "--story-id", "55", "--emoji", "🔥", "-C", "777",
+    };
     bool ok = grm::parse_story_react_args(args, opts, err);
     TEST_ASSERT(ok);
     TEST_ASSERT(opts.story_id == 55);
@@ -338,8 +364,12 @@ void test_story_pin_react_privacy_args() {
   {
     grm::StoryPrivacyOptions opts;
     std::string err;
-    std::vector<std::string> args = {"--story-id", "55", "--privacy",
-                                     "close_friends"};
+    std::vector<std::string> args = {
+        "--story-id",
+        "55",
+        "--privacy",
+        "close_friends",
+    };
     bool ok = grm::parse_story_privacy_args(args, opts, err);
     TEST_ASSERT(ok);
     TEST_ASSERT(opts.story_id == 55);
@@ -442,13 +472,15 @@ void test_story_equals_flag_parsing() {
   {
     grm::StoryPostOptions opts;
     std::string err;
-    std::vector<std::string> args = {"--photo=/tmp/pic.jpg",
-                                     "--caption=hello",
-                                     "--link=https://example.com",
-                                     "--reaction=🔥",
-                                     "--privacy=contacts",
-                                     "--period=2d",
-                                     "--chat=12345"};
+    std::vector<std::string> args = {
+        "--photo=/tmp/pic.jpg",
+        "--caption=hello",
+        "--link=https://example.com",
+        "--reaction=🔥",
+        "--privacy=contacts",
+        "--period=2d",
+        "--chat=12345",
+    };
     bool ok = grm::parse_story_post_args(args, opts, err);
     TEST_ASSERT(ok);
     TEST_ASSERT(opts.photo_path == "/tmp/pic.jpg");
@@ -466,7 +498,8 @@ void test_story_equals_flag_parsing() {
     std::vector<std::string> args = {
         "--story-id=88",  "--video=/tmp/vid.mp4",
         "--caption=edit", "--link=https://example.com",
-        "--reaction=🚀",  "--chat=99"};
+        "--reaction=🚀",  "--chat=99",
+    };
     bool ok = grm::parse_story_edit_args(args, opts, err);
     TEST_ASSERT(ok);
     TEST_ASSERT(opts.story_id == 88);
@@ -492,14 +525,25 @@ void test_story_equals_flag_parsing() {
   {
     grm::StoryViewersOptions opts;
     std::string err;
-    std::vector<std::string> args = {"--story-id=10", "--query=bob",
-                                     "--limit=15", "--chat=55"};
+    std::vector<std::string> args = {
+        "--story-id=10",
+        "--query=bob",
+        "--limit=15",
+    };
     bool ok = grm::parse_story_viewers_args(args, opts, err);
     TEST_ASSERT(ok);
     TEST_ASSERT(opts.story_id == 10);
     TEST_ASSERT(opts.query == "bob");
     TEST_ASSERT(opts.limit == 15);
-    TEST_ASSERT(opts.chat_id == 55);
+  }
+
+  {
+    grm::StoryViewersOptions opts;
+    std::string err;
+    std::vector<std::string> args = {"--story-id=10", "--chat=55"};
+    bool ok = grm::parse_story_viewers_args(args, opts, err);
+    TEST_ASSERT(!ok);
+    TEST_ASSERT(!err.empty());
   }
 
   {
@@ -526,13 +570,24 @@ void test_story_equals_flag_parsing() {
   {
     grm::StoryPrivacyOptions opts;
     std::string err;
-    std::vector<std::string> args = {"--story-id=30", "--privacy=contacts",
-                                     "--chat=66"};
+    std::vector<std::string> args = {"--story-id=30", "--privacy=contacts"};
     bool ok = grm::parse_story_privacy_args(args, opts, err);
     TEST_ASSERT(ok);
     TEST_ASSERT(opts.story_id == 30);
     TEST_ASSERT(opts.privacy == "contacts");
-    TEST_ASSERT(opts.chat_id == 66);
+  }
+
+  {
+    grm::StoryPrivacyOptions opts;
+    std::string err;
+    std::vector<std::string> args = {
+        "--story-id=30",
+        "--privacy=contacts",
+        "--chat=66",
+    };
+    bool ok = grm::parse_story_privacy_args(args, opts, err);
+    TEST_ASSERT(!ok);
+    TEST_ASSERT(!err.empty());
   }
 
   std::cout << "[PASS] test_story_equals_flag_parsing\n";
@@ -588,8 +643,9 @@ void test_story_post_file_arg_parsing() {
   {
     grm::StoryPostOptions opts;
     std::string err;
-    std::vector<std::string> args = {"--file", "/tmp/image.png", "--caption",
-                                     "Hello",  "--period",       "24h"};
+    std::vector<std::string> args = {
+        "--file", "/tmp/image.png", "--caption", "Hello", "--period", "24h",
+    };
     bool ok = grm::parse_story_post_args(args, opts, err);
     TEST_ASSERT(ok);
     TEST_ASSERT(opts.photo_path == "/tmp/image.png");
@@ -601,8 +657,12 @@ void test_story_post_file_arg_parsing() {
   {
     grm::StoryPostOptions opts;
     std::string err;
-    std::vector<std::string> args = {"-f", "/tmp/video.mp4", "--caption",
-                                     "Clip"};
+    std::vector<std::string> args = {
+        "-f",
+        "/tmp/video.mp4",
+        "--caption",
+        "Clip",
+    };
     bool ok = grm::parse_story_post_args(args, opts, err);
     TEST_ASSERT(ok);
     TEST_ASSERT(opts.video_path == "/tmp/video.mp4");
@@ -790,6 +850,112 @@ void test_process_story_send_update() {
   std::cout << "[PASS] test_process_story_send_update\n";
 }
 
+void test_story_validation_edge_cases() {
+  // 1. story edit rejects --link/--reaction when no --photo/--video is given
+  {
+    grm::StoryEditOptions opts;
+    std::string err;
+    std::vector<std::string> args = {
+        "--story-id",
+        "42",
+        "--link",
+        "https://example.com",
+    };
+    bool ok = grm::parse_story_edit_args(args, opts, err);
+    TEST_ASSERT(!ok);
+    TEST_ASSERT(!err.empty());
+  }
+  {
+    grm::StoryEditOptions opts;
+    std::string err;
+    std::vector<std::string> args = {"--story-id", "42", "--reaction", "🔥"};
+    bool ok = grm::parse_story_edit_args(args, opts, err);
+    TEST_ASSERT(!ok);
+    TEST_ASSERT(!err.empty());
+  }
+
+  // 2. story post rejects --photo combined with video --file
+  {
+    grm::StoryPostOptions opts;
+    std::string err;
+    std::vector<std::string> args = {
+        "--photo",
+        "/tmp/a.jpg",
+        "--file",
+        "/tmp/b.mp4",
+    };
+    bool ok = grm::parse_story_post_args(args, opts, err);
+    TEST_ASSERT(!ok);
+    TEST_ASSERT(!err.empty());
+  }
+
+  // 3. Invalid --limit <= 0 and --story-id <= 0 across subcommands
+  {
+    grm::StoryListOptions opts;
+    std::string err;
+    TEST_ASSERT(!grm::parse_story_ls_args({"--limit", "0"}, opts, err));
+    TEST_ASSERT(!grm::parse_story_ls_args({"--limit", "-3"}, opts, err));
+    TEST_ASSERT(!grm::parse_story_ls_args({"--limit=0"}, opts, err));
+  }
+  {
+    grm::StoryViewersOptions opts;
+    std::string err;
+    TEST_ASSERT(!grm::parse_story_viewers_args({"--story-id", "0"}, opts, err));
+    TEST_ASSERT(
+        !grm::parse_story_viewers_args({"--story-id", "-1"}, opts, err));
+    TEST_ASSERT(!grm::parse_story_viewers_args(
+        {"--story-id", "10", "--limit", "0"}, opts, err));
+    TEST_ASSERT(!grm::parse_story_viewers_args(
+        {"--story-id", "10", "--limit", "-5"}, opts, err));
+  }
+  {
+    grm::StoryDeleteOptions opts;
+    std::string err;
+    TEST_ASSERT(!grm::parse_story_delete_args({"--story-id", "0"}, opts, err));
+    TEST_ASSERT(!grm::parse_story_delete_args({"-5"}, opts, err));
+  }
+  {
+    grm::StoryInfoOptions opts;
+    std::string err;
+    TEST_ASSERT(!grm::parse_story_info_args({"--story-id=0"}, opts, err));
+  }
+
+  // 4. Truncated flags missing argument values
+  {
+    grm::StoryPostOptions opts;
+    std::string err;
+    TEST_ASSERT(!grm::parse_story_post_args({"--photo"}, opts, err));
+    TEST_ASSERT(!grm::parse_story_post_args({"--file"}, opts, err));
+    TEST_ASSERT(!grm::parse_story_post_args({"--caption"}, opts, err));
+  }
+  {
+    grm::StoryEditOptions opts;
+    std::string err;
+    TEST_ASSERT(!grm::parse_story_edit_args({"--story-id"}, opts, err));
+    TEST_ASSERT(
+        !grm::parse_story_edit_args({"--story-id", "5", "--photo"}, opts, err));
+  }
+  {
+    grm::StoryListOptions opts;
+    std::string err;
+    TEST_ASSERT(!grm::parse_story_ls_args({"--limit"}, opts, err));
+    TEST_ASSERT(!grm::parse_story_ls_args({"--chat"}, opts, err));
+  }
+  {
+    grm::StoryViewersOptions opts;
+    std::string err;
+    TEST_ASSERT(!grm::parse_story_viewers_args({"--story-id"}, opts, err));
+    TEST_ASSERT(!grm::parse_story_viewers_args({"10", "--query"}, opts, err));
+  }
+  {
+    grm::StoryReactOptions opts;
+    std::string err;
+    TEST_ASSERT(!grm::parse_story_react_args({"10", "--emoji"}, opts, err));
+  }
+
+  std::cout << "[PASS] test_story_validation_edge_cases\n";
+}
+
 int main() {
   test_period_parsing();
   test_story_post_arg_parsing();
@@ -802,6 +968,7 @@ int main() {
   test_story_stickers_and_actions_json();
   test_story_equals_flag_parsing();
   test_caption_sanitization_and_truncation();
+  test_story_validation_edge_cases();
   std::cout << "All Story unit tests passed successfully!\n";
   return 0;
 }

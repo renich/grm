@@ -46,16 +46,20 @@ bool parse_status_ls_args(const std::vector<std::string> &args,
       opts.filter = arg.substr(9);
     } else if (arg == "-h" || arg == "--help") {
       return false;
-    } else if (!arg.starts_with("-")) {
+    } else if (!arg.starts_with('-')) {
       if (opts.filter.empty()) {
         opts.filter = arg;
       } else {
-        opts.filter += " " + arg;
+        opts.filter += ' ' + arg;
       }
     } else {
       err = "Unknown option: " + arg;
       return false;
     }
+  }
+  if (opts.recent && opts.packs) {
+    err = "Cannot specify both --recent and --packs";
+    return false;
   }
   return true;
 }
@@ -86,7 +90,11 @@ parse_duration_string(std::string_view str) {
     }
     std::string_view num_part = str.substr(num_start, idx - num_start);
     int32_t val = 0;
-    std::from_chars(num_part.data(), num_part.data() + num_part.size(), val);
+    auto [ptr, ec] = std::from_chars(num_part.data(),
+                                     num_part.data() + num_part.size(), val);
+    if (ec != std::errc{} || ptr != num_part.data() + num_part.size()) {
+      return std::unexpected("Duration out of range: " + std::string(str));
+    }
 
     char unit = 's';
     if (idx < str.size() &&
@@ -109,10 +117,10 @@ parse_duration_string(std::string_view str) {
     } else {
       return std::unexpected("Unknown duration unit: " + std::string(1, unit));
     }
-  }
 
-  if (total_secs < 0 || total_secs > 315360000) { // Max ~10 years
-    return std::unexpected("Duration out of range");
+    if (total_secs < 0 || total_secs > 315360000) { // Max ~10 years
+      return std::unexpected("Duration out of range");
+    }
   }
 
   return static_cast<int32_t>(total_secs);
@@ -176,6 +184,11 @@ bool parse_status_set_args(const std::vector<std::string> &args,
 
   if (opts.custom_emoji_id.empty()) {
     err = "Missing required option: --emoji <id>";
+    return false;
+  }
+  auto eid_res = parse_int64(opts.custom_emoji_id);
+  if (!eid_res || *eid_res == 0) {
+    err = "Invalid custom emoji ID: " + opts.custom_emoji_id;
     return false;
   }
 
@@ -303,9 +316,66 @@ static std::string get_sticker_custom_emoji_id(const JsonValue &st) {
     if (auto ce_id = ft->get_string("custom_emoji_id")) {
       return *ce_id;
     }
+    if (auto ce_num = ft->get_int("custom_emoji_id")) {
+      return std::to_string(*ce_num);
+    }
   }
   if (auto ce_id = st.get_string("custom_emoji_id")) {
     return *ce_id;
+  }
+  if (auto ce_num = st.get_int("custom_emoji_id")) {
+    return std::to_string(*ce_num);
+  }
+  return {};
+}
+
+static std::expected<JsonValue, std::string>
+send_tdlib_checked(TdClient &client, const std::string &method,
+                   const std::string &payload, double timeout_sec,
+                   std::string_view context) {
+  auto res = client.send_request(method, payload, timeout_sec);
+  if (!res) {
+    return std::unexpected(std::format("{}: {}", context, res.error()));
+  }
+  if (res->get_string("@type").value_or("") == "error") {
+    int64_t code = res->get_int("code").value_or(0);
+    std::string msg = res->get_string("message").value_or("Unknown error");
+    return std::unexpected(
+        std::format("{}: TDLib Error [{}]: {}", context, code, msg));
+  }
+  return *res;
+}
+
+static std::expected<void, std::string> collect_custom_emoji_pack_ids(
+    TdClient &client, std::vector<std::string> &emoji_ids,
+    std::unordered_map<int64_t, std::string> &pack_titles) {
+  auto packs_res = send_tdlib_checked(
+      client, "getInstalledStickerSets",
+      R"({"sticker_type": {"@type": "stickerTypeCustomEmoji"}})", 15.0,
+      "Failed to fetch installed custom emoji packs");
+  if (!packs_res) {
+    return std::unexpected(packs_res.error());
+  }
+
+  for (const auto &s : packs_res->get_array("sets")) {
+    int64_t set_id = s.get_int("id").value_or(0);
+    std::string title = s.get_string("title").value_or("");
+    if (set_id == 0) {
+      continue;
+    }
+    pack_titles[set_id] = title;
+    auto set_res = send_tdlib_checked(
+        client, "getStickerSet", std::format(R"({{"set_id": {}}})", set_id),
+        10.0, "Failed to fetch custom emoji sticker set");
+    if (!set_res) {
+      return std::unexpected(set_res.error());
+    }
+    for (const auto &st : set_res->get_array("stickers")) {
+      std::string cid = get_sticker_custom_emoji_id(st);
+      if (!cid.empty()) {
+        emoji_ids.push_back(cid);
+      }
+    }
   }
   return {};
 }
@@ -334,87 +404,48 @@ App::cmd_status_ls(const std::vector<std::string> &args) {
   std::unordered_map<int64_t, std::string> pack_titles;
 
   if (opts.recent) {
-    auto res = client_->send_request("getRecentEmojiStatuses", "{}", 10.0);
-    if (res && res->get_string("@type").value_or("") != "error") {
-      auto statuses = res->get_array("emoji_statuses");
-      for (const auto &st : statuses) {
-        if (auto type_obj = st.get_object("type")) {
-          if (type_obj->get_string("@type").value_or("") ==
-              "emojiStatusTypeCustomEmoji") {
-            if (auto id_str = type_obj->get_string("custom_emoji_id")) {
-              emoji_ids.push_back(*id_str);
-            } else if (auto id_num = type_obj->get_int("custom_emoji_id")) {
-              emoji_ids.push_back(std::to_string(*id_num));
-            }
+    auto res =
+        send_tdlib_checked(*client_, "getRecentEmojiStatuses", "{}", 10.0,
+                           "Failed to fetch recent emoji statuses");
+    if (!res) {
+      return std::unexpected(res.error());
+    }
+    for (const auto &st : res->get_array("emoji_statuses")) {
+      if (auto type_obj = st.get_object("type")) {
+        if (type_obj->get_string("@type").value_or("") ==
+            "emojiStatusTypeCustomEmoji") {
+          if (auto id_str = type_obj->get_string("custom_emoji_id")) {
+            emoji_ids.push_back(*id_str);
+          } else if (auto id_num = type_obj->get_int("custom_emoji_id")) {
+            emoji_ids.push_back(std::to_string(*id_num));
           }
         }
       }
     }
   } else if (opts.packs) {
-    auto res = client_->send_request(
-        "getInstalledStickerSets",
-        R"({"sticker_type": {"@type": "stickerTypeCustomEmoji"}})", 15.0);
-    if (res && res->get_string("@type").value_or("") != "error") {
-      auto sets = res->get_array("sets");
-      for (const auto &s : sets) {
-        int64_t set_id = s.get_int("id").value_or(0);
-        std::string title = s.get_string("title").value_or("");
-        if (set_id != 0) {
-          pack_titles[set_id] = title;
-          auto set_res = client_->send_request(
-              "getStickerSet", std::format(R"({{"set_id": {}}})", set_id),
-              10.0);
-          if (set_res && set_res->get_string("@type").value_or("") != "error") {
-            auto stickers = set_res->get_array("stickers");
-            for (const auto &st : stickers) {
-              std::string cid = get_sticker_custom_emoji_id(st);
-              if (!cid.empty()) {
-                emoji_ids.push_back(cid);
-              }
-            }
-          }
-        }
-      }
+    auto pack_res =
+        collect_custom_emoji_pack_ids(*client_, emoji_ids, pack_titles);
+    if (!pack_res) {
+      return std::unexpected(pack_res.error());
     }
   } else {
-    // 1. Installed custom emoji sticker packs (includes official "Animated
-    // Emoji", "Emoticon Emoji", etc.)
-    auto packs_res = client_->send_request(
-        "getInstalledStickerSets",
-        R"({"sticker_type": {"@type": "stickerTypeCustomEmoji"}})", 15.0);
-    if (packs_res && packs_res->get_string("@type").value_or("") != "error") {
-      auto sets = packs_res->get_array("sets");
-      for (const auto &s : sets) {
-        int64_t set_id = s.get_int("id").value_or(0);
-        std::string title = s.get_string("title").value_or("");
-        if (set_id != 0) {
-          pack_titles[set_id] = title;
-          auto set_res = client_->send_request(
-              "getStickerSet", std::format(R"({{"set_id": {}}})", set_id),
-              10.0);
-          if (set_res && set_res->get_string("@type").value_or("") != "error") {
-            auto stickers = set_res->get_array("stickers");
-            for (const auto &st : stickers) {
-              std::string cid = get_sticker_custom_emoji_id(st);
-              if (!cid.empty()) {
-                emoji_ids.push_back(cid);
-              }
-            }
-          }
-        }
-      }
+    auto pack_res =
+        collect_custom_emoji_pack_ids(*client_, emoji_ids, pack_titles);
+    if (!pack_res) {
+      return std::unexpected(pack_res.error());
     }
 
-    // 2. Default emoji statuses
-    auto res = client_->send_request("getDefaultEmojiStatuses", "{}", 10.0);
-    if (res && res->get_string("@type").value_or("") != "error") {
-      auto ids = res->get_array("custom_emoji_ids");
-      for (const auto &id_val : ids) {
-        if (auto s = id_val.as_string()) {
-          emoji_ids.push_back(*s);
-        } else if (auto n = id_val.as_int64()) {
-          emoji_ids.push_back(std::to_string(*n));
-        }
+    auto res =
+        send_tdlib_checked(*client_, "getDefaultEmojiStatuses", "{}", 10.0,
+                           "Failed to fetch default emoji statuses");
+    if (!res) {
+      return std::unexpected(res.error());
+    }
+    for (const auto &id_val : res->get_array("custom_emoji_ids")) {
+      if (auto s = id_val.as_string()) {
+        emoji_ids.push_back(*s);
+      } else if (auto n = id_val.as_int64()) {
+        emoji_ids.push_back(std::to_string(*n));
       }
     }
   }
@@ -446,37 +477,32 @@ App::cmd_status_ls(const std::vector<std::string> &args) {
         if (j > i) {
           ids_json += ", ";
         }
-        ids_json += "\"" + unique_ids[j] + "\"";
+        ids_json += '"';
+        ids_json += escape_json_string(unique_ids[j]);
+        ids_json += '"';
       }
-      ids_json += "]";
+      ids_json += ']';
 
       std::string req = std::format(R"({{"custom_emoji_ids": {}}})", ids_json);
       auto stickers_res =
-          client_->send_request("getCustomEmojiStickers", req, 10.0);
-      if (stickers_res &&
-          stickers_res->get_string("@type").value_or("") != "error") {
-        auto stickers = stickers_res->get_array("stickers");
-        for (size_t idx = 0; idx < stickers.size(); ++idx) {
-          const auto &st = stickers[idx];
-          std::string em = st.get_string("emoji").value_or("");
-          int64_t set_id = st.get_int("set_id").value_or(0);
-          std::string id;
-          if (auto ft = st.get_object("full_type")) {
-            if (auto ce_id = ft->get_string("custom_emoji_id")) {
-              id = *ce_id;
-            }
-          }
-          if (id.empty()) {
-            if (auto ce_id = st.get_string("custom_emoji_id")) {
-              id = *ce_id;
-            }
-          }
-          if (id.empty() && i + idx < unique_ids.size()) {
-            id = unique_ids[i + idx];
-          }
-          details.push_back(EmojiDetail{
-              .id = id, .emoji = em, .set_id = set_id, .pack_title = ""});
+          send_tdlib_checked(*client_, "getCustomEmojiStickers", req, 10.0,
+                             "Failed to resolve custom emoji stickers");
+      if (!stickers_res) {
+        return std::unexpected(stickers_res.error());
+      }
+      for (const auto &st : stickers_res->get_array("stickers")) {
+        std::string id = get_sticker_custom_emoji_id(st);
+        if (id.empty()) {
+          continue;
         }
+        std::string em = st.get_string("emoji").value_or("");
+        int64_t set_id = st.get_int("set_id").value_or(0);
+        details.push_back(EmojiDetail{
+            .id = id,
+            .emoji = em,
+            .set_id = set_id,
+            .pack_title = "",
+        });
       }
     }
   }
@@ -511,22 +537,32 @@ App::cmd_status_ls(const std::vector<std::string> &args) {
     details = std::move(filtered);
   }
 
+  auto build_status_item_json_obj = [](const EmojiDetail &d) {
+    json_object *item_obj = json_object_new_object();
+    json_object_object_add(item_obj, "custom_emoji_id",
+                           json_object_new_string(d.id.c_str()));
+    json_object_object_add(item_obj, "emoji",
+                           json_object_new_string(d.emoji.c_str()));
+    json_object_object_add(item_obj, "set_id", json_object_new_int64(d.set_id));
+    json_object_object_add(item_obj, "pack_title",
+                           json_object_new_string(d.pack_title.c_str()));
+    return item_obj;
+  };
+
   // Render output
-  if (options_.format == fmt::OutputFormat::Json ||
-      options_.format == fmt::OutputFormat::JsonL) {
+  if (options_.format == fmt::OutputFormat::JsonL) {
+    for (const auto &d : details) {
+      json_object *item_obj = build_status_item_json_obj(d);
+      std::cout << json_object_to_json_string_ext(item_obj,
+                                                  JSON_C_TO_STRING_PLAIN)
+                << "\n";
+      json_object_put(item_obj);
+    }
+  } else if (options_.format == fmt::OutputFormat::Json) {
     json_object *arr = json_object_new_array();
     for (const auto &d : details) {
-      json_object *item_obj = json_object_new_object();
-      json_object_object_add(item_obj, "custom_emoji_id",
-                             json_object_new_string(d.id.c_str()));
-      json_object_object_add(item_obj, "emoji",
-                             json_object_new_string(d.emoji.c_str()));
-      json_object_object_add(item_obj, "set_id",
-                             json_object_new_int64(d.set_id));
-      json_object_object_add(item_obj, "pack_title",
-                             json_object_new_string(d.pack_title.c_str()));
       // NOLINTNEXTLINE(readability-suspicious-call-argument)
-      json_object_array_add(arr, item_obj);
+      json_object_array_add(arr, build_status_item_json_obj(d));
     }
     int flags = options_.pretty
                     ? (JSON_C_TO_STRING_PRETTY | JSON_C_TO_STRING_SPACED)
@@ -574,6 +610,10 @@ App::cmd_status_set(const std::vector<std::string> &args) {
   auto auth_res = ensure_authenticated();
   if (!auth_res) {
     return std::unexpected(auth_res.error());
+  }
+
+  if (opts.chat_id != 0) {
+    ensure_chat_loaded(opts.chat_id);
   }
 
   std::string method =
@@ -626,6 +666,10 @@ App::cmd_status_clear(const std::vector<std::string> &args) {
   auto auth_res = ensure_authenticated();
   if (!auth_res) {
     return std::unexpected(auth_res.error());
+  }
+
+  if (opts.chat_id != 0) {
+    ensure_chat_loaded(opts.chat_id);
   }
 
   std::string method =

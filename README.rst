@@ -243,7 +243,7 @@ Usage Highlights
    grm msg export -f json -o history.json -t 2 -1003750297693
 
    # Bulk download all photos from a forum topic
-   grm file download-all -o ~/Downloads -t 2 --type photo -1003750297693
+   grm file get -A -o ~/Downloads -t 2 --type photo -1003750297693
 
    # Publish a Telegram Story with clickable URL and pin to profile
    grm story post --photo assets/logo.png --caption "grm ya soporta historias 🚀 https://gitlab.com/renich/grm" --pinned --period 24h
