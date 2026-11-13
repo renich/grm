@@ -15,7 +15,7 @@ enum class OutputFormat : std::uint8_t {
   Markdown,
   Json,
   JsonL,
-  Plain
+  Plain,
 };
 
 enum class ColorMode : std::uint8_t { Auto, Always, Never };

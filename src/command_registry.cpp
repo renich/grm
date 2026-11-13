@@ -43,8 +43,13 @@ std::string CommandRegistry::render_global_help() const {
      << "  -c, --config <file>   Path to custom configuration file\n"
      << "  -T, --test-dc         Connect to Telegram Test Data Center "
         "environment\n"
-     << "  -F, --format <fmt>    Output format: human, markdown, json, plain "
-        "(default: auto)\n"
+     << "  -F, --format <fmt>    Output format: human, markdown, json, jsonl, "
+        "plain (default: auto)\n"
+     << "  -p, -P, --pretty      Pretty-print JSON output\n"
+     << "  -N, --name-format <f> Sender name format: full, username\n"
+     << "  -u, --username        Display sender @username instead of full "
+        "name\n"
+     << "      --full-name       Display sender full name\n"
      << "      --color <mode>    Set ANSI color mode: auto, always, never (or "
         "--no-color)\n\n"
      << "Commands:\n";
@@ -190,7 +195,7 @@ CommandRegistry::render_subcommand_help(const std::string &cmd_name,
       std::string choices_str;
       for (size_t i = 0; i < opt.choices.size(); ++i) {
         if (i > 0)
-          choices_str += "|";
+          choices_str += '|';
         choices_str += opt.choices[i];
       }
       opt_desc += " (" + choices_str + ")";
@@ -217,8 +222,13 @@ std::string CommandRegistry::render_all_help() const {
      << "  -c, --config <file>   Path to custom configuration file\n"
      << "  -T, --test-dc         Connect to Telegram Test Data Center "
         "environment\n"
-     << "  -F, --format <fmt>    Output format: human, markdown, json, plain "
-        "(default: auto)\n"
+     << "  -F, --format <fmt>    Output format: human, markdown, json, jsonl, "
+        "plain (default: auto)\n"
+     << "  -p, -P, --pretty      Pretty-print JSON output\n"
+     << "  -N, --name-format <f> Sender name format: full, username\n"
+     << "  -u, --username        Display sender @username instead of full "
+        "name\n"
+     << "      --full-name       Display sender full name\n"
      << "      --color <mode>    Set ANSI color mode: auto, always, never (or "
         "--no-color)\n\n"
      << "Commands:\n\n";
@@ -227,10 +237,18 @@ std::string CommandRegistry::render_all_help() const {
     const auto &cmd = commands_[c_idx];
     ss << std::format("{}: {}\n", cmd.name, cmd.description);
 
+    const bool is_single_cmd =
+        (cmd.subcommands.size() == 1 && cmd.subcommands[0].name == cmd.name);
     for (size_t s_idx = 0; s_idx < cmd.subcommands.size(); ++s_idx) {
       const auto &sub = cmd.subcommands[s_idx];
       std::string line;
-      if (sub.synopsis.empty()) {
+      if (is_single_cmd) {
+        if (sub.synopsis.empty()) {
+          line = std::format("grm {}", cmd.name);
+        } else {
+          line = std::format("grm {} {}", cmd.name, sub.synopsis);
+        }
+      } else if (sub.synopsis.empty()) {
         line = std::format("grm {} {}", cmd.name, sub.name);
       } else {
         line = std::format("grm {} {} {}", cmd.name, sub.name, sub.synopsis);
@@ -256,7 +274,7 @@ std::string CommandRegistry::render_all_help() const {
           std::string choices_str;
           for (size_t i = 0; i < opt.choices.size(); ++i) {
             if (i > 0)
-              choices_str += "|";
+              choices_str += '|';
             choices_str += opt.choices[i];
           }
           opt_desc += " (" + choices_str + ")";
@@ -288,36 +306,66 @@ std::string CommandRegistry::render_global_help_json(bool pretty) const {
   json_object *global_opts_arr = json_object_new_array();
   const std::vector<OptionSpec> global_opts = {
       {"-h", "--help", "", "Show summary help screen", {}},
-      {"-H",
-       "--help=all",
-       "",
-       "Show exhaustive help for all commands and subcommands",
-       {}},
+      {
+          "-H",
+          "--help=all",
+          "",
+          "Show exhaustive help for all commands and subcommands",
+          {},
+      },
       {"-V", "--version", "", "Display version and build environment info", {}},
       {"-v", "--verbose", "", "Enable verbose TDLib state output", {}},
       {"-d", "--debug", "", "Enable debug tracing", {}},
       {"-q", "--quiet", "", "Suppress non-error informational messages", {}},
       {"-c", "--config", "<file>", "Path to custom configuration file", {}},
-      {"-T",
-       "--test-dc",
-       "",
-       "Connect to Telegram Test Data Center environment",
-       {}},
-      {"-F",
-       "--format",
-       "<fmt>",
-       "Output format: human, markdown, json, plain (default: auto)",
-       {"human", "markdown", "json", "plain"}},
-      {"-p",
-       "--pretty",
-       "",
-       "Pretty-print JSON output formatting (with -F json)",
-       {}},
-      {"",
-       "--color",
-       "<mode>",
-       "Set ANSI color mode: auto, always, never (or --no-color)",
-       {"auto", "always", "never"}}};
+      {
+          "-T",
+          "--test-dc",
+          "",
+          "Connect to Telegram Test Data Center environment",
+          {},
+      },
+      {
+          "-F",
+          "--format",
+          "<fmt>",
+          "Output format: human, markdown, json, jsonl, plain (default: auto)",
+          {"human", "markdown", "json", "jsonl", "plain"},
+      },
+      {
+          "-p",
+          "--pretty",
+          "",
+          "Pretty-print JSON output formatting (with -F json)",
+          {},
+      },
+      {
+          "-N",
+          "--name-format",
+          "<fmt>",
+          "Sender name format: full, username",
+          {"full", "username"},
+      },
+      {
+          "-u",
+          "--username",
+          "",
+          "Display sender @username instead of full name",
+          {},
+      },
+      {"", "--full-name", "", "Display sender full name", {}},
+      {
+          "",
+          "--color",
+          "<mode>",
+          "Set ANSI color mode: auto, always, never (or --no-color)",
+          {
+              "auto",
+              "always",
+              "never",
+          },
+      },
+  };
 
   for (const auto &opt : global_opts) {
     json_object *o = json_object_new_object();
@@ -496,36 +544,66 @@ std::string CommandRegistry::render_all_help_json(bool pretty) const {
   json_object *global_opts_arr = json_object_new_array();
   const std::vector<OptionSpec> global_opts = {
       {"-h", "--help", "", "Show summary help screen", {}},
-      {"-H",
-       "--help=all",
-       "",
-       "Show exhaustive help for all commands and subcommands",
-       {}},
+      {
+          "-H",
+          "--help=all",
+          "",
+          "Show exhaustive help for all commands and subcommands",
+          {},
+      },
       {"-V", "--version", "", "Display version and build environment info", {}},
       {"-v", "--verbose", "", "Enable verbose TDLib state output", {}},
       {"-d", "--debug", "", "Enable debug tracing", {}},
       {"-q", "--quiet", "", "Suppress non-error informational messages", {}},
       {"-c", "--config", "<file>", "Path to custom configuration file", {}},
-      {"-T",
-       "--test-dc",
-       "",
-       "Connect to Telegram Test Data Center environment",
-       {}},
-      {"-F",
-       "--format",
-       "<fmt>",
-       "Output format: human, markdown, json, plain (default: auto)",
-       {"human", "markdown", "json", "plain"}},
-      {"-p",
-       "--pretty",
-       "",
-       "Pretty-print JSON output formatting (with -F json)",
-       {}},
-      {"",
-       "--color",
-       "<mode>",
-       "Set ANSI color mode: auto, always, never (or --no-color)",
-       {"auto", "always", "never"}}};
+      {
+          "-T",
+          "--test-dc",
+          "",
+          "Connect to Telegram Test Data Center environment",
+          {},
+      },
+      {
+          "-F",
+          "--format",
+          "<fmt>",
+          "Output format: human, markdown, json, jsonl, plain (default: auto)",
+          {"human", "markdown", "json", "jsonl", "plain"},
+      },
+      {
+          "-p",
+          "--pretty",
+          "",
+          "Pretty-print JSON output formatting (with -F json)",
+          {},
+      },
+      {
+          "-N",
+          "--name-format",
+          "<fmt>",
+          "Sender name format: full, username",
+          {"full", "username"},
+      },
+      {
+          "-u",
+          "--username",
+          "",
+          "Display sender @username instead of full name",
+          {},
+      },
+      {"", "--full-name", "", "Display sender full name", {}},
+      {
+          "",
+          "--color",
+          "<mode>",
+          "Set ANSI color mode: auto, always, never (or --no-color)",
+          {
+              "auto",
+              "always",
+              "never",
+          },
+      },
+  };
 
   for (const auto &opt : global_opts) {
     json_object *o = json_object_new_object();
@@ -612,7 +690,7 @@ std::string CommandRegistry::render_completion(const std::string &shell) const {
     std::string cmd_list_str;
     for (size_t i = 0; i < commands_.size(); ++i) {
       if (i > 0) {
-        cmd_list_str += " ";
+        cmd_list_str += ' ';
       }
       cmd_list_str += commands_[i].name;
     }
@@ -658,7 +736,7 @@ std::string CommandRegistry::render_completion(const std::string &shell) const {
           std::string sub_names;
           for (size_t j = 0; j < cmd.subcommands.size(); ++j) {
             if (j > 0) {
-              sub_names += " ";
+              sub_names += ' ';
             }
             sub_names += cmd.subcommands[j].name;
           }
@@ -738,7 +816,11 @@ complete -F _grm_completions grm
     '(-q --quiet)'{-q,--quiet}'[Suppress non-error messages]' \
     '(-c --config)'{-c,--config}'[Custom config file path]:file:_files' \
     '(-T --test-dc)'{-T,--test-dc}'[Connect to Test DC]' \
-    '(-F --format)'{-F,--format}'[Output format]:format:(human markdown json plain)' \
+    '(-F --format)'{-F,--format}'[Output format]:format:(human markdown json jsonl plain)' \
+    '(-p -P --pretty)'{-p,-P,--pretty}'[Pretty-print JSON output]' \
+    '(-N --name-format)'{-N,--name-format}'[Sender name format]:format:(full username)' \
+    '(-u --username)'{-u,--username}'[Show sender @username]' \
+    '--full-name[Show sender full name]' \
     '--color[Color mode]:mode:(auto always never)' \
     '1: :->command' \
     '*:: :->args'
@@ -752,11 +834,13 @@ complete -F _grm_completions grm
 )";
 
     for (const auto &cmd : commands_) {
-      if (!cmd.subcommands.empty()) {
+      const bool is_single_cmd =
+          (cmd.subcommands.size() == 1 && cmd.subcommands[0].name == cmd.name);
+      if (!cmd.subcommands.empty() && !is_single_cmd) {
         std::string sub_list;
         for (size_t j = 0; j < cmd.subcommands.size(); ++j) {
           if (j > 0) {
-            sub_list += " ";
+            sub_list += ' ';
           }
           sub_list += cmd.subcommands[j].name;
         }
@@ -777,16 +861,33 @@ _grm "$@"
   }
 
   if (shell == "fish") {
+    auto escape_fish_sq = [](std::string_view input) {
+      std::string out;
+      out.reserve(input.size());
+      for (char ch : input) {
+        if (ch == '\'') {
+          out += "\\'";
+        } else {
+          out += ch;
+        }
+      }
+      return out;
+    };
+
     std::stringstream ss;
     ss << "# Fish completion script for grm\n"
        << "# Generated dynamically by introspection of CommandRegistry\n";
 
     for (const auto &cmd : commands_) {
       ss << "complete -c grm -f -n '__fish_use_subcommand' -a '" << cmd.name
-         << "' -d '" << cmd.description << "'\n";
+         << "' -d '" << escape_fish_sq(cmd.description) << "'\n";
+      if (cmd.subcommands.size() == 1 && cmd.subcommands[0].name == cmd.name) {
+        continue;
+      }
       for (const auto &sub : cmd.subcommands) {
         ss << "complete -c grm -f -n '__fish_seen_subcommand_from " << cmd.name
-           << "' -a '" << sub.name << "' -d '" << sub.description << "'\n";
+           << "' -a '" << sub.name << "' -d '"
+           << escape_fish_sq(sub.description) << "'\n";
       }
     }
     return ss.str();

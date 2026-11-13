@@ -23,9 +23,10 @@ App::~App() {
 
 void App::print_version() { std::cout << "grm " << VERSION << "\n"; }
 
-void App::print_usage(fmt::OutputFormat format) {
+void App::print_usage(fmt::OutputFormat format, bool pretty) {
   if (format == fmt::OutputFormat::Json || format == fmt::OutputFormat::JsonL) {
-    std::cout << CommandRegistry::get_instance().render_global_help_json();
+    std::cout << CommandRegistry::get_instance().render_global_help_json(
+        pretty);
   } else {
     std::cout << CommandRegistry::get_instance().render_global_help();
   }
@@ -220,6 +221,12 @@ void App::send_tdlib_parameters() {
 }
 
 std::expected<void, std::string> App::ensure_authenticated() {
+  if (config_.api_id == 0 || config_.api_hash.empty()) {
+    return std::unexpected(
+        "Missing Telegram API credentials. Please set 'api_id' and 'api_hash' "
+        "in ~/.config/grm/config.json (or pass via -c/--config).");
+  }
+
   if (auto res = init_tdlib(); !res) {
     return std::unexpected(res.error());
   }
@@ -336,9 +343,12 @@ App::send_message_and_wait(const std::string &payload, double timeout_seconds) {
     } else if (type == "updateMessageSendFailed") {
       int64_t old_id = val.get_int("old_message_id").value_or(0);
       int64_t new_id = 0;
-      std::string err_msg =
-          val.get_string("error_message").value_or("Send failed");
-      int64_t code = val.get_int("error_code").value_or(0);
+      std::string err_msg = "Send failed";
+      int64_t code = 0;
+      if (auto err_obj = val.get_object("error")) {
+        err_msg = err_obj->get_string("message").value_or("Send failed");
+        code = err_obj->get_int("code").value_or(0);
+      }
       if (auto msg_obj = val.get_object("message")) {
         new_id = msg_obj->get_int("id").value_or(0);
       }
@@ -471,9 +481,12 @@ App::forward_messages_and_wait(int64_t from_chat_id, int64_t to_chat_id,
     } else if (type == "updateMessageSendFailed") {
       int64_t old_id = val.get_int("old_message_id").value_or(0);
       int64_t new_id = 0;
-      std::string err_msg =
-          val.get_string("error_message").value_or("Send failed");
-      int64_t code = val.get_int("error_code").value_or(0);
+      std::string err_msg = "Send failed";
+      int64_t code = 0;
+      if (auto err_obj = val.get_object("error")) {
+        err_msg = err_obj->get_string("message").value_or("Send failed");
+        code = err_obj->get_int("code").value_or(0);
+      }
       if (auto msg_obj = val.get_object("message")) {
         new_id = msg_obj->get_int("id").value_or(0);
       }
@@ -486,9 +499,12 @@ App::forward_messages_and_wait(int64_t from_chat_id, int64_t to_chat_id,
       if (new_id != 0) {
         state->failed_ids[new_id] = err_formatted;
       }
-      state->success = false;
-      state->error = err_formatted;
       if (!state->pending_ids.empty()) {
+        if ((old_id != 0 && state->pending_ids.contains(old_id)) ||
+            (new_id != 0 && state->pending_ids.contains(new_id))) {
+          state->success = false;
+          state->error = err_formatted;
+        }
         bool all_done = true;
         for (int64_t pid : state->pending_ids) {
           if (!state->succeeded_ids.contains(pid) &&
@@ -548,10 +564,12 @@ App::forward_messages_and_wait(int64_t from_chat_id, int64_t to_chat_id,
     }
     bool all_done = true;
     for (int64_t pid : state->pending_ids) {
-      if (!state->succeeded_ids.contains(pid) &&
-          !state->failed_ids.contains(pid)) {
+      if (auto fail_it = state->failed_ids.find(pid);
+          fail_it != state->failed_ids.end()) {
+        state->success = false;
+        state->error = fail_it->second;
+      } else if (!state->succeeded_ids.contains(pid)) {
         all_done = false;
-        break;
       }
     }
     if (all_done) {
@@ -610,7 +628,7 @@ std::expected<int, std::string> App::run(const std::vector<std::string> &args) {
   }
 
   if (args.empty()) {
-    print_usage(options_.format);
+    print_usage(options_.format, options_.pretty);
     return 0;
   }
 
@@ -622,7 +640,8 @@ std::expected<int, std::string> App::run(const std::vector<std::string> &args) {
        args[1] == "all")) {
     if (options_.format == fmt::OutputFormat::Json ||
         options_.format == fmt::OutputFormat::JsonL) {
-      std::cout << CommandRegistry::get_instance().render_all_help_json();
+      std::cout << CommandRegistry::get_instance().render_all_help_json(
+          options_.pretty);
     } else {
       std::cout << CommandRegistry::get_instance().render_all_help();
     }
@@ -632,7 +651,7 @@ std::expected<int, std::string> App::run(const std::vector<std::string> &args) {
   const std::string &cmd = args[0];
 
   if (cmd == "-h" || cmd == "--help" || cmd == "help") {
-    print_usage(options_.format);
+    print_usage(options_.format, options_.pretty);
     return 0;
   }
 
@@ -645,18 +664,42 @@ std::expected<int, std::string> App::run(const std::vector<std::string> &args) {
 
   if (cmd == "login") {
     if (is_help_requested(sub_args)) {
-      print_login_help(options_.format);
+      print_command_help("login");
       return 0;
     }
     for (size_t i = 0; i < sub_args.size(); ++i) {
-      if ((sub_args[i] == "-p" || sub_args[i] == "--phone") &&
-          i + 1 < sub_args.size()) {
+      const std::string_view arg(sub_args[i]);
+      if (arg == "-p" || arg == "--phone") {
+        if (i + 1 >= sub_args.size()) {
+          print_command_help("login");
+          return std::unexpected("Missing value for " + std::string(arg));
+        }
         options_.phone = sub_args[++i];
-      } else if ((sub_args[i] == "-k" || sub_args[i] == "--code") &&
-                 i + 1 < sub_args.size()) {
+      } else if (arg.starts_with("--phone=")) {
+        const std::string_view val = arg.substr(8);
+        if (val.empty()) {
+          print_command_help("login");
+          return std::unexpected("Missing value for --phone=");
+        }
+        options_.phone = std::string(val);
+      } else if (arg == "-k" || arg == "--code") {
+        if (i + 1 >= sub_args.size()) {
+          print_command_help("login");
+          return std::unexpected("Missing value for " + std::string(arg));
+        }
         options_.code = sub_args[++i];
-      } else if (sub_args[i] == "-q" || sub_args[i] == "--qr") {
+      } else if (arg.starts_with("--code=")) {
+        const std::string_view val = arg.substr(7);
+        if (val.empty()) {
+          print_command_help("login");
+          return std::unexpected("Missing value for --code=");
+        }
+        options_.code = std::string(val);
+      } else if (arg == "-q" || arg == "--qr") {
         options_.qr = true;
+      } else {
+        print_command_help("login");
+        return std::unexpected("Unknown login option: " + std::string(arg));
       }
     }
     return cmd_login();
@@ -664,7 +707,7 @@ std::expected<int, std::string> App::run(const std::vector<std::string> &args) {
 
   if (cmd == "logout") {
     if (is_help_requested(sub_args)) {
-      print_logout_help(options_.format);
+      print_command_help("logout");
       return 0;
     }
     return cmd_logout();
@@ -672,7 +715,7 @@ std::expected<int, std::string> App::run(const std::vector<std::string> &args) {
 
   if (cmd == "chat") {
     if (sub_args.empty() || sub_args[0] == "-h" || sub_args[0] == "--help") {
-      print_chat_help(options_.format);
+      print_command_help("chat");
       return 0;
     }
     const std::string &sub = sub_args[0];
@@ -694,13 +737,13 @@ std::expected<int, std::string> App::run(const std::vector<std::string> &args) {
     if (sub == "delete")
       return cmd_chat_delete(sub_opts);
 
-    print_chat_help(options_.format);
+    print_command_help("chat");
     return std::unexpected("Unknown chat subcommand: " + sub);
   }
 
   if (cmd == "msg") {
     if (sub_args.empty() || sub_args[0] == "-h" || sub_args[0] == "--help") {
-      print_msg_help(options_.format);
+      print_command_help("msg");
       return 0;
     }
     const std::string &sub = sub_args[0];
@@ -726,13 +769,13 @@ std::expected<int, std::string> App::run(const std::vector<std::string> &args) {
     if (sub == "unpin")
       return cmd_msg_unpin(sub_opts);
 
-    print_msg_help(options_.format);
+    print_command_help("msg");
     return std::unexpected("Unknown msg subcommand: " + sub);
   }
 
   if (cmd == "topic") {
     if (sub_args.empty() || sub_args[0] == "-h" || sub_args[0] == "--help") {
-      print_topic_help(options_.format);
+      print_command_help("topic");
       return 0;
     }
     const std::string &sub = sub_args[0];
@@ -756,13 +799,13 @@ std::expected<int, std::string> App::run(const std::vector<std::string> &args) {
     if (sub == "delete")
       return cmd_topic_delete(sub_opts);
 
-    print_topic_help(options_.format);
+    print_command_help("topic");
     return std::unexpected("Unknown topic subcommand: " + sub);
   }
 
   if (cmd == "file") {
     if (sub_args.empty() || sub_args[0] == "-h" || sub_args[0] == "--help") {
-      print_file_help(options_.format);
+      print_command_help("file");
       return 0;
     }
     const std::string &sub = sub_args[0];
@@ -770,7 +813,7 @@ std::expected<int, std::string> App::run(const std::vector<std::string> &args) {
     if (sub == "get" || sub == "download-all")
       return cmd_file_get(sub_opts);
 
-    print_file_help(options_.format);
+    print_command_help("file");
     return std::unexpected("Unknown file subcommand: " + sub);
   }
 
@@ -794,7 +837,7 @@ std::expected<int, std::string> App::run(const std::vector<std::string> &args) {
     return cmd_completion(sub_args);
   }
 
-  print_usage();
+  print_usage(options_.format, options_.pretty);
   return std::unexpected("Unknown command: " + cmd);
 }
 

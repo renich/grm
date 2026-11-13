@@ -35,7 +35,8 @@ public:
   [[nodiscard]] std::expected<int, std::string>
   run(const std::vector<std::string> &args);
 
-  static void print_usage(fmt::OutputFormat format = fmt::OutputFormat::Auto);
+  static void print_usage(fmt::OutputFormat format = fmt::OutputFormat::Auto,
+                          bool pretty = false);
   static void print_version();
   static void print_command_help(const std::string &cmd,
                                  fmt::OutputFormat format, bool pretty = false);
@@ -146,8 +147,6 @@ private:
   [[nodiscard]] std::expected<int, std::string>
   cmd_msg_unpin(const std::vector<std::string> &args);
   [[nodiscard]] std::expected<int, std::string>
-  cmd_msg_unpin_all(const std::vector<std::string> &args);
-  [[nodiscard]] std::expected<int, std::string>
   cmd_msg_delete(const std::vector<std::string> &args);
 
   // Supergroup Topic CRUD
@@ -169,8 +168,6 @@ private:
   // File Download Engine
   [[nodiscard]] std::expected<int, std::string>
   cmd_file_get(const std::vector<std::string> &args);
-  [[nodiscard]] std::expected<int, std::string>
-  cmd_file_download_all(const std::vector<std::string> &args);
 
   // Story Management
   [[nodiscard]] std::expected<int, std::string>

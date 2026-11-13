@@ -13,8 +13,11 @@ TdClient::TdClient(Config config) : config_(std::move(config)) {}
 TdClient::~TdClient() { stop(); }
 
 std::expected<void, std::string> TdClient::start() {
-  if (is_running_) {
+  if (is_started_.load() && is_running_.load()) {
     return {};
+  }
+  if (receiver_thread_.joinable()) {
+    receiver_thread_.join();
   }
 
   int td_verbosity = 0;
@@ -29,37 +32,42 @@ std::expected<void, std::string> TdClient::start() {
       td_verbosity);
   td_execute(set_log_verb.c_str());
 
-  client_id_ = td_create_client_id();
-
-  if (client_id_ < 0) {
+  const int cid = td_create_client_id();
+  if (cid < 0) {
     return std::unexpected("Failed to create TDLib client instance");
   }
 
-  is_running_ = true;
+  client_id_.store(cid);
+  is_closed_.store(false);
+  stop_requested_.store(false);
+  is_running_.store(true);
+  is_started_.store(true);
   receiver_thread_ = std::thread(&TdClient::receiver_loop, this);
 
   return {};
 }
 
 void TdClient::stop() {
-  if (!is_running_) {
-    return;
+  const bool was_started = is_started_.exchange(false);
+  const int cid = client_id_.load();
+
+  if (was_started) {
+    stop_requested_.store(true);
+    if (cid >= 0 && !is_closed_.load() && is_running_.load()) {
+      send_async("close", "{}");
+
+      // Allow receiver_thread_ up to 500ms to process authorizationStateClosed
+      // and flush DB
+      const auto start_tp = std::chrono::steady_clock::now();
+      while (is_running_.load() && !is_closed_.load() &&
+             std::chrono::steady_clock::now() - start_tp <
+                 std::chrono::milliseconds(500)) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+      }
+    }
   }
 
-  if (client_id_ >= 0) {
-    send_async("close", "{}");
-  }
-
-  // Allow receiver_thread_ up to 500ms to process authorizationStateClosed and
-  // flush DB
-  const auto start = std::chrono::steady_clock::now();
-  while (is_running_ && !is_closed_ &&
-         std::chrono::steady_clock::now() - start <
-             std::chrono::milliseconds(500)) {
-    std::this_thread::sleep_for(std::chrono::milliseconds(10));
-  }
-
-  is_running_ = false;
+  is_running_.store(false);
 
   if (receiver_thread_.joinable()) {
     receiver_thread_.join();
@@ -80,7 +88,7 @@ void TdClient::stop() {
     pending_promises_.clear();
   }
 
-  client_id_ = -1;
+  client_id_.store(-1);
 }
 
 std::string TdClient::generate_extra_id() {
@@ -111,7 +119,8 @@ bool is_sensitive_type(std::string_view type) noexcept {
 
 void TdClient::send_async(const std::string &type,
                           std::string_view payload_json) const {
-  if (client_id_ < 0)
+  const int cid = client_id_.load();
+  if (cid < 0)
     return;
 
   json_object *raw_obj = nullptr;
@@ -139,14 +148,15 @@ void TdClient::send_async(const std::string &type,
   } else {
     grm::log::debug("TD_ASYNC_SEND: " + std::string(str));
   }
-  td_send(client_id_, str);
+  td_send(cid, str);
   json_c_put(raw_obj);
 }
 
 std::expected<JsonValue, std::string>
 TdClient::send_request(const std::string &type, std::string_view payload_json,
                        double timeout_seconds) {
-  if (client_id_ < 0) {
+  const int cid = client_id_.load();
+  if (cid < 0) {
     return std::unexpected("TDLib client is not running");
   }
 
@@ -189,7 +199,7 @@ TdClient::send_request(const std::string &type, std::string_view payload_json,
   } else {
     grm::log::debug("TD_SEND: " + std::string(str));
   }
-  td_send(client_id_, str);
+  td_send(cid, str);
 
   json_c_put(raw_obj);
 

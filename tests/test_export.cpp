@@ -17,7 +17,8 @@ static void test_assert(bool cond, const char *msg, int line) {
 void test_export_json() {
   std::vector<grm::MessageRecord> msgs = {
       {101, 1001, 1600000000, "Alice", "Hello World"},
-      {102, 1001, 1600000005, "Bob", "Hi Alice!"}};
+      {102, 1001, 1600000005, "Bob", "Hi Alice!"},
+  };
 
   std::filesystem::path out_file = "test_export_out.json";
   auto res = grm::Exporter::to_json(msgs, out_file);
@@ -37,7 +38,8 @@ void test_export_json() {
 void test_export_csv() {
   std::vector<grm::MessageRecord> msgs = {
       {101, 1001, 1600000000, "Alice", "Hello World, \"quoted\""},
-      {102, 1001, 1600000005, "Bob", "Line1\nLine2"}};
+      {102, 1001, 1600000005, "Bob", "Line1\nLine2"},
+  };
 
   std::filesystem::path out_file = "test_export_out.csv";
   auto res = grm::Exporter::to_csv(msgs, out_file);

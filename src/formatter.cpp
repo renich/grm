@@ -189,7 +189,8 @@ void Formatter::print_chats(const std::vector<ChatItem> &chats,
     out << "| :--- | :--- | :--- | :--- | :--- |\n";
     for (const auto &c : chats) {
       out << std::format("| {} | {} | {} | {} | {} |\n", c.id,
-                         humanize_chat_type(c.type), c.title, c.unread_count,
+                         humanize_chat_type(c.type),
+                         escape_markdown_table_cell(c.title), c.unread_count,
                          format_iso8601(c.last_message_date));
     }
     return;
@@ -293,8 +294,9 @@ void Formatter::print_topics(const std::vector<TopicItem> &topics,
     out << "| Topic ID | Name | Message Count | Last Activity |\n";
     out << "| :--- | :--- | :--- | :--- |\n";
     for (const auto &t : topics) {
-      out << std::format("| {} | {} | {} | {} |\n", t.id, t.name,
-                         t.message_count, format_iso8601(t.last_message_date));
+      out << std::format("| {} | {} | {} | {} |\n", t.id,
+                         escape_markdown_table_cell(t.name), t.message_count,
+                         format_iso8601(t.last_message_date));
     }
     return;
   }
@@ -427,7 +429,8 @@ void Formatter::print_messages(const std::vector<MessageItem> &messages,
     out << "| :--- | :--- | :--- | :--- |\n";
     for (const auto &m : messages) {
       out << std::format("| {} | {} | {} | {} |\n", m.id,
-                         format_iso8601(m.date), m.sender,
+                         format_iso8601(m.date),
+                         escape_markdown_table_cell(m.sender),
                          escape_markdown_table_cell(m.text));
     }
     return;
@@ -441,39 +444,32 @@ void Formatter::print_messages(const std::vector<MessageItem> &messages,
     }
 
     const std::string date_str = humanize_relative_time(m.date);
-    std::string sender_part;
-    if (!m.sender.empty()) {
-      sender_part = std::format("<{}> ", m.sender);
-    }
+    const std::string sender_plain =
+        m.sender.empty() ? std::string{} : std::format("<{}>: ", m.sender);
     const std::string prefix_plain =
-        verbose
-            ? std::format("[MsgID {} | {}] {}: ", m.id, date_str, sender_part)
-            : std::format("({}) {}: ", date_str, sender_part);
+        (verbose ? std::format("[MsgID {} | {}] ", m.id, date_str)
+                 : std::format("({}) ", date_str)) +
+        sender_plain;
     const std::string indent(prefix_plain.size(), ' ');
 
     if (use_color) {
+      const std::string sender_colored =
+          m.sender.empty()
+              ? std::string{}
+              : std::format("{}<{}>:{} ", COLOR_YELLOW, m.sender, COLOR_RESET);
       if (verbose) {
-        out << std::format("{}[MsgID {}]{} {}({}){} {}{}{}: {}\n", COLOR_CYAN,
-                           m.id, COLOR_RESET, COLOR_DIM, date_str, COLOR_RESET,
-                           COLOR_YELLOW, sender_part, COLOR_RESET, lines[0]);
+        out << std::format("{}[MsgID {}]{} {}({}){} {}{}\n", COLOR_CYAN, m.id,
+                           COLOR_RESET, COLOR_DIM, date_str, COLOR_RESET,
+                           sender_colored, lines[0]);
       } else {
-        out << std::format("{}({}){} {}{}{}: {}\n", COLOR_DIM, date_str,
-                           COLOR_RESET, COLOR_YELLOW, sender_part, COLOR_RESET,
-                           lines[0]);
-      }
-      for (size_t i = 1; i < lines.size(); ++i) {
-        out << std::format("{}{}\n", indent, lines[i]);
+        out << std::format("{}({}){} {}{}\n", COLOR_DIM, date_str, COLOR_RESET,
+                           sender_colored, lines[0]);
       }
     } else {
-      if (verbose) {
-        out << std::format("[MsgID {} | {}] {}{}\n", m.id, date_str,
-                           sender_part, lines[0]);
-      } else {
-        out << std::format("({}) {}{}\n", date_str, sender_part, lines[0]);
-      }
-      for (size_t i = 1; i < lines.size(); ++i) {
-        out << std::format("{}{}\n", indent, lines[i]);
-      }
+      out << std::format("{}{}\n", prefix_plain, lines[0]);
+    }
+    for (size_t i = 1; i < lines.size(); ++i) {
+      out << std::format("{}{}\n", indent, lines[i]);
     }
   }
 }
@@ -486,7 +482,7 @@ void Formatter::print_folders(const std::vector<ChatFolderSummary> &folders,
   const OutputFormat fmt = resolve_format(format, is_tty);
   const bool use_color = should_use_color(color_mode);
 
-  if (fmt == OutputFormat::Json || fmt == OutputFormat::JsonL) {
+  if (fmt == OutputFormat::Json) {
     out << "[\n";
     for (size_t i = 0; i < folders.size(); ++i) {
       const auto &f = folders[i];
@@ -519,6 +515,23 @@ void Formatter::print_folders(const std::vector<ChatFolderSummary> &folders,
     return;
   }
 
+  if (fmt == OutputFormat::JsonL) {
+    for (const auto &f : folders) {
+      out << std::format(
+          R"({{"id":{},"title":"{}","icon":"{}","color_id":{},"include_groups":{},"include_channels":{},"include_bots":{},"include_contacts":{},"include_non_contacts":{},"exclude_muted":{},"exclude_read":{},"exclude_archived":{}}})"
+          "\n",
+          f.id, escape_json_string(f.title), escape_json_string(f.icon),
+          f.color_id, f.include_groups ? "true" : "false",
+          f.include_channels ? "true" : "false",
+          f.include_bots ? "true" : "false",
+          f.include_contacts ? "true" : "false",
+          f.include_non_contacts ? "true" : "false",
+          f.exclude_muted ? "true" : "false", f.exclude_read ? "true" : "false",
+          f.exclude_archived ? "true" : "false");
+    }
+    return;
+  }
+
   if (fmt == OutputFormat::Markdown) {
     out << "| Folder ID | Title | Categories | Pinned Chats | Included Chats "
            "|\n";
@@ -538,7 +551,8 @@ void Formatter::print_folders(const std::vector<ChatFolderSummary> &folders,
       if (cats.empty())
         cats = "Explicit IDs";
 
-      out << std::format("| {} | {} | {} | {} | {} |\n", f.id, f.title, cats,
+      out << std::format("| {} | {} | {} | {} | {} |\n", f.id,
+                         escape_markdown_table_cell(f.title), cats,
                          f.pinned_chat_ids.size(), f.included_chat_ids.size());
     }
     return;
@@ -611,7 +625,7 @@ void Formatter::print_users(const std::vector<UserItem> &users,
   const OutputFormat fmt = resolve_format(format, is_tty);
   const bool use_color = should_use_color(color_mode);
 
-  if (fmt == OutputFormat::Json || fmt == OutputFormat::JsonL) {
+  if (fmt == OutputFormat::Json) {
     out << "[\n";
     for (size_t i = 0; i < users.size(); ++i) {
       const auto &u = users[i];
@@ -633,14 +647,29 @@ void Formatter::print_users(const std::vector<UserItem> &users,
     return;
   }
 
+  if (fmt == OutputFormat::JsonL) {
+    for (const auto &u : users) {
+      out << std::format(
+          R"({{"id":{},"first_name":"{}","last_name":"{}","username":"{}","phone_number":"{}","status":"{}"}})"
+          "\n",
+          u.id, escape_json_string(u.first_name),
+          escape_json_string(u.last_name), escape_json_string(u.username),
+          escape_json_string(u.phone_number), escape_json_string(u.status));
+    }
+    return;
+  }
+
   if (fmt == OutputFormat::Markdown) {
     out << "| User ID | Name | Username | Phone | Status |\n";
     out << "|---|---|---|---|---|\n";
     for (const auto &u : users) {
       std::string fullname =
           u.first_name + (u.last_name.empty() ? "" : " " + u.last_name);
-      out << std::format("| {} | {} | {} | {} | {} |\n", u.id, fullname,
-                         u.username, u.phone_number, u.status);
+      out << std::format("| {} | {} | {} | {} | {} |\n", u.id,
+                         escape_markdown_table_cell(fullname),
+                         escape_markdown_table_cell(u.username),
+                         escape_markdown_table_cell(u.phone_number),
+                         escape_markdown_table_cell(u.status));
     }
     return;
   }
@@ -678,12 +707,96 @@ void Formatter::print_search_summary(const SearchSummary &summary,
   const OutputFormat fmt = resolve_format(format, is_tty);
 
   if (fmt == OutputFormat::Json || fmt == OutputFormat::JsonL) {
-    out << std::format("{{\n  \"query\": \"{}\",\n  \"chats_count\": {},\n  "
-                       "\"supergroups_count\": {},\n  \"users_count\": {},\n  "
-                       "\"messages_count\": {},\n  \"files_count\": {}\n}}\n",
-                       escape_json_string(summary.query), summary.chats.size(),
-                       summary.supergroups.size(), summary.users.size(),
-                       summary.messages.size(), summary.files.size());
+    const bool compact = (fmt == OutputFormat::JsonL);
+    const std::string_view item_sep = compact ? "," : ",\n";
+    const std::string_view item_end = compact ? "" : "\n  ";
+    const auto write_chats_arr = [&](const std::vector<ChatItem> &items) {
+      out << "[";
+      for (size_t i = 0; i < items.size(); ++i) {
+        const auto &c = items[i];
+        if (!compact && i == 0) {
+          out << "\n";
+        }
+        out << std::format(
+            R"({}{{"id":{},"type":"{}","title":"{}","unread_count":{},"last_message_date":{},"last_message_iso":"{}"}}{})",
+            compact ? "" : "    ", c.id,
+            escape_json_string(humanize_chat_type(c.type)),
+            escape_json_string(c.title), c.unread_count, c.last_message_date,
+            format_iso8601(c.last_message_date),
+            (i + 1 < items.size()) ? item_sep : item_end);
+      }
+      out << "]";
+    };
+    const auto write_users_arr = [&](const std::vector<UserItem> &items) {
+      out << "[";
+      for (size_t i = 0; i < items.size(); ++i) {
+        const auto &u = items[i];
+        if (!compact && i == 0) {
+          out << "\n";
+        }
+        out << std::format(
+            R"({}{{"id":{},"first_name":"{}","last_name":"{}","username":"{}","phone_number":"{}","status":"{}"}}{})",
+            compact ? "" : "    ", u.id, escape_json_string(u.first_name),
+            escape_json_string(u.last_name), escape_json_string(u.username),
+            escape_json_string(u.phone_number), escape_json_string(u.status),
+            (i + 1 < items.size()) ? item_sep : item_end);
+      }
+      out << "]";
+    };
+    const auto write_msgs_arr = [&](const std::vector<MessageItem> &items) {
+      out << "[";
+      for (size_t i = 0; i < items.size(); ++i) {
+        const auto &m = items[i];
+        if (!compact && i == 0) {
+          out << "\n";
+        }
+        out << std::format(
+            R"({}{{"id":{},"chat_id":{},"date":{},"date_iso":"{}","sender":"{}","text":"{}","has_attachment":{},"attachment_type":"{}"}}{})",
+            compact ? "" : "    ", m.id, m.chat_id, m.date,
+            format_iso8601(m.date), escape_json_string(m.sender),
+            escape_json_string(m.text), m.has_attachment ? "true" : "false",
+            escape_json_string(m.attachment_type),
+            (i + 1 < items.size()) ? item_sep : item_end);
+      }
+      out << "]";
+    };
+
+    if (compact) {
+      out << std::format(
+          R"({{"query":"{}","chats_count":{},"supergroups_count":{},"users_count":{},"messages_count":{},"files_count":{},"chats":)",
+          escape_json_string(summary.query), summary.chats.size(),
+          summary.supergroups.size(), summary.users.size(),
+          summary.messages.size(), summary.files.size());
+      write_chats_arr(summary.chats);
+      out << ",\"supergroups\":";
+      write_chats_arr(summary.supergroups);
+      out << ",\"users\":";
+      write_users_arr(summary.users);
+      out << ",\"messages\":";
+      write_msgs_arr(summary.messages);
+      out << ",\"files\":";
+      write_msgs_arr(summary.files);
+      out << "}\n";
+    } else {
+      out << std::format(
+          "{{\n  \"query\": \"{}\",\n  \"chats_count\": {},\n"
+          "  \"supergroups_count\": {},\n  \"users_count\": {},\n"
+          "  \"messages_count\": {},\n  \"files_count\": {},\n"
+          "  \"chats\": ",
+          escape_json_string(summary.query), summary.chats.size(),
+          summary.supergroups.size(), summary.users.size(),
+          summary.messages.size(), summary.files.size());
+      write_chats_arr(summary.chats);
+      out << ",\n  \"supergroups\": ";
+      write_chats_arr(summary.supergroups);
+      out << ",\n  \"users\": ";
+      write_users_arr(summary.users);
+      out << ",\n  \"messages\": ";
+      write_msgs_arr(summary.messages);
+      out << ",\n  \"files\": ";
+      write_msgs_arr(summary.files);
+      out << "\n}\n";
+    }
     return;
   }
 
@@ -728,7 +841,7 @@ void Formatter::print_error(const ErrorPayload &err, OutputFormat format,
   const OutputFormat fmt = resolve_format(format, is_tty);
   const bool use_color = should_use_color(color_mode);
 
-  if (fmt == OutputFormat::Json || fmt == OutputFormat::JsonL) {
+  if (fmt == OutputFormat::Json) {
     out << std::format("{{\n"
                        "  \"status\": \"error\",\n"
                        "  \"code\": {},\n"
@@ -739,6 +852,15 @@ void Formatter::print_error(const ErrorPayload &err, OutputFormat format,
                        err.code, escape_json_string(err.error_type),
                        escape_json_string(err.message),
                        escape_json_string(err.remediation));
+    return;
+  }
+
+  if (fmt == OutputFormat::JsonL) {
+    out << std::format(
+        R"({{"status":"error","code":{},"error_type":"{}","message":"{}","remediation":"{}"}})"
+        "\n",
+        err.code, escape_json_string(err.error_type),
+        escape_json_string(err.message), escape_json_string(err.remediation));
     return;
   }
 

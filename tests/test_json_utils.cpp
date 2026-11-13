@@ -58,12 +58,28 @@ void test_escape_json_string() {
   std::cout << "[PASS] test_escape_json_string\n";
 }
 
+void test_json_int_partial_string_rejected() {
+  const std::string json =
+      R"({"bad_num": "123abc", "good_num": "456", "neg_num": "-789", "arr": ["42xyz", "-99"]})";
+  auto res = grm::JsonValue::parse(json);
+  TEST_ASSERT(res.has_value());
+  TEST_ASSERT(!res->get_int("bad_num").has_value());
+  TEST_ASSERT(res->get_int("good_num") == 456);
+  TEST_ASSERT(res->get_int("neg_num") == -789);
+  auto arr = res->get_array("arr");
+  TEST_ASSERT(arr.size() == 2);
+  TEST_ASSERT(!arr[0].as_int64().has_value());
+  TEST_ASSERT(arr[1].as_int64() == -99);
+  std::cout << "[PASS] test_json_int_partial_string_rejected\n";
+}
+
 int main() {
   std::cout << "Running JsonValue unit tests...\n";
   test_json_parse_valid();
   test_json_parse_invalid();
   test_json_array_handling();
   test_escape_json_string();
+  test_json_int_partial_string_rejected();
   std::cout << "All JsonValue tests passed successfully.\n";
   return 0;
 }

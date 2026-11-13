@@ -84,6 +84,33 @@ int main() {
   std::string zsh_comp = registry.render_completion("zsh");
   TEST_ASSERT(!zsh_comp.empty());
   TEST_ASSERT(zsh_comp.contains("#compdef grm"));
+  TEST_ASSERT(zsh_comp.contains("jsonl"));
+  TEST_ASSERT(!zsh_comp.contains("1:subcommand:(login)"));
+  TEST_ASSERT(!zsh_comp.contains("1:subcommand:(logout)"));
+
+  // Test 6: Fish completion & render_all_help single-command & global opts
+  std::string fish_comp = registry.render_completion("fish");
+  TEST_ASSERT(!fish_comp.empty());
+  TEST_ASSERT(!fish_comp.contains("__fish_seen_subcommand_from login"));
+  TEST_ASSERT(!fish_comp.contains("__fish_seen_subcommand_from logout"));
+
+  std::string all_help = registry.render_all_help();
+  TEST_ASSERT(!all_help.empty());
+  TEST_ASSERT(all_help.contains("grm login"));
+  TEST_ASSERT(!all_help.contains("grm login login"));
+  TEST_ASSERT(all_help.contains("grm logout"));
+  TEST_ASSERT(!all_help.contains("grm logout logout"));
+  TEST_ASSERT(all_help.contains("-p, -P, --pretty"));
+  TEST_ASSERT(all_help.contains("jsonl"));
+  TEST_ASSERT(all_help.contains("-N, --name-format"));
+  TEST_ASSERT(all_help.contains("-u, --username"));
+  TEST_ASSERT(all_help.contains("--full-name"));
+
+  TEST_ASSERT(global_help.contains("-p, -P, --pretty"));
+  TEST_ASSERT(global_help.contains("jsonl"));
+  TEST_ASSERT(global_help.contains("-N, --name-format"));
+  TEST_ASSERT(global_help.contains("-u, --username"));
+  TEST_ASSERT(global_help.contains("--full-name"));
 
   // Test 7: JSON global help rendering (compact vs pretty)
   std::string compact_json = registry.render_global_help_json(false);

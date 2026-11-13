@@ -66,6 +66,10 @@ Exporter::to_json(const std::vector<MessageRecord> &messages,
                            out_path.string());
   }
   write_json(messages, outfile);
+  outfile.flush();
+  if (!outfile) {
+    return std::unexpected("Failed to write JSON export: " + out_path.string());
+  }
   return {};
 }
 
@@ -78,6 +82,10 @@ Exporter::to_csv(const std::vector<MessageRecord> &messages,
                            out_path.string());
   }
   write_csv(messages, outfile);
+  outfile.flush();
+  if (!outfile) {
+    return std::unexpected("Failed to write CSV export: " + out_path.string());
+  }
   return {};
 }
 

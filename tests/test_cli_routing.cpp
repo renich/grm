@@ -136,8 +136,9 @@ int main() {
   TEST_ASSERT(*res13b == 0);
 
   const std::vector<std::string> story_subcmds = {
-      "post", "edit",  "ls",    "delete",  "info",   "viewers",
-      "pin",  "unpin", "react", "privacy", "stealth"};
+      "post", "edit",  "ls",    "delete",  "info",    "viewers",
+      "pin",  "unpin", "react", "privacy", "stealth",
+  };
   for (const auto &sub : story_subcmds) {
     auto res_help = app.run({"story", sub, "--help"});
     TEST_ASSERT(res_help.has_value());
@@ -167,16 +168,20 @@ int main() {
 
   // Test 15: Chat, Folder, Search subcommand help checks
   const std::vector<std::string> chat_subcmds = {
-      "ls",       "create", "info",  "set-title",
-      "set-desc", "pin",    "unpin", "delete"};
+      "ls", "create", "info", "set-title", "set-desc", "pin", "unpin", "delete",
+  };
   for (const auto &sub : chat_subcmds) {
     auto res_help = app.run({"chat", sub, "--help"});
     TEST_ASSERT(res_help.has_value());
     TEST_ASSERT(*res_help == 0);
   }
 
-  const std::vector<std::string> folder_subcmds = {"ls", "create", "edit",
-                                                   "delete"};
+  const std::vector<std::string> folder_subcmds = {
+      "ls",
+      "create",
+      "edit",
+      "delete",
+  };
   for (const auto &sub : folder_subcmds) {
     auto res_help = app.run({"folder", sub, "--help"});
     TEST_ASSERT(res_help.has_value());
@@ -184,8 +189,9 @@ int main() {
   }
 
   const std::vector<std::string> search_subcmds = {
-      "chats",      "supergroups", "channels", "msgs",     "users",   "files",
-      "supergroup", "groups",      "channel",  "messages", "contacts"};
+      "chats",      "supergroups", "channels", "msgs",     "users",    "files",
+      "supergroup", "groups",      "channel",  "messages", "contacts",
+  };
   for (const auto &sub : search_subcmds) {
     auto res_help = app.run({"search", sub, "--help"});
     TEST_ASSERT(res_help.has_value());
@@ -210,6 +216,22 @@ int main() {
     TEST_ASSERT(out.contains("Usage: grm story ls"));
     TEST_ASSERT(out.contains("--pinned"));
     TEST_ASSERT(!out.contains("grm story post"));
+  }
+
+  // Test 17: Login option validation and credential fast-fail
+  {
+    auto bad_flag = app.run({"login", "--unknown-flag"});
+    TEST_ASSERT(!bad_flag.has_value());
+    TEST_ASSERT(bad_flag.error().contains("Unknown login option"));
+
+    auto missing_phone = app.run({"login", "--phone"});
+    TEST_ASSERT(!missing_phone.has_value());
+    TEST_ASSERT(missing_phone.error().contains("Missing value"));
+
+    auto no_creds = app.run({"login", "--qr"});
+    TEST_ASSERT(!no_creds.has_value());
+    TEST_ASSERT(no_creds.error().contains("api_id") ||
+                no_creds.error().contains("credentials"));
   }
 
   std::cout << "test_cli_routing passed successfully!\n";

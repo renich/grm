@@ -1,5 +1,6 @@
 // TestCliOptions validates GNU short & long option flag parsing across all
 // subcommands
+#include "grm/list_options.hpp"
 #include <charconv>
 #include <cstdlib>
 #include <iostream>
@@ -8,12 +9,14 @@
 #include <string_view>
 #include <vector>
 
-static void check(bool condition, const std::string &msg) {
-  if (!condition) {
-    std::cerr << "Assertion failed: " << msg << '\n';
-    std::exit(1);
+static void test_assert(bool cond, const char *msg, int line) {
+  if (!cond) {
+    std::cerr << "Assertion failed at line " << line << ": " << msg << '\n';
+    std::abort();
   }
 }
+
+#define TEST_ASSERT(cond) test_assert((cond), #cond, __LINE__)
 
 namespace grm::test {
 
@@ -59,7 +62,7 @@ parse_msg_send_options(const std::vector<std::string_view> &args) {
         opts.chat_id_set = true;
       }
     } else if (opts.chat_id_set && opts.message_text.empty() &&
-               !arg.starts_with("-")) {
+               !arg.starts_with('-')) {
       opts.message_text = std::string(arg);
     }
   }
@@ -107,20 +110,29 @@ parse_export_options(const std::vector<std::string_view> &args) {
 } // namespace grm::test
 
 void test_msg_send_option_parsing() {
-  auto opts = grm::test::parse_msg_send_options(
-      {"-a", "/tmp/file1.pdf", "-a", "/tmp/file2.jpg", "-m", "-C", "My Caption",
-       "-t", "42", "-1001789902965", "Hello World"});
+  auto opts = grm::test::parse_msg_send_options({
+      "-a",
+      "/tmp/file1.pdf",
+      "-a",
+      "/tmp/file2.jpg",
+      "-m",
+      "-C",
+      "My Caption",
+      "-t",
+      "42",
+      "-1001789902965",
+      "Hello World",
+  });
 
-  check(opts.chat_id_set, "Chat ID should be set");
-  check(opts.chat_id == -1001789902965LL,
-        "Chat ID should match negative supergroup ID");
-  check(opts.message_text == "Hello World", "Message text should match");
-  check(opts.caption == "My Caption", "Caption should match");
-  check(opts.is_media, "Media flag should be true");
-  check(opts.message_thread_id == 42, "Topic thread ID should be 42");
-  check(opts.attachments.size() == 2, "Should have 2 attachments");
-  check(opts.attachments[0] == "/tmp/file1.pdf", "First attachment match");
-  check(opts.attachments[1] == "/tmp/file2.jpg", "Second attachment match");
+  TEST_ASSERT(opts.chat_id_set);
+  TEST_ASSERT(opts.chat_id == -1001789902965LL);
+  TEST_ASSERT(opts.message_text == "Hello World");
+  TEST_ASSERT(opts.caption == "My Caption");
+  TEST_ASSERT(opts.is_media);
+  TEST_ASSERT(opts.message_thread_id == 42);
+  TEST_ASSERT(opts.attachments.size() == 2);
+  TEST_ASSERT(opts.attachments[0] == "/tmp/file1.pdf");
+  TEST_ASSERT(opts.attachments[1] == "/tmp/file2.jpg");
 
   std::cout << "[PASS] test_msg_send_option_parsing\n";
 }
@@ -129,19 +141,69 @@ void test_export_option_parsing() {
   auto opts = grm::test::parse_export_options(
       {"-f", "csv", "-o", "/tmp/history.csv", "-n", "500", "-1001789902965"});
 
-  check(opts.chat_id_set, "Chat ID set");
-  check(opts.chat_id == -1001789902965LL, "Chat ID match");
-  check(opts.format_type == "csv", "Format match");
-  check(opts.out_path == "/tmp/history.csv", "Output path match");
-  check(opts.limit == 500, "Limit match");
+  TEST_ASSERT(opts.chat_id_set);
+  TEST_ASSERT(opts.chat_id == -1001789902965LL);
+  TEST_ASSERT(opts.format_type == "csv");
+  TEST_ASSERT(opts.out_path == "/tmp/history.csv");
+  TEST_ASSERT(opts.limit == 500);
 
   std::cout << "[PASS] test_export_option_parsing\n";
+}
+
+void test_list_options_parse() {
+  {
+    std::vector<std::string> pos;
+    auto res = grm::ListOptions::parse(
+        {"-n", "25", "-t", "99", "-f", "hello", "-f=world", "-r", "-10012345"},
+        pos);
+    TEST_ASSERT(res.has_value());
+    TEST_ASSERT(res->limit == 25);
+    TEST_ASSERT(res->topic_id == 99);
+    TEST_ASSERT(res->reverse_order);
+    TEST_ASSERT(res->has_filter);
+    TEST_ASSERT(res->matches_filter("hello"));
+    TEST_ASSERT(res->matches_filter("world"));
+    TEST_ASSERT(pos.size() == 1 && pos[0] == "-10012345");
+  }
+  {
+    std::vector<std::string> pos;
+    auto bad_int = grm::ListOptions::parse({"-n", "abc"}, pos);
+    TEST_ASSERT(!bad_int.has_value());
+  }
+  {
+    std::vector<std::string> pos;
+    auto non_pos = grm::ListOptions::parse({"--limit=0"}, pos);
+    TEST_ASSERT(!non_pos.has_value());
+  }
+  {
+    std::vector<std::string> pos;
+    auto neg_lim = grm::ListOptions::parse({"-n", "-5"}, pos);
+    TEST_ASSERT(!neg_lim.has_value());
+  }
+  {
+    std::vector<std::string> pos;
+    auto missing_val = grm::ListOptions::parse({"-f"}, pos);
+    TEST_ASSERT(!missing_val.has_value());
+  }
+  {
+    std::vector<std::string> pos;
+    auto unknown_flag = grm::ListOptions::parse({"--bogus"}, pos);
+    TEST_ASSERT(!unknown_flag.has_value());
+  }
+  {
+    std::vector<std::string> pos;
+    auto dashdash = grm::ListOptions::parse({"--", "--not-a-flag"}, pos);
+    TEST_ASSERT(dashdash.has_value());
+    TEST_ASSERT(pos.size() == 1 && pos[0] == "--not-a-flag");
+  }
+  std::cout << "[PASS] test_list_options_parse\n";
 }
 
 int main() {
   std::cout << "Running test_cli_options...\n";
   test_msg_send_option_parsing();
   test_export_option_parsing();
+  test_list_options_parse();
   std::cout << "All test_cli_options unit tests passed successfully.\n";
   return 0;
 }

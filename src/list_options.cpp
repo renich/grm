@@ -32,45 +32,78 @@ ListOptions::parse(const std::vector<std::string> &args,
 
   for (size_t i = 0; i < args.size(); ++i) {
     std::string_view arg(args[i]);
-    if ((arg == "-n" || arg == "--limit") && i + 1 < args.size()) {
-      if (auto lim = parse_int32(args[++i])) {
-        opts.limit = *lim;
+    if (arg == "-n" || arg == "--limit") {
+      if (i + 1 >= args.size()) {
+        return std::unexpected("Missing value for " + args[i]);
       }
+      auto lim = parse_int32(args[++i]);
+      if (!lim) {
+        return std::unexpected(lim.error());
+      }
+      if (*lim <= 0) {
+        return std::unexpected("Limit must be a positive integer");
+      }
+      opts.limit = *lim;
     } else if (arg.starts_with("--limit=")) {
-      if (auto lim = parse_int32(arg.substr(8))) {
-        opts.limit = *lim;
+      auto lim = parse_int32(arg.substr(8));
+      if (!lim) {
+        return std::unexpected(lim.error());
       }
-    } else if ((arg == "-t" || arg == "--topic") && i + 1 < args.size()) {
-      if (auto tid = parse_int64(args[++i])) {
-        opts.topic_id = *tid;
+      if (*lim <= 0) {
+        return std::unexpected("Limit must be a positive integer");
       }
+      opts.limit = *lim;
+    } else if (arg == "-t" || arg == "--topic") {
+      if (i + 1 >= args.size()) {
+        return std::unexpected("Missing value for " + args[i]);
+      }
+      auto tid = parse_int64(args[++i]);
+      if (!tid) {
+        return std::unexpected(tid.error());
+      }
+      opts.topic_id = *tid;
     } else if (arg.starts_with("--topic=")) {
-      if (auto tid = parse_int64(arg.substr(8))) {
-        opts.topic_id = *tid;
+      auto tid = parse_int64(arg.substr(8));
+      if (!tid) {
+        return std::unexpected(tid.error());
       }
-    } else if ((arg == "-S" || arg == "--since") && i + 1 < args.size()) {
-      if (auto ts = App::parse_since_timestamp(args[++i])) {
-        opts.since_timestamp = *ts;
-      } else {
+      opts.topic_id = *tid;
+    } else if (arg == "-S" || arg == "--since") {
+      if (i + 1 >= args.size()) {
+        return std::unexpected("Missing value for " + args[i]);
+      }
+      auto ts = App::parse_since_timestamp(args[++i]);
+      if (!ts) {
         return std::unexpected(ts.error());
       }
+      opts.since_timestamp = *ts;
     } else if (arg.starts_with("--since=")) {
-      if (auto ts = App::parse_since_timestamp(arg.substr(8))) {
-        opts.since_timestamp = *ts;
-      } else {
+      auto ts = App::parse_since_timestamp(arg.substr(8));
+      if (!ts) {
         return std::unexpected(ts.error());
       }
-    } else if ((arg == "--filter" || arg == "--sender") &&
-               i + 1 < args.size()) {
+      opts.since_timestamp = *ts;
+    } else if (arg == "-f" || arg == "--filter" || arg == "--sender") {
+      if (i + 1 >= args.size()) {
+        return std::unexpected("Missing value for " + args[i]);
+      }
       opts.filter_patterns.emplace_back(args[++i]);
-    } else if (arg.starts_with("--filter=") || arg.starts_with("--sender=")) {
+    } else if (arg.starts_with("-f=") || arg.starts_with("--filter=") ||
+               arg.starts_with("--sender=")) {
       const size_t eq = arg.find('=');
       opts.filter_patterns.emplace_back(arg.substr(eq + 1));
     } else if (arg == "-r" || arg == "--reverse") {
       opts.reverse_order = true;
-    } else if (arg.starts_with("-")) {
+    } else if (arg == "--") {
+      for (size_t j = i + 1; j < args.size(); ++j) {
+        positional_args.push_back(args[j]);
+      }
+      break;
+    } else if (arg.starts_with('-')) {
       if (parse_int64(arg).has_value()) {
         positional_args.push_back(args[i]);
+      } else {
+        return std::unexpected("Unknown option: " + args[i]);
       }
     } else {
       positional_args.push_back(args[i]);
@@ -81,7 +114,7 @@ ListOptions::parse(const std::vector<std::string> &args,
     std::string combined;
     for (size_t i = 0; i < opts.filter_patterns.size(); ++i) {
       if (i > 0) {
-        combined += "|";
+        combined += '|';
       }
       combined += std::format("({})", opts.filter_patterns[i]);
     }

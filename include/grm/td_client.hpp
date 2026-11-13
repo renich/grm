@@ -79,7 +79,7 @@ public:
   [[nodiscard]] std::vector<JsonValue> get_cached_chat_folders() const;
 
   [[nodiscard]] const Config &config() const noexcept { return config_; }
-  [[nodiscard]] int client_id() const noexcept { return client_id_; }
+  [[nodiscard]] int client_id() const noexcept { return client_id_.load(); }
 
 private:
   void receiver_loop();
@@ -87,8 +87,10 @@ private:
   [[nodiscard]] std::string generate_extra_id();
 
   Config config_;
-  int client_id_{-1};
+  std::atomic<int> client_id_{-1};
+  std::atomic<bool> is_started_{false};
   std::atomic<bool> is_running_{false};
+  std::atomic<bool> stop_requested_{false};
   std::atomic<bool> is_closed_{false};
   std::thread receiver_thread_;
 

@@ -156,10 +156,13 @@ std::optional<int64_t> JsonValue::get_int(const std::string &key) const {
     }
     if (json_object_is_type(val, json_type_string)) {
       const char *str = json_object_get_string(val);
-      int64_t parsed_val = 0;
-      auto [ptr, ec] = std::from_chars(str, str + std::strlen(str), parsed_val);
-      if (ec == std::errc{}) {
-        return parsed_val;
+      if (str != nullptr) {
+        const size_t len = std::strlen(str);
+        int64_t parsed_val = 0;
+        auto [ptr, ec] = std::from_chars(str, str + len, parsed_val);
+        if (ec == std::errc{} && ptr == str + len) {
+          return parsed_val;
+        }
       }
     }
   }
@@ -208,10 +211,9 @@ std::optional<bool> JsonValue::get_bool(const std::string &key) const {
     return std::nullopt;
 
   json_object *val = nullptr;
-  if (json_object_object_get_ex(obj_, key.c_str(), &val) && val) {
-    if (json_object_is_type(val, json_type_boolean)) {
-      return json_object_get_boolean(val) != 0;
-    }
+  if (json_object_object_get_ex(obj_, key.c_str(), &val) && val &&
+      json_object_is_type(val, json_type_boolean)) {
+    return json_object_get_boolean(val) != 0;
   }
   return std::nullopt;
 }
@@ -223,10 +225,13 @@ std::optional<int64_t> JsonValue::as_int64() const {
     }
     if (json_object_is_type(obj_, json_type_string)) {
       const char *str = json_object_get_string(obj_);
-      int64_t parsed_val = 0;
-      auto [ptr, ec] = std::from_chars(str, str + std::strlen(str), parsed_val);
-      if (ec == std::errc{}) {
-        return parsed_val;
+      if (str != nullptr) {
+        const size_t len = std::strlen(str);
+        int64_t parsed_val = 0;
+        auto [ptr, ec] = std::from_chars(str, str + len, parsed_val);
+        if (ec == std::errc{} && ptr == str + len) {
+          return parsed_val;
+        }
       }
     }
   }
@@ -250,10 +255,9 @@ std::optional<JsonValue> JsonValue::get_object(const std::string &key) const {
     return std::nullopt;
 
   json_object *val = nullptr;
-  if (json_object_object_get_ex(obj_, key.c_str(), &val) && val) {
-    if (json_object_is_type(val, json_type_object)) {
-      return JsonValue(val, false);
-    }
+  if (json_object_object_get_ex(obj_, key.c_str(), &val) && val &&
+      json_object_is_type(val, json_type_object)) {
+    return JsonValue(val, false);
   }
   return std::nullopt;
 }
@@ -264,15 +268,14 @@ std::vector<JsonValue> JsonValue::get_array(const std::string &key) const {
     return result;
 
   json_object *arr = nullptr;
-  if (json_object_object_get_ex(obj_, key.c_str(), &arr) && arr) {
-    if (json_object_is_type(arr, json_type_array)) {
-      const size_t len = json_object_array_length(arr);
-      result.reserve(len);
-      for (size_t i = 0; i < len; ++i) {
-        json_object *elem = json_object_array_get_idx(arr, i);
-        if (elem) {
-          result.emplace_back(elem, false);
-        }
+  if (json_object_object_get_ex(obj_, key.c_str(), &arr) && arr &&
+      json_object_is_type(arr, json_type_array)) {
+    const size_t len = json_object_array_length(arr);
+    result.reserve(len);
+    for (size_t i = 0; i < len; ++i) {
+      json_object *elem = json_object_array_get_idx(arr, i);
+      if (elem) {
+        result.emplace_back(elem, false);
       }
     }
   }
