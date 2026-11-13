@@ -20,20 +20,63 @@ App::cmd_chat_ls(const std::vector<std::string> &args) {
     return 0;
   }
 
+  int32_t folder_id = -1;
+  bool has_folder = false;
+  std::vector<std::string> filtered_args;
+  filtered_args.reserve(args.size());
+
+  for (size_t i = 0; i < args.size(); ++i) {
+    std::string_view arg(args[i]);
+    if (arg == "-F" || arg == "--folder") {
+      if (i + 1 >= args.size()) {
+        return std::unexpected(
+            std::format("Missing value for {}", std::string(arg)));
+      }
+      auto fid = parse_int32(args[++i]);
+      if (!fid || *fid <= 0) {
+        return std::unexpected("Invalid folder ID: " + args[i]);
+      }
+      folder_id = *fid;
+      has_folder = true;
+    } else if (arg.starts_with("--folder=")) {
+      std::string_view val = arg.substr(9);
+      auto fid = parse_int32(val);
+      if (!fid || *fid <= 0) {
+        return std::unexpected("Invalid folder ID: " + std::string(val));
+      }
+      folder_id = *fid;
+      has_folder = true;
+    } else if (arg.starts_with("-F=")) {
+      std::string_view val = arg.substr(3);
+      auto fid = parse_int32(val);
+      if (!fid || *fid <= 0) {
+        return std::unexpected("Invalid folder ID: " + std::string(val));
+      }
+      folder_id = *fid;
+      has_folder = true;
+    } else {
+      filtered_args.push_back(args[i]);
+    }
+  }
+
   std::vector<std::string> positionals;
-  auto opts_res = ListOptions::parse(args, positionals);
+  auto opts_res = ListOptions::parse(filtered_args, positionals);
   if (!opts_res) {
     print_subcommand_help("chat", "ls");
     return std::unexpected(opts_res.error());
   }
   const auto &opts = *opts_res;
 
+  if (opts.limit <= 0) {
+    return std::unexpected("Invalid limit: must be greater than 0");
+  }
+
   if (auto res = ensure_authenticated(); !res) {
     return std::unexpected(res.error());
   }
 
   std::string chat_query;
-  if (opts.has_filter && !opts.filter_patterns.empty()) {
+  if (!has_folder && opts.has_filter && opts.filter_patterns.size() == 1) {
     chat_query = opts.filter_patterns[0];
   }
 
@@ -52,27 +95,9 @@ App::cmd_chat_ls(const std::vector<std::string> &args) {
     }
   }
 
-  int32_t folder_id = -1;
-  for (size_t i = 0; i < args.size(); ++i) {
-    std::string_view arg(args[i]);
-    if ((arg == "-F" || arg == "--folder") && i + 1 < args.size()) {
-      if (auto fid = parse_int32(args[i + 1])) {
-        folder_id = *fid;
-      }
-    } else if (arg.starts_with("--folder=")) {
-      if (auto fid = parse_int32(std::string(arg.substr(9)))) {
-        folder_id = *fid;
-      }
-    } else if (arg.starts_with("-F=")) {
-      if (auto fid = parse_int32(std::string(arg.substr(3)))) {
-        folder_id = *fid;
-      }
-    }
-  }
-
   if (target_chat_ids.empty()) {
     std::string load_req =
-        (folder_id >= 0)
+        has_folder
             ? std::format(
                   R"({{"chat_list": {{"@type": "chatListFolder", "chat_folder_id": {}}}, "limit": 100}})",
                   folder_id)
@@ -83,7 +108,7 @@ App::cmd_chat_ls(const std::vector<std::string> &args) {
     }
 
     std::string chats_req =
-        (folder_id >= 0)
+        has_folder
             ? std::format(
                   R"({{"chat_list": {{"@type": "chatListFolder", "chat_folder_id": {}}}, "limit": 100}})",
                   folder_id)
@@ -102,9 +127,13 @@ App::cmd_chat_ls(const std::vector<std::string> &args) {
   }
 
   std::vector<fmt::ChatItem> items;
-  items.reserve(target_chat_ids.size());
+  items.reserve(
+      std::min(target_chat_ids.size(), static_cast<size_t>(opts.limit)));
 
   for (const int64_t cid : target_chat_ids) {
+    if (items.size() >= static_cast<size_t>(opts.limit)) {
+      break;
+    }
     const std::string chat_req = std::format(R"({{"chat_id": {}}})", cid);
     auto chat_info = client_->send_request("getChat", chat_req, 3.0);
     if (chat_info) {
@@ -128,14 +157,13 @@ App::cmd_chat_ls(const std::vector<std::string> &args) {
         continue;
       }
 
-      items.push_back(fmt::ChatItem{.id = cid,
-                                    .type = type_name,
-                                    .title = title,
-                                    .unread_count = unread,
-                                    .last_message_date = last_date});
-      if (items.size() >= static_cast<size_t>(opts.limit)) {
-        break;
-      }
+      items.push_back(fmt::ChatItem{
+          .id = cid,
+          .type = type_name,
+          .title = title,
+          .unread_count = unread,
+          .last_message_date = last_date,
+      });
     }
   }
 
@@ -156,14 +184,54 @@ App::cmd_chat_create(const std::vector<std::string> &args) {
     return 0;
   }
 
-  if (args.size() < 2) {
+  bool is_private = false;
+  bool is_public = false;
+  bool end_of_options = false;
+  std::vector<std::string> positionals;
+
+  for (const auto &arg : args) {
+    if (!end_of_options && arg == "--") {
+      end_of_options = true;
+    } else if (!end_of_options && arg == "--private") {
+      is_private = true;
+    } else if (!end_of_options && arg == "--public") {
+      is_public = true;
+    } else if (!end_of_options && arg.starts_with('-')) {
+      return std::unexpected("Unknown option: " + arg);
+    } else {
+      positionals.push_back(arg);
+    }
+  }
+
+  if (is_private && is_public) {
+    return std::unexpected("Cannot specify both --private and --public");
+  }
+
+  if (positionals.size() < 2) {
     print_subcommand_help("chat", "create");
     return std::unexpected("Usage: grm chat create <group|channel> "
                            "[--private|--public] \"<title>\"");
   }
+  if (positionals.size() > 2) {
+    return std::unexpected("Unexpected extra argument: " + positionals[2]);
+  }
 
-  const std::string &kind = args[0];
-  const std::string &title = args[1];
+  const std::string &kind = positionals[0];
+  const std::string &title = positionals[1];
+
+  if (kind != "group" && kind != "channel") {
+    return std::unexpected("Invalid chat kind '" + kind +
+                           "': expected 'group' or 'channel'");
+  }
+  if (title.empty()) {
+    return std::unexpected("Chat title cannot be empty");
+  }
+  if (is_public) {
+    return std::unexpected(
+        "Creating a public " + kind +
+        " requires assigning a @username (not supported by 'chat create'; "
+        "use --private or omit --public)");
+  }
 
   if (auto res = ensure_authenticated(); !res) {
     return std::unexpected(res.error());
@@ -307,6 +375,7 @@ App::cmd_chat_delete(const std::vector<std::string> &args) {
 
   if (auto res = ensure_authenticated(); !res)
     return std::unexpected(res.error());
+  ensure_chat_loaded(*cid_res);
 
   const std::string payload = std::format(
       R"({{
@@ -343,6 +412,7 @@ App::cmd_chat_pin(const std::vector<std::string> &args) {
 
   if (auto res = ensure_authenticated(); !res)
     return std::unexpected(res.error());
+  ensure_chat_loaded(*cid_res);
 
   const std::string payload = std::format(
       R"({{
@@ -379,6 +449,7 @@ App::cmd_chat_unpin(const std::vector<std::string> &args) {
 
   if (auto res = ensure_authenticated(); !res)
     return std::unexpected(res.error());
+  ensure_chat_loaded(*cid_res);
 
   const std::string payload = std::format(
       R"({{

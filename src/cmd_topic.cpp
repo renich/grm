@@ -48,6 +48,10 @@ App::cmd_topic_ls(const std::vector<std::string> &args) {
   }
   const auto &opts = *opts_res;
 
+  if (opts.limit <= 0) {
+    return std::unexpected("Invalid limit: must be greater than 0");
+  }
+
   if (positionals.empty()) {
     print_subcommand_help("topic", "ls");
     return std::unexpected(
@@ -67,95 +71,122 @@ App::cmd_topic_ls(const std::vector<std::string> &args) {
 
   ensure_chat_loaded(chat_id);
 
-  std::string topic_query;
-  if (opts.has_filter && !opts.filter_patterns.empty()) {
-    topic_query = opts.filter_patterns[0];
-  }
+  std::vector<fmt::TopicItem> items;
+  int32_t offset_date = 0;
+  int64_t offset_message_id = 0;
+  int32_t offset_forum_topic_id = 0;
+  const auto target_limit = static_cast<size_t>(opts.limit);
 
-  const std::string payload = std::format(
-      R"({{
+  while (items.size() < target_limit) {
+    const std::string payload = std::format(
+        R"({{
         "chat_id": {},
-        "query": "{}",
-        "offset_date": 0,
-        "offset_message_id": 0,
-        "offset_forum_topic_id": 0,
-        "offset_message_thread_id": 0,
+        "query": "",
+        "offset_date": {},
+        "offset_message_id": {},
+        "offset_forum_topic_id": {},
+        "offset_message_thread_id": {},
         "limit": 100
       }})",
-      chat_id, escape_json_string(topic_query));
+        chat_id, offset_date, offset_message_id, offset_forum_topic_id,
+        offset_forum_topic_id);
 
-  auto res = client_->send_request("getForumTopics", payload, 10.0);
-  if (!res) {
-    return std::unexpected("Failed to get forum topics: " + res.error());
-  }
-
-  auto topics = res->get_array("topics");
-  std::vector<fmt::TopicItem> items;
-  items.reserve(topics.size());
-
-  for (const auto &t : topics) {
-    log::debug("Topic JSON: " + t.to_string());
-    int64_t thread_id = 0;
-    std::string name;
-    int64_t total_messages = t.get_int("total_message_count").value_or(0);
-    int64_t last_message_date = 0;
-
-    if (auto last_msg = t.get_object("last_message")) {
-      last_message_date = last_msg->get_int("date").value_or(0);
-    }
-
-    if (auto info = t.get_object("info")) {
-      if (auto tid = info->get_int("message_thread_id")) {
-        thread_id = *tid;
-      } else if (auto fid = info->get_int("forum_topic_id")) {
-        thread_id = *fid;
+    auto res = client_->send_request("getForumTopics", payload, 10.0);
+    if (!res) {
+      if (items.empty()) {
+        return std::unexpected("Failed to get forum topics: " + res.error());
       }
-      name = info->get_string("name").value_or("");
-    }
-
-    if (thread_id == 0) {
-      if (auto fid = t.get_int("forum_topic_id")) {
-        thread_id = *fid;
-      } else if (auto tid = t.get_int("message_thread_id")) {
-        thread_id = *tid;
-      }
-    }
-
-    if (name.empty()) {
-      name = t.get_string("name").value_or("General");
-    }
-
-    if (last_message_date > 0 && !opts.matches_since(last_message_date)) {
-      continue;
-    }
-
-    if (!opts.matches_filter_multi({name, std::to_string(thread_id)})) {
-      continue;
-    }
-
-    int64_t custom_emoji_id = 0;
-    int32_t icon_color = 0;
-    if (auto info = t.get_object("info")) {
-      if (auto icon = info->get_object("icon")) {
-        if (auto custom_emoji = icon->get_object("custom_emoji")) {
-          custom_emoji_id =
-              custom_emoji->get_int("custom_emoji_id").value_or(0);
-        }
-        if (auto col = icon->get_int("color")) {
-          icon_color = static_cast<int32_t>(*col);
-        }
-      }
-    }
-
-    items.push_back(fmt::TopicItem{.id = thread_id,
-                                   .name = name,
-                                   .message_count = total_messages,
-                                   .custom_emoji_id = custom_emoji_id,
-                                   .icon_color = icon_color,
-                                   .last_message_date = last_message_date});
-    if (items.size() >= static_cast<size_t>(opts.limit)) {
       break;
     }
+
+    auto topics = res->get_array("topics");
+    if (topics.empty()) {
+      break;
+    }
+
+    for (const auto &t : topics) {
+      if (items.size() >= target_limit) {
+        break;
+      }
+      log::debug("Topic JSON: " + t.to_string());
+      int64_t thread_id = 0;
+      std::string name;
+      int64_t total_messages = t.get_int("total_message_count").value_or(0);
+      int64_t last_message_date = 0;
+
+      if (auto last_msg = t.get_object("last_message")) {
+        last_message_date = last_msg->get_int("date").value_or(0);
+      }
+
+      if (auto info = t.get_object("info")) {
+        if (auto tid = info->get_int("message_thread_id")) {
+          thread_id = *tid;
+        } else if (auto fid = info->get_int("forum_topic_id")) {
+          thread_id = *fid;
+        }
+        name = info->get_string("name").value_or("");
+      }
+
+      if (thread_id == 0) {
+        if (auto fid = t.get_int("forum_topic_id")) {
+          thread_id = *fid;
+        } else if (auto tid = t.get_int("message_thread_id")) {
+          thread_id = *tid;
+        }
+      }
+
+      if (name.empty()) {
+        name = t.get_string("name").value_or("General");
+      }
+
+      if (last_message_date > 0 && !opts.matches_since(last_message_date)) {
+        continue;
+      }
+
+      if (!opts.matches_filter_multi({name, std::to_string(thread_id)})) {
+        continue;
+      }
+
+      int64_t custom_emoji_id = 0;
+      int32_t icon_color = 0;
+      if (auto info = t.get_object("info")) {
+        if (auto icon = info->get_object("icon")) {
+          custom_emoji_id = icon->get_int("custom_emoji_id").value_or(0);
+          if (custom_emoji_id == 0) {
+            if (auto custom_emoji = icon->get_object("custom_emoji")) {
+              custom_emoji_id =
+                  custom_emoji->get_int("custom_emoji_id").value_or(0);
+            }
+          }
+          if (auto col = icon->get_int("color")) {
+            icon_color = static_cast<int32_t>(*col);
+          }
+        }
+      }
+
+      items.push_back(fmt::TopicItem{
+          .id = thread_id,
+          .name = name,
+          .message_count = total_messages,
+          .custom_emoji_id = custom_emoji_id,
+          .icon_color = icon_color,
+          .last_message_date = last_message_date,
+      });
+    }
+
+    int32_t next_date =
+        static_cast<int32_t>(res->get_int("next_offset_date").value_or(0));
+    int64_t next_msg = res->get_int("next_offset_message_id").value_or(0);
+    int32_t next_tid = static_cast<int32_t>(
+        res->get_int("next_offset_forum_topic_id").value_or(0));
+    if ((next_date == 0 && next_msg == 0 && next_tid == 0) ||
+        (next_date == offset_date && next_msg == offset_message_id &&
+         next_tid == offset_forum_topic_id)) {
+      break;
+    }
+    offset_date = next_date;
+    offset_message_id = next_msg;
+    offset_forum_topic_id = next_tid;
   }
 
   if (opts.reverse_order) {
@@ -177,35 +208,49 @@ App::cmd_topic_create(const std::vector<std::string> &args) {
 
   int64_t icon_emoji_id = 0;
   int32_t icon_color = 0x6FB9F0; // Default Telegram topic blue
+  bool end_of_options = false;
   std::vector<std::string> positional;
   for (size_t i = 0; i < args.size(); ++i) {
     std::string_view arg(args[i]);
-    if ((arg == "-e" || arg == "--emoji" || arg == "--icon") &&
-        i + 1 < args.size()) {
+    if (!end_of_options && arg == "--") {
+      end_of_options = true;
+    } else if (!end_of_options &&
+               (arg == "-e" || arg == "--emoji" || arg == "--icon")) {
+      if (i + 1 >= args.size()) {
+        return std::unexpected(
+            std::format("Missing value for {}", std::string(arg)));
+      }
       auto eid = parse_int64(args[++i]);
       if (!eid) {
         return std::unexpected("Invalid emoji ID: " + args[i]);
       }
       icon_emoji_id = *eid;
-    } else if (arg.starts_with("--emoji=")) {
-      auto eid = parse_int64(arg.substr(8));
+    } else if (!end_of_options &&
+               (arg.starts_with("--emoji=") || arg.starts_with("--icon="))) {
+      std::string_view val = arg.substr(arg.find('=') + 1);
+      auto eid = parse_int64(val);
       if (!eid) {
-        return std::unexpected("Invalid emoji ID: " +
-                               std::string(arg.substr(8)));
+        return std::unexpected("Invalid emoji ID: " + std::string(val));
       }
       icon_emoji_id = *eid;
-    } else if (arg == "--icon-color" && i + 1 < args.size()) {
+    } else if (!end_of_options && arg == "--icon-color") {
+      if (i + 1 >= args.size()) {
+        return std::unexpected("Missing value for --icon-color");
+      }
       auto col = parse_color(args[++i]);
       if (!col) {
         return std::unexpected(col.error());
       }
       icon_color = *col;
-    } else if (arg.starts_with("--icon-color=")) {
+    } else if (!end_of_options && arg.starts_with("--icon-color=")) {
       auto col = parse_color(arg.substr(13));
       if (!col) {
         return std::unexpected(col.error());
       }
       icon_color = *col;
+    } else if (!end_of_options && arg.starts_with('-') &&
+               !parse_int64(arg).has_value()) {
+      return std::unexpected("Unknown option: " + std::string(arg));
     } else {
       positional.push_back(args[i]);
     }
@@ -286,25 +331,36 @@ App::cmd_topic_edit(const std::vector<std::string> &args) {
 
   int64_t icon_emoji_id = 0;
   bool has_icon = false;
+  bool end_of_options = false;
   std::vector<std::string> positional;
   for (size_t i = 0; i < args.size(); ++i) {
-    const auto &arg = args[i];
-    if ((arg == "-e" || arg == "--emoji" || arg == "--icon") &&
-        i + 1 < args.size()) {
+    std::string_view arg(args[i]);
+    if (!end_of_options && arg == "--") {
+      end_of_options = true;
+    } else if (!end_of_options &&
+               (arg == "-e" || arg == "--emoji" || arg == "--icon")) {
+      if (i + 1 >= args.size()) {
+        return std::unexpected(
+            std::format("Missing value for {}", std::string(arg)));
+      }
       auto eid = parse_int64(args[++i]);
       if (!eid) {
         return std::unexpected("Invalid emoji ID: " + args[i]);
       }
       icon_emoji_id = *eid;
       has_icon = true;
-    } else if (arg.starts_with("--emoji=")) {
-      auto eid = parse_int64(arg.substr(8));
+    } else if (!end_of_options &&
+               (arg.starts_with("--emoji=") || arg.starts_with("--icon="))) {
+      std::string_view val = arg.substr(arg.find('=') + 1);
+      auto eid = parse_int64(val);
       if (!eid) {
-        return std::unexpected("Invalid emoji ID: " +
-                               std::string(arg.substr(8)));
+        return std::unexpected("Invalid emoji ID: " + std::string(val));
       }
       icon_emoji_id = *eid;
       has_icon = true;
+    } else if (!end_of_options && arg.starts_with('-') &&
+               !parse_int64(arg).has_value()) {
+      return std::unexpected("Unknown option: " + std::string(arg));
     } else {
       positional.push_back(args[i]);
     }
@@ -325,6 +381,7 @@ App::cmd_topic_edit(const std::vector<std::string> &args) {
 
   if (auto res = ensure_authenticated(); !res)
     return std::unexpected(res.error());
+  ensure_chat_loaded(*cid_res);
 
   const std::string payload = payloads::build_edit_topic_payload(
       *cid_res, *tid_res, new_name, has_icon, icon_emoji_id);
@@ -358,6 +415,7 @@ App::cmd_topic_toggle_close(const std::vector<std::string> &args, bool close) {
 
   if (auto res = ensure_authenticated(); !res)
     return std::unexpected(res.error());
+  ensure_chat_loaded(*cid_res);
 
   const std::string payload =
       payloads::build_toggle_topic_close_payload(*cid_res, *tid_res, close);
@@ -392,6 +450,7 @@ App::cmd_topic_toggle_pin(const std::vector<std::string> &args, bool pin) {
 
   if (auto res = ensure_authenticated(); !res)
     return std::unexpected(res.error());
+  ensure_chat_loaded(*cid_res);
 
   const std::string payload = std::format(
       R"({{
@@ -432,6 +491,7 @@ App::cmd_topic_delete(const std::vector<std::string> &args) {
 
   if (auto res = ensure_authenticated(); !res)
     return std::unexpected(res.error());
+  ensure_chat_loaded(*cid_res);
 
   const std::string payload =
       payloads::build_delete_topic_payload(*cid_res, *tid_res);

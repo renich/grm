@@ -67,9 +67,41 @@ void test_folder_formatter() {
   std::cout << "[TEST PASS] test_folder_formatter\n";
 }
 
+void test_folder_cli_validation() {
+  grm::Config cfg;
+  grm::App app(cfg);
+
+  auto r1 = app.run({"folder", "ls", "--unknown"});
+  TEST_ASSERT(!r1.has_value());
+  TEST_ASSERT(r1.error().contains("Unknown option"));
+
+  auto r2 = app.run({"folder", "create", "Work", "--include-chats=bad"});
+  TEST_ASSERT(!r2.has_value());
+  TEST_ASSERT(r2.error().contains("Invalid chat ID"));
+
+  auto r3 = app.run({"folder", "create", "Work", "--unknown"});
+  TEST_ASSERT(!r3.has_value());
+  TEST_ASSERT(r3.error().contains("Unknown option"));
+
+  auto r4 = app.run({"folder", "edit", "1", "--remove-chat"});
+  TEST_ASSERT(!r4.has_value());
+  TEST_ASSERT(r4.error().contains("Missing value"));
+
+  auto r5 = app.run({"folder", "edit", "1", "--pin-chat", "bad"});
+  TEST_ASSERT(!r5.has_value());
+  TEST_ASSERT(r5.error().contains("Invalid chat ID"));
+
+  auto r6 = app.run({"folder", "delete", "1", "extra"});
+  TEST_ASSERT(!r6.has_value());
+  TEST_ASSERT(r6.error().contains("Unexpected extra argument"));
+
+  std::cout << "[TEST PASS] test_folder_cli_validation\n";
+}
+
 int main() {
   test_folder_spec_registration();
   test_folder_formatter();
+  test_folder_cli_validation();
   std::cout << "All test_folder assertions passed successfully!\n";
   return 0;
 }

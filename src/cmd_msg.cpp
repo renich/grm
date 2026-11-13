@@ -9,12 +9,14 @@
 #include "grm/uploader.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <charconv>
 #include <chrono>
 #include <filesystem>
 #include <format>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <regex>
 #include <thread>
 
@@ -68,10 +70,12 @@ SenderInfo App::resolve_sender_info(const JsonValue &message_obj) {
     std::string payload = std::format(R"({{"user_id": {}}})", user_id);
     auto res = client_->send_request("getUser", payload, 5.0);
     if (!res) {
-      SenderInfo fallback{.chosen_name = std::format("User {}", user_id),
-                          .full_name = "",
-                          .username = "",
-                          .id = user_id};
+      SenderInfo fallback{
+          .chosen_name = std::format("User {}", user_id),
+          .full_name = "",
+          .username = "",
+          .id = user_id,
+      };
       std::scoped_lock lock(sender_cache_mutex_);
       sender_cache_[user_id] = fallback;
       return fallback;
@@ -95,7 +99,7 @@ SenderInfo App::resolve_sender_info(const JsonValue &message_obj) {
     std::string full_name = first_name;
     if (!last_name.empty()) {
       if (!full_name.empty()) {
-        full_name += " ";
+        full_name += ' ';
       }
       full_name += last_name;
     }
@@ -119,10 +123,12 @@ SenderInfo App::resolve_sender_info(const JsonValue &message_obj) {
       }
     }
 
-    SenderInfo info{.chosen_name = chosen_name,
-                    .full_name = full_name,
-                    .username = username,
-                    .id = user_id};
+    SenderInfo info{
+        .chosen_name = chosen_name,
+        .full_name = full_name,
+        .username = username,
+        .id = user_id,
+    };
     {
       std::scoped_lock lock(sender_cache_mutex_);
       sender_cache_[user_id] = info;
@@ -147,10 +153,12 @@ SenderInfo App::resolve_sender_info(const JsonValue &message_obj) {
     std::string payload = std::format(R"({{"chat_id": {}}})", sender_chat_id);
     auto res = client_->send_request("getChat", payload, 5.0);
     if (!res) {
-      SenderInfo fallback{.chosen_name = std::format("Chat {}", sender_chat_id),
-                          .full_name = "",
-                          .username = "",
-                          .id = sender_chat_id};
+      SenderInfo fallback{
+          .chosen_name = std::format("Chat {}", sender_chat_id),
+          .full_name = "",
+          .username = "",
+          .id = sender_chat_id,
+      };
       std::scoped_lock lock(sender_cache_mutex_);
       sender_cache_[sender_chat_id] = fallback;
       return fallback;
@@ -159,10 +167,12 @@ SenderInfo App::resolve_sender_info(const JsonValue &message_obj) {
     std::string title = res->get_string("title").value_or("");
     std::string name =
         title.empty() ? std::format("Chat {}", sender_chat_id) : title;
-    SenderInfo info{.chosen_name = name,
-                    .full_name = name,
-                    .username = "",
-                    .id = sender_chat_id};
+    SenderInfo info{
+        .chosen_name = name,
+        .full_name = name,
+        .username = "",
+        .id = sender_chat_id,
+    };
     {
       std::scoped_lock lock(sender_cache_mutex_);
       sender_cache_[sender_chat_id] = info;
@@ -228,10 +238,21 @@ App::parse_since_timestamp(std::string_view raw_str) {
 
   int64_t num = 0;
   size_t idx = 0;
+  bool num_overflow = false;
   while (idx < str.size() &&
          std::isdigit(static_cast<unsigned char>(str[idx]))) {
-    num = (num * 10) + (str[idx] - '0');
+    const auto digit = static_cast<int64_t>(str[idx] - '0');
+    if (num > (std::numeric_limits<int64_t>::max() - digit) / 10) {
+      num_overflow = true;
+      break;
+    }
+    num = (num * 10) + digit;
     idx++;
+  }
+
+  if (num_overflow) {
+    return std::unexpected(
+        std::format("Since duration '{}' overflows integer range.", raw_str));
   }
 
   if (idx > 0) {
@@ -263,7 +284,16 @@ App::parse_since_timestamp(std::string_view raw_str) {
       }
 
       if (multiplier > 0) {
-        return now_sec - (num * multiplier);
+        if (num > std::numeric_limits<int64_t>::max() / multiplier) {
+          return std::unexpected(std::format(
+              "Since duration '{}' overflows integer range.", raw_str));
+        }
+        const int64_t delta = num * multiplier;
+        if (now_sec < std::numeric_limits<int64_t>::min() + delta) {
+          return std::unexpected(std::format(
+              "Since duration '{}' overflows timestamp range.", raw_str));
+        }
+        return now_sec - delta;
       }
     }
   }
@@ -275,29 +305,44 @@ App::parse_since_timestamp(std::string_view raw_str) {
     auto r1 = std::from_chars(str.data(), str.data() + 4, year);
     auto r2 = std::from_chars(str.data() + 5, str.data() + 7, mon);
     auto r3 = std::from_chars(str.data() + 8, str.data() + 10, day);
-    if (r1.ec == std::errc{} && r2.ec == std::errc{} && r3.ec == std::errc{}) {
+    const bool date_parsed =
+        (r1.ec == std::errc{} && r1.ptr == str.data() + 4) &&
+        (r2.ec == std::errc{} && r2.ptr == str.data() + 7) &&
+        (r3.ec == std::errc{} && r3.ptr == str.data() + 10);
+    if (date_parsed && year >= 1900 && mon >= 1 && mon <= 12 && day >= 1 &&
+        day <= 31) {
       std::tm tm_buf = {};
       tm_buf.tm_year = year - 1900;
       tm_buf.tm_mon = mon - 1;
       tm_buf.tm_mday = day;
-      if (str.size() >= 19 && (str[10] == ' ' || str[10] == 'T') &&
-          str[13] == ':' && str[16] == ':') {
+      bool valid_datetime = (str.size() == 10);
+      if ((str.size() == 19 || (str.size() == 20 && str[19] == 'z')) &&
+          (str[10] == ' ' || str[10] == 't') && str[13] == ':' &&
+          str[16] == ':') {
         int hour = 0;
         int min = 0;
         int sec = 0;
         auto rh = std::from_chars(str.data() + 11, str.data() + 13, hour);
         auto rm = std::from_chars(str.data() + 14, str.data() + 16, min);
         auto rs = std::from_chars(str.data() + 17, str.data() + 19, sec);
-        if (rh.ec == std::errc{} && rm.ec == std::errc{} &&
-            rs.ec == std::errc{}) {
+        if (rh.ec == std::errc{} && rh.ptr == str.data() + 13 &&
+            rm.ec == std::errc{} && rm.ptr == str.data() + 16 &&
+            rs.ec == std::errc{} && rs.ptr == str.data() + 19 && hour >= 0 &&
+            hour <= 23 && min >= 0 && min <= 59 && sec >= 0 && sec <= 59) {
           tm_buf.tm_hour = hour;
           tm_buf.tm_min = min;
           tm_buf.tm_sec = sec;
+          valid_datetime = true;
         }
       }
-      time_t t = timegm(&tm_buf);
-      if (t != -1) {
-        return static_cast<int64_t>(t);
+      if (valid_datetime) {
+        std::tm check_tm = tm_buf;
+        time_t t = timegm(&check_tm);
+        if (t != -1 && check_tm.tm_year == tm_buf.tm_year &&
+            check_tm.tm_mon == tm_buf.tm_mon &&
+            check_tm.tm_mday == tm_buf.tm_mday) {
+          return static_cast<int64_t>(t);
+        }
       }
     }
   }
@@ -309,6 +354,17 @@ App::parse_since_timestamp(std::string_view raw_str) {
                   raw_str));
 }
 
+static bool contains_icase(std::string_view haystack, std::string_view needle) {
+  if (needle.empty()) {
+    return true;
+  }
+  auto it = std::ranges::search(haystack, needle, [](char a, char b) {
+    return std::tolower(static_cast<unsigned char>(a)) ==
+           std::tolower(static_cast<unsigned char>(b));
+  });
+  return !it.empty();
+}
+
 std::expected<int, std::string>
 App::cmd_msg_ls(const std::vector<std::string> &args) {
   if (is_help_requested(args)) {
@@ -316,19 +372,74 @@ App::cmd_msg_ls(const std::vector<std::string> &args) {
     return 0;
   }
 
+  std::vector<std::string> filtered_args;
+  std::vector<std::string> sender_patterns;
+  bool end_of_options = false;
+  for (size_t i = 0; i < args.size(); ++i) {
+    const std::string &raw = args[i];
+    if (!end_of_options && raw == "--") {
+      end_of_options = true;
+      filtered_args.push_back(raw);
+      continue;
+    }
+    if (!end_of_options && raw == "--sender") {
+      if (i + 1 >= args.size()) {
+        return std::unexpected("Missing value for --sender");
+      }
+      sender_patterns.push_back(args[++i]);
+      continue;
+    }
+    if (!end_of_options && raw.starts_with("--sender=")) {
+      std::string val = raw.substr(9);
+      if (val.empty()) {
+        return std::unexpected("Missing value for --sender");
+      }
+      sender_patterns.push_back(std::move(val));
+      continue;
+    }
+    filtered_args.push_back(raw);
+  }
+
   std::vector<std::string> positionals;
-  auto opts_res = ListOptions::parse(args, positionals);
+  auto opts_res = ListOptions::parse(filtered_args, positionals);
   if (!opts_res) {
     print_subcommand_help("msg", "ls");
     return std::unexpected(opts_res.error());
   }
   const auto &opts = *opts_res;
 
+  if (opts.limit <= 0) {
+    return std::unexpected("Limit must be a positive integer.");
+  }
+
+  std::regex sender_regex;
+  bool has_sender_filter = false;
+  if (!sender_patterns.empty()) {
+    std::string combined;
+    for (size_t i = 0; i < sender_patterns.size(); ++i) {
+      if (i > 0) {
+        combined += '|';
+      }
+      combined += std::format("({})", sender_patterns[i]);
+    }
+    try {
+      sender_regex = std::regex(combined, std::regex::icase);
+      has_sender_filter = true;
+    } catch (const std::regex_error &e) {
+      return std::unexpected("Invalid sender pattern: " +
+                             std::string(e.what()));
+    }
+  }
+
   if (positionals.empty()) {
     print_subcommand_help("msg", "ls");
     return std::unexpected(
         "Usage: grm msg ls [-t|--topic <id>] [-n|--limit <N>] [--since "
-        "<duration|date>] [-f|--filter <pattern>]... [-r|--reverse] <chat_id>");
+        "<duration|date>] [-f|--filter <pattern>]... [--sender <pattern>] "
+        "[-r|--reverse] <chat_id>");
+  }
+  if (positionals.size() > 1) {
+    return std::unexpected("Unexpected extra argument: " + positionals[1]);
   }
 
   auto cid_res = parse_int64(positionals[0]);
@@ -347,54 +458,21 @@ App::cmd_msg_ls(const std::vector<std::string> &args) {
   std::vector<fmt::MessageItem> items;
   int64_t from_msg_id = 0;
   int empty_retries = 0;
-  const size_t target_limit = static_cast<size_t>(std::max(1, opts.limit));
+  const auto target_limit = static_cast<size_t>(opts.limit);
+  const int max_batches = (has_sender_filter || opts.has_filter) ? 100 : 15;
 
   int batch_count = 0;
   bool reached_since_cutoff = false;
   while (!reached_since_cutoff) {
-    if (++batch_count > 15) {
+    if (++batch_count > max_batches) {
       break;
     }
     constexpr int fetch_limit = 100;
-
-    std::string search_query;
-    if (opts.has_filter && !opts.filter_patterns.empty()) {
-      search_query = opts.filter_patterns[0];
-      if (search_query.starts_with("@")) {
-        search_query = search_query.substr(1);
-      }
-    }
+    const int64_t prev_from_msg_id = from_msg_id;
 
     std::string method_name;
     std::string payload;
-    if (opts.has_filter && !search_query.empty()) {
-      method_name = "searchChatMessages";
-      if (topic_id > 0) {
-        payload = std::format(
-            R"({{
-              "chat_id": {},
-              "query": "{}",
-              "from_message_id": {},
-              "offset": 0,
-              "limit": {},
-              "topic_id": {{"@type": "messageTopicForum", "forum_topic_id": {}}},
-              "message_thread_id": {}
-            }})",
-            chat_id, escape_json_string(search_query), from_msg_id, fetch_limit,
-            topic_id, topic_id);
-      } else {
-        payload = std::format(
-            R"({{
-              "chat_id": {},
-              "query": "{}",
-              "from_message_id": {},
-              "offset": 0,
-              "limit": {}
-            }})",
-            chat_id, escape_json_string(search_query), from_msg_id,
-            fetch_limit);
-      }
-    } else if (topic_id > 0) {
+    if (topic_id > 0) {
       method_name = "getForumTopicHistory";
       payload = std::format(
           R"({{
@@ -432,37 +510,10 @@ App::cmd_msg_ls(const std::vector<std::string> &args) {
     }
 
     auto batch = res->get_array("messages");
-    if (batch.empty() && method_name == "searchChatMessages") {
-      // Fallback to getChatHistory if searchChatMessages returns empty
-      if (topic_id > 0) {
-        method_name = "getForumTopicHistory";
-        payload = std::format(
-            R"({{
-              "chat_id": {},
-              "forum_topic_id": {},
-              "from_message_id": {},
-              "offset": 0,
-              "limit": {}
-            }})",
-            chat_id, topic_id, from_msg_id, fetch_limit);
-      } else {
-        method_name = "getChatHistory";
-        payload = std::format(
-            R"({{
-              "chat_id": {},
-              "from_message_id": {},
-              "offset": 0,
-              "limit": {},
-              "only_local": false
-            }})",
-            chat_id, from_msg_id, fetch_limit);
-      }
-      res = client_->send_request(method_name, payload, 15.0);
-      if (res) {
-        batch = res->get_array("messages");
-      }
-    }
     if (batch.empty()) {
+      if (from_msg_id != 0) {
+        break;
+      }
       empty_retries++;
       if (empty_retries > 2) {
         break;
@@ -486,16 +537,22 @@ App::cmd_msg_ls(const std::vector<std::string> &args) {
       }
 
       SenderInfo info = resolve_sender_info(m);
-      if (opts.has_filter) {
-        bool matches_filter = opts.matches_filter_multi(
-            {info.chosen_name, info.username, "@" + info.username,
-             info.full_name, info.id != 0 ? std::to_string(info.id) : ""});
-        if (!matches_filter) {
+      if (has_sender_filter) {
+        const std::string at_user =
+            info.username.empty() ? "" : ("@" + info.username);
+        const std::string id_str = info.id != 0 ? std::to_string(info.id) : "";
+        bool matches_sender =
+            std::regex_search(info.chosen_name, sender_regex) ||
+            (!info.username.empty() &&
+             std::regex_search(info.username, sender_regex)) ||
+            (!at_user.empty() && std::regex_search(at_user, sender_regex)) ||
+            (!info.full_name.empty() &&
+             std::regex_search(info.full_name, sender_regex)) ||
+            (!id_str.empty() && std::regex_search(id_str, sender_regex));
+        if (!matches_sender) {
           continue;
         }
       }
-
-      std::string sender_name = info.chosen_name;
 
       std::string text = extract_message_text(m);
       if (!text.empty()) {
@@ -529,19 +586,43 @@ App::cmd_msg_ls(const std::vector<std::string> &args) {
             attach_type = "sticker";
           }
         }
-        items.push_back(fmt::MessageItem{.id = id,
-                                         .chat_id = chat_id,
-                                         .topic_id = topic_id,
-                                         .date = msg_date,
-                                         .sender = sender_name,
-                                         .text = text,
-                                         .has_attachment = has_attach,
-                                         .attachment_type = attach_type});
+        if (opts.has_filter) {
+          const std::string at_user =
+              info.username.empty() ? "" : ("@" + info.username);
+          const std::string id_str =
+              info.id != 0 ? std::to_string(info.id) : "";
+          bool matches_filter = opts.matches_filter_multi({
+              text,
+              info.chosen_name,
+              info.username,
+              at_user,
+              info.full_name,
+              id_str,
+              attach_type,
+          });
+          if (!matches_filter) {
+            continue;
+          }
+        }
+        items.push_back(fmt::MessageItem{
+            .id = id,
+            .chat_id = chat_id,
+            .topic_id = topic_id,
+            .date = msg_date,
+            .sender = info.chosen_name,
+            .text = text,
+            .has_attachment = has_attach,
+            .attachment_type = attach_type,
+        });
         if (opts.since_timestamp == 0 && items.size() >= target_limit) {
           reached_since_cutoff = true;
           break;
         }
       }
+    }
+
+    if (from_msg_id == prev_from_msg_id) {
+      break;
     }
   }
 
@@ -587,47 +668,95 @@ App::cmd_msg_export(const std::vector<std::string> &args) {
   std::string format_type = "json";
   std::filesystem::path out_path;
   int export_limit = 1000;
+  bool end_of_options = false;
 
   for (size_t i = 0; i < args.size(); ++i) {
     std::string_view arg(args[i]);
-    if ((arg == "-f" || arg == "--format") && i + 1 < args.size()) {
+    if (!end_of_options && arg == "--") {
+      end_of_options = true;
+      continue;
+    }
+    if (!end_of_options && (arg == "-f" || arg == "--format")) {
+      if (i + 1 >= args.size()) {
+        return std::unexpected("Missing value for " + args[i]);
+      }
       format_type = args[++i];
-    } else if (arg.starts_with("--format=")) {
-      format_type = arg.substr(9);
-    } else if ((arg == "-o" || arg == "--output") && i + 1 < args.size()) {
+    } else if (!end_of_options && arg.starts_with("--format=")) {
+      format_type = std::string(arg.substr(9));
+    } else if (!end_of_options && (arg == "-o" || arg == "--output")) {
+      if (i + 1 >= args.size()) {
+        return std::unexpected("Missing value for " + args[i]);
+      }
       out_path = args[++i];
-    } else if (arg.starts_with("--output=")) {
-      out_path = arg.substr(9);
-    } else if ((arg == "-t" || arg == "--topic") && i + 1 < args.size()) {
-      if (auto tid = parse_int64(args[++i])) {
-        topic_id = *tid;
+    } else if (!end_of_options && arg.starts_with("--output=")) {
+      out_path = std::string(arg.substr(9));
+    } else if (!end_of_options && (arg == "-t" || arg == "--topic")) {
+      if (i + 1 >= args.size()) {
+        return std::unexpected("Missing value for " + args[i]);
       }
-    } else if (arg.starts_with("--topic=")) {
-      if (auto tid = parse_int64(arg.substr(8))) {
-        topic_id = *tid;
+      auto tid = parse_int64(args[++i]);
+      if (!tid) {
+        return std::unexpected("Invalid topic ID: " + args[i]);
       }
-    } else if ((arg == "-n" || arg == "--limit") && i + 1 < args.size()) {
-      if (auto lim = parse_int32(args[++i])) {
-        export_limit = *lim;
+      topic_id = *tid;
+    } else if (!end_of_options && arg.starts_with("--topic=")) {
+      std::string_view val = arg.substr(8);
+      auto tid = parse_int64(val);
+      if (!tid) {
+        return std::unexpected("Invalid topic ID: " + std::string(val));
       }
-    } else if (arg.starts_with("--limit=")) {
-      if (auto lim = parse_int32(arg.substr(8))) {
-        export_limit = *lim;
+      topic_id = *tid;
+    } else if (!end_of_options && (arg == "-n" || arg == "--limit")) {
+      if (i + 1 >= args.size()) {
+        return std::unexpected("Missing value for " + args[i]);
       }
-    } else if (!chat_id_set && parse_int64(arg).has_value()) {
-      chat_id = *parse_int64(arg);
+      auto lim = parse_int32(args[++i]);
+      if (!lim) {
+        return std::unexpected("Invalid limit: " + args[i]);
+      }
+      export_limit = *lim;
+    } else if (!end_of_options && arg.starts_with("--limit=")) {
+      std::string_view val = arg.substr(8);
+      auto lim = parse_int32(val);
+      if (!lim) {
+        return std::unexpected("Invalid limit: " + std::string(val));
+      }
+      export_limit = *lim;
+    } else if (!end_of_options && arg.starts_with('-') &&
+               !parse_int64(arg).has_value()) {
+      return std::unexpected("Unknown option: " + std::string(arg));
+    } else if (!chat_id_set) {
+      auto cid = parse_int64(arg);
+      if (!cid) {
+        return std::unexpected("Invalid chat ID: " + std::string(arg));
+      }
+      chat_id = *cid;
       chat_id_set = true;
-    } else if (chat_id_set && (arg == "csv" || arg == "json")) {
-      format_type = arg;
-    } else if (chat_id_set && out_path.empty() && !arg.starts_with("-")) {
-      out_path = arg;
+    } else if (arg == "csv" || arg == "json" || arg == "jsonl" ||
+               arg == "ndjson" || arg == "markdown" || arg == "md") {
+      format_type = std::string(arg);
+    } else if (out_path.empty()) {
+      out_path = std::string(arg);
+    } else {
+      return std::unexpected("Unexpected extra argument: " + std::string(arg));
     }
   }
 
   if (!chat_id_set) {
     print_subcommand_help("msg", "export");
-    return std::unexpected("Usage: grm msg export [-f csv|json] [-o file] "
-                           "[-t topic_id] [-n limit] <chat_id>");
+    return std::unexpected(
+        "Usage: grm msg export [-f csv|json|jsonl|markdown] [-o file] "
+        "[-t topic_id] [-n limit] <chat_id>");
+  }
+
+  if (export_limit <= 0) {
+    return std::unexpected("Limit must be a positive integer.");
+  }
+
+  if (format_type != "csv" && format_type != "json" && format_type != "jsonl" &&
+      format_type != "ndjson" && format_type != "markdown" &&
+      format_type != "md") {
+    return std::unexpected("Unsupported export format: " + format_type);
   }
 
   if (auto res = ensure_authenticated(); !res) {
@@ -641,6 +770,7 @@ App::cmd_msg_export(const std::vector<std::string> &args) {
   int empty_retries = 0;
 
   while (items.size() < static_cast<size_t>(export_limit)) {
+    const int64_t prev_from_msg_id = from_msg_id;
     const std::string method_name =
         (topic_id > 0) ? "getForumTopicHistory" : "getChatHistory";
     const std::string payload = (topic_id > 0)
@@ -673,6 +803,9 @@ App::cmd_msg_export(const std::vector<std::string> &args) {
 
     auto batch = res->get_array("messages");
     if (batch.empty()) {
+      if (from_msg_id != 0) {
+        break;
+      }
       empty_retries++;
       if (empty_retries > 2) {
         break;
@@ -706,20 +839,39 @@ App::cmd_msg_export(const std::vector<std::string> &args) {
       std::string text = extract_message_text(m);
       if (!text.empty()) {
         int64_t msg_date = m.get_int("date").value_or(0);
-        items.push_back(fmt::MessageItem{.id = id,
-                                         .chat_id = chat_id,
-                                         .topic_id = msg_topic_id,
-                                         .date = msg_date,
-                                         .sender = resolve_sender_name(m),
-                                         .text = text,
-                                         .has_attachment = false,
-                                         .attachment_type = ""});
+        items.push_back(fmt::MessageItem{
+            .id = id,
+            .chat_id = chat_id,
+            .topic_id = msg_topic_id,
+            .date = msg_date,
+            .sender = resolve_sender_name(m),
+            .text = text,
+            .has_attachment = false,
+            .attachment_type = "",
+        });
         if (items.size() >= static_cast<size_t>(export_limit)) {
           break;
         }
       }
     }
+
+    if (from_msg_id == prev_from_msg_id) {
+      break;
+    }
   }
+
+  std::ranges::sort(items,
+                    [](const fmt::MessageItem &a, const fmt::MessageItem &b) {
+                      if (a.date != b.date) {
+                        return a.date < b.date;
+                      }
+                      return a.id < b.id;
+                    });
+  auto dup_range = std::ranges::unique(
+      items, [](const fmt::MessageItem &a, const fmt::MessageItem &b) {
+        return a.id == b.id;
+      });
+  items.erase(dup_range.begin(), items.end());
 
   std::ofstream out_file;
   std::ostream *out_stream = &std::cout;
@@ -736,21 +888,30 @@ App::cmd_msg_export(const std::vector<std::string> &args) {
     std::vector<MessageRecord> records;
     records.reserve(items.size());
     for (const auto &item : items) {
-      records.push_back(MessageRecord{.id = item.id,
-                                      .chat_id = item.chat_id,
-                                      .date = item.date,
-                                      .sender = item.sender,
-                                      .text = item.text});
+      records.push_back(MessageRecord{
+          .id = item.id,
+          .chat_id = item.chat_id,
+          .date = item.date,
+          .sender = item.sender,
+          .text = item.text,
+      });
     }
     Exporter::write_csv(records, *out_stream);
   } else {
     fmt::OutputFormat format = fmt::OutputFormat::Json;
-    if (format_type == "markdown") {
+    if (format_type == "jsonl" || format_type == "ndjson") {
+      format = fmt::OutputFormat::JsonL;
+    } else if (format_type == "markdown" || format_type == "md") {
       format = fmt::OutputFormat::Markdown;
     }
     fmt::Formatter::render(
         items, "msg.export", format, options_.color_mode, *out_stream,
         (options_.verbosity >= log::VerbosityLevel::Verbose));
+  }
+
+  out_stream->flush();
+  if (!out_path.empty() && !out_file.good()) {
+    return std::unexpected("Failed to write output file: " + out_path.string());
   }
   grm::log::info(std::format("Exported {} messages.", items.size()));
   return 0;
@@ -772,52 +933,92 @@ App::cmd_msg_search(const std::vector<std::string> &args) {
 
   int64_t since_timestamp = 0;
   std::vector<std::string> filter_patterns;
+  bool end_of_options = false;
 
   for (size_t i = 0; i < args.size(); ++i) {
     std::string_view arg(args[i]);
-    if ((arg == "-q" || arg == "--query") && i + 1 < args.size()) {
+    if (!end_of_options && arg == "--") {
+      end_of_options = true;
+      continue;
+    }
+    if (!end_of_options && (arg == "-q" || arg == "--query")) {
+      if (i + 1 >= args.size()) {
+        return std::unexpected("Missing value for " + args[i]);
+      }
       query = args[++i];
-    } else if (arg.starts_with("--query=")) {
-      query = arg.substr(8);
-    } else if ((arg == "-t" || arg == "--topic") && i + 1 < args.size()) {
-      if (auto tid = parse_int64(args[++i])) {
-        topic_id = *tid;
+    } else if (!end_of_options && arg.starts_with("--query=")) {
+      query = std::string(arg.substr(8));
+    } else if (!end_of_options && (arg == "-t" || arg == "--topic")) {
+      if (i + 1 >= args.size()) {
+        return std::unexpected("Missing value for " + args[i]);
       }
-    } else if (arg.starts_with("--topic=")) {
-      if (auto tid = parse_int64(arg.substr(8))) {
-        topic_id = *tid;
+      auto tid = parse_int64(args[++i]);
+      if (!tid) {
+        return std::unexpected("Invalid topic ID: " + args[i]);
       }
-    } else if ((arg == "-n" || arg == "--limit") && i + 1 < args.size()) {
-      if (auto lim = parse_int32(args[++i])) {
-        search_limit = *lim;
+      topic_id = *tid;
+    } else if (!end_of_options && arg.starts_with("--topic=")) {
+      std::string_view val = arg.substr(8);
+      auto tid = parse_int64(val);
+      if (!tid) {
+        return std::unexpected("Invalid topic ID: " + std::string(val));
       }
-    } else if (arg.starts_with("--limit=")) {
-      if (auto lim = parse_int32(arg.substr(8))) {
-        search_limit = *lim;
+      topic_id = *tid;
+    } else if (!end_of_options && (arg == "-n" || arg == "--limit")) {
+      if (i + 1 >= args.size()) {
+        return std::unexpected("Missing value for " + args[i]);
       }
-    } else if ((arg == "-S" || arg == "--since") && i + 1 < args.size()) {
+      auto lim = parse_int32(args[++i]);
+      if (!lim) {
+        return std::unexpected("Invalid limit: " + args[i]);
+      }
+      search_limit = *lim;
+    } else if (!end_of_options && arg.starts_with("--limit=")) {
+      std::string_view val = arg.substr(8);
+      auto lim = parse_int32(val);
+      if (!lim) {
+        return std::unexpected("Invalid limit: " + std::string(val));
+      }
+      search_limit = *lim;
+    } else if (!end_of_options && (arg == "-S" || arg == "--since")) {
+      if (i + 1 >= args.size()) {
+        return std::unexpected("Missing value for " + args[i]);
+      }
       if (auto ts = parse_since_timestamp(args[++i])) {
         since_timestamp = *ts;
       } else {
         return std::unexpected(ts.error());
       }
-    } else if (arg.starts_with("--since=")) {
+    } else if (!end_of_options && arg.starts_with("--since=")) {
       if (auto ts = parse_since_timestamp(arg.substr(8))) {
         since_timestamp = *ts;
       } else {
         return std::unexpected(ts.error());
       }
-    } else if ((arg == "-f" || arg == "--filter" || arg == "--sender") &&
-               i + 1 < args.size()) {
+    } else if (!end_of_options &&
+               (arg == "-f" || arg == "--filter" || arg == "--sender")) {
+      if (i + 1 >= args.size()) {
+        return std::unexpected("Missing value for " + args[i]);
+      }
       filter_patterns.emplace_back(args[++i]);
-    } else if (arg.starts_with("--filter=") || arg.starts_with("--sender=")) {
+    } else if (!end_of_options &&
+               (arg.starts_with("--filter=") || arg.starts_with("--sender="))) {
       const size_t eq = arg.find('=');
       filter_patterns.emplace_back(arg.substr(eq + 1));
-    } else if (!chat_id_set && parse_int64(arg).has_value()) {
-      chat_id = *parse_int64(arg);
+    } else if (!end_of_options && arg.starts_with('-') &&
+               !parse_int64(arg).has_value()) {
+      return std::unexpected("Unknown option: " + std::string(arg));
+    } else if (!chat_id_set) {
+      auto cid = parse_int64(arg);
+      if (!cid) {
+        return std::unexpected("Invalid chat ID: " + std::string(arg));
+      }
+      chat_id = *cid;
       chat_id_set = true;
-    } else if (query.empty() && !arg.starts_with("-")) {
-      query = arg;
+    } else if (query.empty()) {
+      query = std::string(arg);
+    } else {
+      return std::unexpected("Unexpected extra argument: " + std::string(arg));
     }
   }
 
@@ -829,13 +1030,18 @@ App::cmd_msg_search(const std::vector<std::string> &args) {
         "<N>] [--since <duration|date>] [-f|--filter <pattern>]...");
   }
 
+  if (search_limit <= 0) {
+    return std::unexpected("Limit must be a positive integer.");
+  }
+  const int tdlib_limit = std::clamp(search_limit, 1, 100);
+
   std::regex filter_regex;
   bool has_filter = false;
   if (!filter_patterns.empty()) {
     std::string combined;
     for (size_t i = 0; i < filter_patterns.size(); ++i) {
       if (i > 0) {
-        combined += "|";
+        combined += '|';
       }
       combined += std::format("({})", filter_patterns[i]);
     }
@@ -849,10 +1055,12 @@ App::cmd_msg_search(const std::vector<std::string> &args) {
   }
 
   std::regex search_regex;
+  bool use_search_regex = false;
   try {
     search_regex = std::regex(query, std::regex::icase);
-  } catch (const std::regex_error &e) {
-    return std::unexpected("Invalid regex pattern: " + std::string(e.what()));
+    use_search_regex = true;
+  } catch (const std::regex_error &) {
+    use_search_regex = false;
   }
 
   if (auto res = ensure_authenticated(); !res) {
@@ -869,7 +1077,7 @@ App::cmd_msg_search(const std::vector<std::string> &args) {
           : "";
   const std::string payload = std::format(
       R"({{"chat_id": {}, "query": "{}", "from_message_id": 0, "offset": 0, "limit": {}{}}})",
-      chat_id, escape_json_string(query), search_limit, topic_part);
+      chat_id, escape_json_string(query), tdlib_limit, topic_part);
 
   auto res = client_->send_request("searchChatMessages", payload, 15.0);
   if (!res) {
@@ -877,8 +1085,6 @@ App::cmd_msg_search(const std::vector<std::string> &args) {
   }
 
   auto msgs = res->get_array("messages");
-  std::cout << std::format("Searching {} messages in chat {} for '{}'\n",
-                           msgs.size(), chat_id, query);
   int match_count = 0;
   std::vector<fmt::MessageItem> items;
   for (const auto &m : msgs) {
@@ -908,8 +1114,11 @@ App::cmd_msg_search(const std::vector<std::string> &args) {
     std::string sender_name = info.chosen_name;
 
     std::string text = extract_message_text(m);
-
-    if (!text.empty() && std::regex_search(text, search_regex)) {
+    const bool matches_query =
+        !text.empty() &&
+        (use_search_regex ? std::regex_search(text, search_regex)
+                          : contains_icase(text, query));
+    if (matches_query) {
       bool has_attach = false;
       std::string attach_type;
       if (auto content = m.get_object("content")) {
@@ -928,14 +1137,16 @@ App::cmd_msg_search(const std::vector<std::string> &args) {
           attach_type = "audio";
         }
       }
-      items.push_back(fmt::MessageItem{.id = id,
-                                       .chat_id = chat_id,
-                                       .topic_id = 0,
-                                       .date = msg_date,
-                                       .sender = sender_name,
-                                       .text = text,
-                                       .has_attachment = has_attach,
-                                       .attachment_type = attach_type});
+      items.push_back(fmt::MessageItem{
+          .id = id,
+          .chat_id = chat_id,
+          .topic_id = topic_id,
+          .date = msg_date,
+          .sender = sender_name,
+          .text = text,
+          .has_attachment = has_attach,
+          .attachment_type = attach_type,
+      });
       match_count++;
     }
   }
@@ -963,53 +1174,80 @@ App::cmd_msg_send(const std::vector<std::string> &args) {
   int64_t message_thread_id = 0;
   int64_t reply_to_message_id = 0;
 
+  bool end_of_options = false;
   for (size_t i = 0; i < args.size(); ++i) {
     std::string_view arg(args[i]);
-    if ((arg == "-a" || arg == "--attach" || arg == "-A" ||
-         arg == "--attachment") &&
-        i + 1 < args.size()) {
+    if (!end_of_options && arg == "--") {
+      end_of_options = true;
+      continue;
+    }
+    if (!end_of_options && (arg == "-a" || arg == "--attach" || arg == "-A" ||
+                            arg == "--attachment")) {
+      if (i + 1 >= args.size()) {
+        return std::unexpected("Missing value for " + args[i]);
+      }
       attachments.emplace_back(args[++i]);
-    } else if (arg.starts_with("--attach=")) {
+    } else if (!end_of_options && arg.starts_with("--attach=")) {
       attachments.emplace_back(arg.substr(9));
-    } else if (arg.starts_with("--attachment=")) {
+    } else if (!end_of_options && arg.starts_with("--attachment=")) {
       attachments.emplace_back(arg.substr(13));
-    } else if (arg == "-m" || arg == "--media") {
+    } else if (!end_of_options && (arg == "-m" || arg == "--media")) {
       is_media = true;
-    } else if ((arg == "-C" || arg == "--caption") && i + 1 < args.size()) {
+    } else if (!end_of_options && (arg == "-C" || arg == "--caption")) {
+      if (i + 1 >= args.size()) {
+        return std::unexpected("Missing value for " + args[i]);
+      }
       caption = args[++i];
-    } else if (arg.starts_with("--caption=")) {
+    } else if (!end_of_options && arg.starts_with("--caption=")) {
       caption = arg.substr(10);
-    } else if ((arg == "-t" || arg == "--topic") && i + 1 < args.size()) {
+    } else if (!end_of_options && (arg == "-t" || arg == "--topic")) {
+      if (i + 1 >= args.size()) {
+        return std::unexpected("Missing value for " + args[i]);
+      }
       auto tid = parse_int64(args[++i]);
       if (!tid) {
         return std::unexpected("Invalid topic ID: " + args[i]);
       }
       message_thread_id = *tid;
-    } else if (arg.starts_with("--topic=")) {
+    } else if (!end_of_options && arg.starts_with("--topic=")) {
       auto tid = parse_int64(arg.substr(8));
       if (!tid) {
         return std::unexpected("Invalid topic ID: " +
                                std::string(arg.substr(8)));
       }
       message_thread_id = *tid;
-    } else if ((arg == "-r" || arg == "--reply-to") && i + 1 < args.size()) {
+    } else if (!end_of_options && (arg == "-r" || arg == "--reply-to")) {
+      if (i + 1 >= args.size()) {
+        return std::unexpected("Missing value for " + args[i]);
+      }
       auto rid = parse_int64(args[++i]);
       if (!rid) {
         return std::unexpected("Invalid reply-to message ID: " + args[i]);
       }
       reply_to_message_id = *rid;
-    } else if (arg.starts_with("--reply-to=")) {
+    } else if (!end_of_options && arg.starts_with("--reply-to=")) {
       auto rid = parse_int64(arg.substr(11));
       if (!rid) {
         return std::unexpected("Invalid reply-to message ID: " +
                                std::string(arg.substr(11)));
       }
       reply_to_message_id = *rid;
-    } else if (!chat_id_set && parse_int64(arg).has_value()) {
-      chat_id = *parse_int64(arg);
+    } else if (!end_of_options &&
+               (arg.starts_with("--") ||
+                (arg.size() >= 2 && arg[0] == '-' &&
+                 std::isalpha(static_cast<unsigned char>(arg[1])) != 0))) {
+      return std::unexpected("Unknown option: " + std::string(arg));
+    } else if (!chat_id_set) {
+      auto cid = parse_int64(arg);
+      if (!cid) {
+        return std::unexpected("Invalid chat ID: " + std::string(arg));
+      }
+      chat_id = *cid;
       chat_id_set = true;
-    } else if (chat_id_set && message_text.empty() && !arg.starts_with("-")) {
-      message_text = arg;
+    } else if (message_text.empty()) {
+      message_text = std::string(arg);
+    } else {
+      return std::unexpected("Unexpected extra argument: " + std::string(arg));
     }
   }
 
@@ -1185,14 +1423,33 @@ App::cmd_msg_info(const std::vector<std::string> &args) {
   bool chat_set = false;
   bool msg_set = false;
 
+  bool end_of_options = false;
   for (const auto &raw_arg : args) {
     std::string_view arg(raw_arg);
-    if (!chat_set && parse_int64(arg).has_value()) {
-      chat_id = *parse_int64(arg);
+    if (!end_of_options && arg == "--") {
+      end_of_options = true;
+      continue;
+    }
+    if (!end_of_options && arg.starts_with('-') &&
+        !parse_int64(arg).has_value()) {
+      return std::unexpected("Unknown option: " + raw_arg);
+    }
+    if (!chat_set) {
+      auto cid = parse_int64(arg);
+      if (!cid) {
+        return std::unexpected("Invalid chat ID: " + raw_arg);
+      }
+      chat_id = *cid;
       chat_set = true;
-    } else if (chat_set && !msg_set && parse_int64(arg).has_value()) {
-      message_id = *parse_int64(arg);
+    } else if (!msg_set) {
+      auto mid = parse_int64(arg);
+      if (!mid) {
+        return std::unexpected("Invalid message ID: " + raw_arg);
+      }
+      message_id = *mid;
       msg_set = true;
+    } else {
+      return std::unexpected("Unexpected extra argument: " + raw_arg);
     }
   }
 
@@ -1233,18 +1490,38 @@ App::cmd_msg_edit(const std::vector<std::string> &args) {
   std::string new_text;
   bool chat_set = false;
   bool msg_set = false;
+  bool end_of_options = false;
 
   for (const auto &raw_arg : args) {
     std::string_view arg(raw_arg);
-    if (!chat_set && parse_int64(arg).has_value()) {
-      chat_id = *parse_int64(arg);
+    if (!end_of_options && arg == "--") {
+      end_of_options = true;
+      continue;
+    }
+    if (!end_of_options &&
+        (arg.starts_with("--") ||
+         (arg.size() >= 2 && arg[0] == '-' &&
+          std::isalpha(static_cast<unsigned char>(arg[1])) != 0))) {
+      return std::unexpected("Unknown option: " + raw_arg);
+    }
+    if (!chat_set) {
+      auto cid = parse_int64(arg);
+      if (!cid) {
+        return std::unexpected("Invalid chat ID: " + raw_arg);
+      }
+      chat_id = *cid;
       chat_set = true;
-    } else if (chat_set && !msg_set && parse_int64(arg).has_value()) {
-      message_id = *parse_int64(arg);
+    } else if (!msg_set) {
+      auto mid = parse_int64(arg);
+      if (!mid) {
+        return std::unexpected("Invalid message ID: " + raw_arg);
+      }
+      message_id = *mid;
       msg_set = true;
-    } else if (chat_set && msg_set && new_text.empty() &&
-               !arg.starts_with("-")) {
+    } else if (new_text.empty()) {
       new_text = raw_arg;
+    } else {
+      return std::unexpected("Unexpected extra argument: " + raw_arg);
     }
   }
 
@@ -1295,16 +1572,32 @@ App::cmd_msg_delete(const std::vector<std::string> &args) {
   int64_t chat_id = 0;
   bool chat_set = false;
   std::vector<int64_t> message_ids;
+  bool end_of_options = false;
 
   for (const auto &raw_arg : args) {
     std::string_view arg(raw_arg);
-    if (arg == "--for-everyone" || arg == "-e") {
+    if (!end_of_options && arg == "--") {
+      end_of_options = true;
+      continue;
+    }
+    if (!end_of_options && (arg == "--for-everyone" || arg == "-e")) {
       revoke = true;
-    } else if (!chat_set && parse_int64(arg).has_value()) {
-      chat_id = *parse_int64(arg);
+    } else if (!end_of_options && arg.starts_with('-') &&
+               !parse_int64(arg).has_value()) {
+      return std::unexpected("Unknown option: " + raw_arg);
+    } else if (!chat_set) {
+      auto cid = parse_int64(arg);
+      if (!cid) {
+        return std::unexpected("Invalid chat ID: " + raw_arg);
+      }
+      chat_id = *cid;
       chat_set = true;
-    } else if (chat_set && parse_int64(arg).has_value()) {
-      message_ids.push_back(*parse_int64(arg));
+    } else {
+      auto mid = parse_int64(arg);
+      if (!mid) {
+        return std::unexpected("Invalid message ID: " + raw_arg);
+      }
+      message_ids.push_back(*mid);
     }
   }
 
@@ -1342,15 +1635,34 @@ App::cmd_msg_pin(const std::vector<std::string> &args) {
   int64_t message_id = 0;
   bool chat_set = false;
   bool msg_set = false;
+  bool end_of_options = false;
 
   for (const auto &raw_arg : args) {
     std::string_view arg(raw_arg);
-    if (!chat_set && parse_int64(arg).has_value()) {
-      chat_id = *parse_int64(arg);
+    if (!end_of_options && arg == "--") {
+      end_of_options = true;
+      continue;
+    }
+    if (!end_of_options && arg.starts_with('-') &&
+        !parse_int64(arg).has_value()) {
+      return std::unexpected("Unknown option: " + raw_arg);
+    }
+    if (!chat_set) {
+      auto cid = parse_int64(arg);
+      if (!cid) {
+        return std::unexpected("Invalid chat ID: " + raw_arg);
+      }
+      chat_id = *cid;
       chat_set = true;
-    } else if (chat_set && !msg_set && parse_int64(arg).has_value()) {
-      message_id = *parse_int64(arg);
+    } else if (!msg_set) {
+      auto mid = parse_int64(arg);
+      if (!mid) {
+        return std::unexpected("Invalid message ID: " + raw_arg);
+      }
+      message_id = *mid;
       msg_set = true;
+    } else {
+      return std::unexpected("Unexpected extra argument: " + raw_arg);
     }
   }
 
@@ -1387,32 +1699,56 @@ App::cmd_msg_unpin(const std::vector<std::string> &args) {
   if (args.empty()) {
     print_subcommand_help("msg", "unpin");
     return std::unexpected("Usage: grm msg unpin [-a|--all] "
-                           "<chat_id> [<message_id>]");
+                           "<chat_id> [<message_ids...>]");
   }
 
   bool unpin_all = false;
   int64_t chat_id = 0;
   bool chat_set = false;
-  int64_t message_id = 0;
-  bool msg_set = false;
+  std::vector<int64_t> message_ids;
+  bool end_of_options = false;
 
   for (const auto &raw_arg : args) {
     std::string_view arg(raw_arg);
-    if (arg == "-a" || arg == "--all") {
+    if (!end_of_options && arg == "--") {
+      end_of_options = true;
+      continue;
+    }
+    if (!end_of_options && (arg == "-a" || arg == "--all")) {
       unpin_all = true;
-    } else if (!chat_set && parse_int64(arg).has_value()) {
-      chat_id = *parse_int64(arg);
+    } else if (!end_of_options && arg.starts_with('-') &&
+               !parse_int64(arg).has_value()) {
+      return std::unexpected("Unknown option: " + raw_arg);
+    } else if (!chat_set) {
+      auto cid = parse_int64(arg);
+      if (!cid) {
+        return std::unexpected("Invalid chat ID: " + raw_arg);
+      }
+      chat_id = *cid;
       chat_set = true;
-    } else if (chat_set && !msg_set && parse_int64(arg).has_value()) {
-      message_id = *parse_int64(arg);
-      msg_set = true;
+    } else {
+      auto mid = parse_int64(arg);
+      if (!mid) {
+        return std::unexpected("Invalid message ID: " + raw_arg);
+      }
+      if (std::ranges::find(message_ids, *mid) == message_ids.end()) {
+        message_ids.push_back(*mid);
+      }
     }
   }
 
   if (!chat_set) {
     print_subcommand_help("msg", "unpin");
     return std::unexpected("Usage: grm msg unpin [-a|--all] "
-                           "<chat_id> [<message_id>]");
+                           "<chat_id> [<message_ids...>]");
+  }
+
+  if (unpin_all && !message_ids.empty()) {
+    return std::unexpected("Cannot specify message IDs with -a/--all.");
+  }
+
+  if (!unpin_all && message_ids.empty()) {
+    return std::unexpected("Specify message ID(s) to unpin or pass -a/--all.");
   }
 
   if (auto res = ensure_authenticated(); !res)
@@ -1420,7 +1756,7 @@ App::cmd_msg_unpin(const std::vector<std::string> &args) {
 
   ensure_chat_loaded(chat_id);
 
-  if (unpin_all || !msg_set) {
+  if (unpin_all) {
     const std::string payload =
         payloads::build_unpin_all_chat_messages_payload(chat_id);
 
@@ -1434,16 +1770,19 @@ App::cmd_msg_unpin(const std::vector<std::string> &args) {
     return 0;
   }
 
-  const std::string payload =
-      payloads::build_unpin_chat_message_payload(chat_id, message_id);
+  for (int64_t mid : message_ids) {
+    const std::string payload =
+        payloads::build_unpin_chat_message_payload(chat_id, mid);
 
-  auto res = client_->send_request("unpinChatMessage", payload, 5.0);
-  if (!res) {
-    return std::unexpected("Failed to unpin message: " + res.error());
+    auto res = client_->send_request("unpinChatMessage", payload, 5.0);
+    if (!res) {
+      return std::unexpected("Failed to unpin message " + std::to_string(mid) +
+                             ": " + res.error());
+    }
+
+    grm::log::info("Message " + std::to_string(mid) + " in chat " +
+                   std::to_string(chat_id) + " unpinned successfully.");
   }
-
-  grm::log::info("Message " + std::to_string(message_id) + " in chat " +
-                 std::to_string(chat_id) + " unpinned successfully.");
   return 0;
 }
 
@@ -1456,42 +1795,80 @@ App::cmd_msg_forward(const std::vector<std::string> &args) {
 
   int64_t from_chat_id = 0;
   int64_t to_chat_id = 0;
+  bool from_chat_set = false;
+  bool to_chat_set = false;
   int64_t topic_id = 0;
   bool send_copy = false;
   bool remove_caption = false;
+  bool end_of_options = false;
   std::vector<int64_t> message_ids;
   std::vector<int64_t> positional_ids;
 
   for (size_t i = 0; i < args.size(); ++i) {
     const auto &arg = args[i];
-    if ((arg == "-t" || arg == "--topic") && i + 1 < args.size()) {
-      if (auto tid = parse_int64(args[++i])) {
-        topic_id = *tid;
+    if (!end_of_options && arg == "--") {
+      end_of_options = true;
+      continue;
+    }
+    if (!end_of_options && (arg == "-t" || arg == "--topic")) {
+      if (i + 1 >= args.size()) {
+        return std::unexpected("Missing value for " + arg);
       }
-    } else if (arg.starts_with("--topic=")) {
-      if (auto tid = parse_int64(arg.substr(8))) {
-        topic_id = *tid;
+      auto tid = parse_int64(args[++i]);
+      if (!tid) {
+        return std::unexpected("Invalid topic ID: " + args[i]);
       }
-    } else if ((arg == "-f" || arg == "--from") && i + 1 < args.size()) {
-      if (auto cid = parse_int64(args[++i])) {
-        from_chat_id = *cid;
+      topic_id = *tid;
+    } else if (!end_of_options && arg.starts_with("--topic=")) {
+      std::string val = arg.substr(8);
+      auto tid = parse_int64(val);
+      if (!tid) {
+        return std::unexpected("Invalid topic ID: " + val);
       }
-    } else if (arg.starts_with("--from=")) {
-      if (auto cid = parse_int64(arg.substr(7))) {
-        from_chat_id = *cid;
+      topic_id = *tid;
+    } else if (!end_of_options && (arg == "-f" || arg == "--from")) {
+      if (i + 1 >= args.size()) {
+        return std::unexpected("Missing value for " + arg);
       }
-    } else if (arg == "-c" || arg == "--copy") {
+      auto cid = parse_int64(args[++i]);
+      if (!cid) {
+        return std::unexpected("Invalid source chat ID: " + args[i]);
+      }
+      from_chat_id = *cid;
+      from_chat_set = true;
+    } else if (!end_of_options && arg.starts_with("--from=")) {
+      std::string val = arg.substr(7);
+      auto cid = parse_int64(val);
+      if (!cid) {
+        return std::unexpected("Invalid source chat ID: " + val);
+      }
+      from_chat_id = *cid;
+      from_chat_set = true;
+    } else if (!end_of_options && (arg == "-c" || arg == "--copy")) {
       send_copy = true;
-    } else if (arg == "--remove-caption") {
+    } else if (!end_of_options && arg == "--remove-caption") {
       remove_caption = true;
-    } else if (arg == "--to" && i + 1 < args.size()) {
-      if (auto cid = parse_int64(args[++i])) {
-        to_chat_id = *cid;
+    } else if (!end_of_options && arg == "--to") {
+      if (i + 1 >= args.size()) {
+        return std::unexpected("Missing value for --to");
       }
-    } else if (arg.starts_with("--to=")) {
-      if (auto cid = parse_int64(arg.substr(5))) {
-        to_chat_id = *cid;
+      auto cid = parse_int64(args[++i]);
+      if (!cid) {
+        return std::unexpected("Invalid target chat ID: " + args[i]);
       }
+      to_chat_id = *cid;
+      to_chat_set = true;
+    } else if (!end_of_options && arg.starts_with("--to=")) {
+      std::string val = arg.substr(5);
+      auto cid = parse_int64(val);
+      if (!cid) {
+        return std::unexpected("Invalid target chat ID: " + val);
+      }
+      to_chat_id = *cid;
+      to_chat_set = true;
+    } else if (!end_of_options && arg.starts_with('-') &&
+               !parse_int64(arg).has_value()) {
+      return std::unexpected("Unknown option: " + arg);
     } else if (auto val = parse_int64(arg)) {
       positional_ids.push_back(*val);
     } else {
@@ -1499,14 +1876,14 @@ App::cmd_msg_forward(const std::vector<std::string> &args) {
     }
   }
 
-  if (to_chat_id != 0 && from_chat_id != 0) {
+  if (to_chat_set && from_chat_set) {
     if (positional_ids.empty()) {
       print_subcommand_help("msg", "forward");
       return std::unexpected("Usage: grm msg forward --from <source_chat_id> "
                              "--to <target_chat_id> <message_ids...>");
     }
     message_ids = positional_ids;
-  } else if (from_chat_id != 0) {
+  } else if (from_chat_set) {
     if (positional_ids.size() < 2) {
       print_subcommand_help("msg", "forward");
       return std::unexpected(
@@ -1515,6 +1892,16 @@ App::cmd_msg_forward(const std::vector<std::string> &args) {
           "[--remove-caption] <target_chat_id> <message_ids...>");
     }
     to_chat_id = positional_ids[0];
+    message_ids.assign(positional_ids.begin() + 1, positional_ids.end());
+  } else if (to_chat_set) {
+    if (positional_ids.size() < 2) {
+      print_subcommand_help("msg", "forward");
+      return std::unexpected(
+          "Usage: grm msg forward --to <target_chat_id> [-t|--topic <id>] "
+          "[-c|--copy] "
+          "[--remove-caption] <source_chat_id> <message_ids...>");
+    }
+    from_chat_id = positional_ids[0];
     message_ids.assign(positional_ids.begin() + 1, positional_ids.end());
   } else {
     if (positional_ids.size() < 3) {
@@ -1552,14 +1939,14 @@ App::cmd_msg_forward(const std::vector<std::string> &args) {
     std::string msg_ids_json;
     for (size_t i = 0; i < message_ids.size(); ++i) {
       if (i > 0) {
-        msg_ids_json += ",";
+        msg_ids_json += ',';
       }
       msg_ids_json += std::to_string(message_ids[i]);
     }
     std::string fwd_ids_json;
     for (size_t i = 0; i < res->size(); ++i) {
       if (i > 0) {
-        fwd_ids_json += ",";
+        fwd_ids_json += ',';
       }
       fwd_ids_json += std::to_string((*res)[i]);
     }

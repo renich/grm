@@ -1,11 +1,15 @@
 #include "grm/app.hpp"
 #include "grm/json_utils.hpp"
 #include "grm/logger.hpp"
+#include <array>
 #include <chrono>
+#include <expected>
+#include <fcntl.h>
 #include <filesystem>
 #include <format>
 #include <fstream>
 #include <iostream>
+#include <sys/wait.h>
 #include <termios.h>
 #include <thread>
 #include <unistd.h>
@@ -24,13 +28,11 @@ struct TermiosGuard {
   TermiosGuard &operator=(TermiosGuard &&) = delete;
 
   TermiosGuard() {
-    if (isatty(STDIN_FILENO)) {
-      if (tcgetattr(STDIN_FILENO, &oldt) == 0) {
-        is_tty = true;
-        termios newt = oldt;
-        newt.c_lflag &= static_cast<tcflag_t>(~ECHO);
-        tcsetattr(STDIN_FILENO, TCSANOW, &newt);
-      }
+    if (isatty(STDIN_FILENO) != 0 && tcgetattr(STDIN_FILENO, &oldt) == 0) {
+      is_tty = true;
+      termios newt = oldt;
+      newt.c_lflag &= static_cast<tcflag_t>(~ECHO);
+      tcsetattr(STDIN_FILENO, TCSANOW, &newt);
     }
   }
   ~TermiosGuard() {
@@ -57,11 +59,45 @@ std::string get_secure_qr_path(const Config &config) {
   return (config.config_dir / "login-qr.html").string();
 }
 
-std::string read_secure_password(std::string_view prompt) {
+void launch_xdg_open(const std::string &path) {
+  pid_t pid = ::fork();
+  if (pid < 0) {
+    return;
+  }
+  if (pid == 0) {
+    pid_t grandchild = ::fork();
+    if (grandchild < 0) {
+      ::_exit(1);
+    }
+    if (grandchild == 0) {
+      int devnull = ::open("/dev/null", O_RDWR);
+      if (devnull >= 0) {
+        ::dup2(devnull, STDIN_FILENO);
+        ::dup2(devnull, STDOUT_FILENO);
+        ::dup2(devnull, STDERR_FILENO);
+        if (devnull > STDERR_FILENO) {
+          ::close(devnull);
+        }
+      }
+      std::string prog = "xdg-open";
+      std::string arg_copy = path;
+      std::array<char *, 3> argv = {prog.data(), arg_copy.data(), nullptr};
+      ::execvp(prog.c_str(), argv.data());
+      ::_exit(127);
+    }
+    ::_exit(0);
+  }
+  int status = 0;
+  ::waitpid(pid, &status, 0);
+}
+
+std::expected<std::string, std::string>
+read_secure_password(std::string_view prompt) {
   std::cout << prompt;
   std::cout.flush();
 
   std::string password;
+  bool got_password = false;
   {
     TermiosGuard guard;
     while (std::getline(std::cin, password)) {
@@ -69,12 +105,16 @@ std::string read_secure_password(std::string_view prompt) {
         password.pop_back();
       }
       if (!password.empty()) {
+        got_password = true;
         break;
       }
     }
   }
 
   std::cout << '\n';
+  if (!got_password) {
+    return std::unexpected("Authentication aborted (end-of-file on input).");
+  }
   return password;
 }
 
@@ -268,10 +308,7 @@ if (typeof QRCodeStyling !== 'undefined') {
                       << "    Settings -> Devices -> Link Desktop Device\n"
                       << " 2. Point your camera at the QR code in your browser "
                          "window.\n";
-            std::string cmd = "xdg-open " + qr_path + " >/dev/null 2>&1 &";
-            // NOLINTNEXTLINE(bugprone-command-processor,cert-env33-c)
-            int _ = std::system(cmd.c_str());
-            (void)_;
+            launch_xdg_open(qr_path);
           } else {
             std::cout << " [AUTH] Headless session detected (no graphical "
                          "desktop environment).\n\n"
@@ -343,8 +380,8 @@ if (typeof QRCodeStyling !== 'undefined') {
                 "allow_flash_call": false,
                 "allow_missed_call": false,
                 "is_current_phone_number": false,
-                "allow_sms_retriever_api": false,
-                "firebase_notification_delivery_token": ""
+                "has_unknown_phone_number": false,
+                "allow_sms_retriever_api": false
               }}
             }})",
             escape_json_string(phone));
@@ -414,11 +451,14 @@ if (typeof QRCodeStyling !== 'undefined') {
           last_state.clear();
         }
       } else if (state == "authorizationStateWaitPassword") {
-        const std::string password =
+        auto password_res =
             read_secure_password("[AUTH] Enter your cloud password: ");
+        if (!password_res) {
+          return std::unexpected(password_res.error());
+        }
 
-        const std::string payload = std::format(R"({{"password": "{}"}})",
-                                                escape_json_string(password));
+        const std::string payload = std::format(
+            R"({{"password": "{}"}})", escape_json_string(*password_res));
         auto res =
             client_->send_request("checkAuthenticationPassword", payload, 15.0);
         if (!res) {

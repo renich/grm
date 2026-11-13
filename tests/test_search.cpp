@@ -93,9 +93,41 @@ void test_search_formatter() {
   std::cout << "[TEST PASS] test_search_formatter\n";
 }
 
+void test_search_cli_validation() {
+  grm::Config cfg;
+  grm::App app(cfg);
+
+  auto r1 = app.run({"search", "chats", "foo", "-n", "0"});
+  TEST_ASSERT(!r1.has_value());
+  TEST_ASSERT(r1.error().contains("must be > 0"));
+
+  auto r2 = app.run({"search", "msgs", "foo", "--offset", "-1"});
+  TEST_ASSERT(!r2.has_value());
+  TEST_ASSERT(r2.error().contains("must be >= 0"));
+
+  auto r3 = app.run({"search", "msgs", "foo", "--chat"});
+  TEST_ASSERT(!r3.has_value());
+  TEST_ASSERT(r3.error().contains("Missing value"));
+
+  auto r4 = app.run({"search", "files", "foo", "--type", "bogus"});
+  TEST_ASSERT(!r4.has_value());
+  TEST_ASSERT(r4.error().contains("Invalid file type"));
+
+  auto r5 = app.run({"search", "users"});
+  TEST_ASSERT(r5.has_value());
+  TEST_ASSERT(*r5 == 0);
+
+  auto r6 = app.run({"search", "users", "alice", "--unknown"});
+  TEST_ASSERT(!r6.has_value());
+  TEST_ASSERT(r6.error().contains("Unknown option"));
+
+  std::cout << "[TEST PASS] test_search_cli_validation\n";
+}
+
 int main() {
   test_search_spec_registration();
   test_search_formatter();
+  test_search_cli_validation();
   std::cout << "All search unit tests passed successfully!\n";
   return 0;
 }
