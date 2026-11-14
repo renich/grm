@@ -112,6 +112,31 @@ void test_file_cli_validation() {
   TEST_ASSERT(!r8.has_value());
   TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);
 
+  auto r8b = app.run({"file", "info", "0"});
+  TEST_ASSERT(!r8b.has_value());
+  TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);
+
+  auto r8c = app.run({"file", "info", "-5"});
+  TEST_ASSERT(!r8c.has_value());
+  TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);
+
+  auto r8d = app.run({"file", "info", "--bogus", "42"});
+  TEST_ASSERT(!r8d.has_value());
+  TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);
+
+  auto r8e = app.run({"file", "info", "-100123", "not_a_msg"});
+  TEST_ASSERT(!r8e.has_value());
+  TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);
+
+  for (const auto &valid_info : std::vector<std::vector<std::string>>{
+           {"file", "info", "42"},
+           {"file", "info", "-100123", "999"},
+       }) {
+    auto res = app.run(valid_info);
+    TEST_ASSERT(!res.has_value());
+    TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Auth);
+  }
+
   auto r9 = app.run({"file", "upload", "-100123"});
   TEST_ASSERT(!r9.has_value());
   TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);

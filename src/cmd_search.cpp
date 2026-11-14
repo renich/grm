@@ -7,13 +7,10 @@
 #include "grm/string_utils.hpp"
 #include <algorithm>
 #include <cctype>
-#include <charconv>
-#include <chrono>
 #include <format>
 #include <iostream>
 #include <limits>
 #include <ranges>
-#include <thread>
 
 namespace grm {
 
@@ -55,14 +52,6 @@ struct SearchArgs {
   bool verbose{false};
 };
 
-std::string to_lower_ascii(std::string_view input) {
-  std::string out(input);
-  for (char &ch : out) {
-    ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-  }
-  return out;
-}
-
 std::string extract_user_username(const JsonValue &u) {
   if (auto usernames_obj = u.get_object("usernames")) {
     auto active = usernames_obj->get_array("active_usernames");
@@ -80,7 +69,7 @@ std::string extract_user_username(const JsonValue &u) {
 }
 
 bool is_valid_search_file_type(std::string_view type) {
-  const std::string lower = to_lower_ascii(type);
+  const std::string lower = grm::str::to_lower_ascii(type);
   return lower == "doc" || lower == "document" || lower == "photo" ||
          lower == "image" || lower == "video" || lower == "audio" ||
          lower == "voice" || lower == "video_note" || lower == "video-note" ||
@@ -89,7 +78,7 @@ bool is_valid_search_file_type(std::string_view type) {
 
 std::expected<SearchMessageFilterSpec, CommandError>
 resolve_search_message_filter(std::string_view raw) {
-  const std::string lower = to_lower_ascii(raw);
+  const std::string lower = grm::str::to_lower_ascii(raw);
   if (lower == "all" || lower == "empty") {
     return SearchMessageFilterSpec{"searchMessagesFilterEmpty", false};
   }
@@ -163,7 +152,7 @@ resolve_search_message_filter(std::string_view raw) {
 
 std::expected<std::string, CommandError>
 resolve_chat_list_type(std::string_view raw) {
-  const std::string lower = to_lower_ascii(raw);
+  const std::string lower = grm::str::to_lower_ascii(raw);
   if (lower == "main") {
     return "chatListMain";
   }
@@ -178,7 +167,7 @@ resolve_chat_list_type(std::string_view raw) {
 
 std::expected<std::string, CommandError>
 resolve_chat_type_filter(std::string_view raw) {
-  const std::string lower = to_lower_ascii(raw);
+  const std::string lower = grm::str::to_lower_ascii(raw);
   if (lower == "private" || lower == "dm") {
     return "searchMessagesChatTypeFilterPrivate";
   }
@@ -615,9 +604,7 @@ App::cmd_search(const std::vector<std::string> &args) {
   const int chat_fetch_limit =
       static_cast<int>(std::min<size_t>(static_cast<size_t>(limit) * 2, 100));
   const int msg_fetch_limit = std::min(limit, 100);
-  bool verbose =
-      sargs.verbose || (options_.verbosity == log::VerbosityLevel::Verbose ||
-                        options_.verbosity == log::VerbosityLevel::Debug);
+  const bool verbose = is_verbose_mode(options_, sargs.verbose);
 
   fmt::SearchSummary summary;
   summary.query = query;
@@ -780,10 +767,7 @@ expand_search_query_variants(const std::string &query, int limit) {
   std::vector<std::string> variants;
   variants.push_back(query);
 
-  std::string lower = query;
-  std::ranges::transform(lower, lower.begin(), [](unsigned char c) {
-    return static_cast<char>(std::tolower(c));
-  });
+  const std::string lower = grm::str::to_lower_ascii(query);
 
   if (lower.ends_with('s') && lower.length() > 3) {
     std::string stem = lower.substr(0, lower.length() - 1);
@@ -873,10 +857,7 @@ static ResolvedChatItems resolve_chat_candidates(
   // chats are never missed
   if (auto res_get =
           client->send_request("getChats", R"({"limit": 300})", 1.0)) {
-    std::string lower_q = query;
-    std::ranges::transform(lower_q, lower_q.begin(), [](unsigned char c) {
-      return static_cast<char>(std::tolower(c));
-    });
+    const std::string lower_q = grm::str::to_lower_ascii(query);
     std::string stem = lower_q;
     if (stem.ends_with('s') && stem.length() > 3) {
       stem = stem.substr(0, stem.length() - 1);
@@ -887,12 +868,8 @@ static ResolvedChatItems resolve_chat_candidates(
           id && std::ranges::find(candidate_ids, *id) == candidate_ids.end()) {
         const std::string info_req = std::format(R"({{"chat_id": {}}})", *id);
         if (auto info_res = client->send_request("getChat", info_req, 0.1)) {
-          std::string title = info_res->get_string("title").value_or("");
-          std::string lower_title = title;
-          std::ranges::transform(lower_title, lower_title.begin(),
-                                 [](unsigned char c) {
-                                   return static_cast<char>(std::tolower(c));
-                                 });
+          const std::string title = info_res->get_string("title").value_or("");
+          const std::string lower_title = grm::str::to_lower_ascii(title);
           if (lower_title.contains(lower_q) || lower_title.contains(stem)) {
             candidate_ids.push_back(*id);
           }
@@ -1014,10 +991,9 @@ static ResolvedChatItems resolve_chat_candidates(
     }
   }
 
-  std::string lower_query = query.starts_with('@') ? query.substr(1) : query;
-  std::ranges::transform(lower_query, lower_query.begin(), [](unsigned char c) {
-    return static_cast<char>(std::tolower(c));
-  });
+  const std::string lower_query = grm::str::to_lower_ascii(
+      query.starts_with('@') ? std::string_view(query).substr(1)
+                             : std::string_view(query));
   std::string stem = lower_query;
   if (stem.ends_with('s') && stem.length() > 3) {
     stem = stem.substr(0, stem.length() - 1);
@@ -1059,10 +1035,7 @@ static ResolvedChatItems resolve_chat_candidates(
       item.unread_count =
           static_cast<int32_t>(info_res->get_int("unread_count").value_or(0));
 
-      std::string lower_title = item.title;
-      std::ranges::transform(
-          lower_title, lower_title.begin(),
-          [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+      const std::string lower_title = grm::str::to_lower_ascii(item.title);
 
       const bool is_direct_username =
           std::ranges::find(direct_username_ids, id) !=
@@ -1554,6 +1527,63 @@ App::cmd_search_channels(const std::vector<std::string> &args) {
   return 0;
 }
 
+namespace {
+
+std::vector<std::string> resolve_file_search_filters(std::string_view type) {
+  if (type == "photo" || type == "image") {
+    return {"searchMessagesFilterPhoto"};
+  }
+  if (type == "video") {
+    return {"searchMessagesFilterVideo"};
+  }
+  if (type == "audio") {
+    return {"searchMessagesFilterAudio"};
+  }
+  if (type == "voice") {
+    return {"searchMessagesFilterVoiceNote"};
+  }
+  if (type == "video_note" || type == "video-note") {
+    return {"searchMessagesFilterVideoNote"};
+  }
+  if (type == "animation" || type == "gif") {
+    return {"searchMessagesFilterAnimation"};
+  }
+  if (type == "all") {
+    return {
+        "searchMessagesFilterDocument",  "searchMessagesFilterPhoto",
+        "searchMessagesFilterVideo",     "searchMessagesFilterAudio",
+        "searchMessagesFilterVoiceNote", "searchMessagesFilterVideoNote",
+        "searchMessagesFilterAnimation",
+    };
+  }
+  return {"searchMessagesFilterDocument"};
+}
+
+// Sort across all file filter streams newest-first, deduplicate by
+// (chat_id, id), and apply offset/limit slicing.
+std::vector<fmt::MessageItem>
+merge_and_slice_file_results(std::vector<fmt::MessageItem> &all_files,
+                             const SearchArgs &sargs) {
+  std::ranges::sort(all_files,
+                    [](const fmt::MessageItem &a, const fmt::MessageItem &b) {
+                      if (a.date != b.date) {
+                        return a.date > b.date;
+                      }
+                      if (a.id != b.id) {
+                        return a.id > b.id;
+                      }
+                      return a.chat_id > b.chat_id;
+                    });
+  auto dup_range = std::ranges::unique(
+      all_files, [](const fmt::MessageItem &a, const fmt::MessageItem &b) {
+        return a.chat_id == b.chat_id && a.id == b.id;
+      });
+  all_files.erase(dup_range.begin(), dup_range.end());
+  return slice_results(all_files, sargs);
+}
+
+} // namespace
+
 std::expected<int, std::string>
 App::cmd_search_files(const std::vector<std::string> &args) {
   if (is_help_requested(args)) {
@@ -1566,7 +1596,7 @@ App::cmd_search_files(const std::vector<std::string> &args) {
     return fail(ExitCode::Usage, sargs_res.error());
   }
   const SearchArgs &sargs = *sargs_res;
-  const std::string type = to_lower_ascii(sargs.type_filter);
+  const std::string type = grm::str::to_lower_ascii(sargs.type_filter);
   if (!is_valid_search_file_type(type)) {
     return fail(ExitCode::Usage,
                 "Invalid file type '" + sargs.type_filter +
@@ -1595,40 +1625,21 @@ App::cmd_search_files(const std::vector<std::string> &args) {
   const size_t target_needed =
       static_cast<size_t>(sargs.offset) + static_cast<size_t>(sargs.limit);
   const bool verbose = is_verbose_mode(options_, sargs.verbose);
-
-  std::vector<std::string> filter_types;
-  if (type == "photo" || type == "image") {
-    filter_types = {"searchMessagesFilterPhoto"};
-  } else if (type == "video") {
-    filter_types = {"searchMessagesFilterVideo"};
-  } else if (type == "audio") {
-    filter_types = {"searchMessagesFilterAudio"};
-  } else if (type == "voice") {
-    filter_types = {"searchMessagesFilterVoiceNote"};
-  } else if (type == "video_note" || type == "video-note") {
-    filter_types = {"searchMessagesFilterVideoNote"};
-  } else if (type == "animation" || type == "gif") {
-    filter_types = {"searchMessagesFilterAnimation"};
-  } else if (type == "all") {
-    filter_types = {
-        "searchMessagesFilterDocument",  "searchMessagesFilterPhoto",
-        "searchMessagesFilterVideo",     "searchMessagesFilterAudio",
-        "searchMessagesFilterVoiceNote", "searchMessagesFilterVideoNote",
-        "searchMessagesFilterAnimation",
-    };
-  } else {
-    filter_types = {"searchMessagesFilterDocument"};
-  }
+  const std::vector<std::string> filter_types =
+      resolve_file_search_filters(type);
 
   std::vector<fmt::MessageItem> all_files;
   bool any_success = false;
   std::string last_error;
 
+  // Gather up to target_needed per filter so --type all never starves later
+  // media filters when earlier ones (e.g. documents) already satisfy limit.
   for (const auto &ft : filter_types) {
     int64_t from_message_id = 0;
     std::string next_offset;
+    size_t filter_collected = 0;
 
-    while (target_needed > 0 && all_files.size() < target_needed) {
+    while (target_needed > 0 && filter_collected < target_needed) {
       SearchMessagesQuery q;
       q.query = sargs.query;
       q.chat_id = chat_id;
@@ -1678,6 +1689,7 @@ App::cmd_search_files(const std::vector<std::string> &args) {
         }
         item.has_attachment = true;
         all_files.push_back(std::move(item));
+        ++filter_collected;
       }
 
       if (chat_id != 0) {
@@ -1691,17 +1703,13 @@ App::cmd_search_files(const std::vector<std::string> &args) {
         }
       }
     }
-
-    if (target_needed > 0 && all_files.size() >= target_needed) {
-      break;
-    }
   }
 
   if (!any_success && !last_error.empty()) {
     return fail(ExitCode::TdError, last_error);
   }
 
-  auto result_files = slice_results(all_files, sargs);
+  auto result_files = merge_and_slice_file_results(all_files, sargs);
   fmt::Formatter::print_messages(result_files, options_.format,
                                  options_.color_mode, std::cout, verbose,
                                  options_.pretty, options_.fields);

@@ -9,16 +9,10 @@
 
 #include <algorithm>
 #include <cctype>
-#include <charconv>
-#include <chrono>
-#include <condition_variable>
 #include <filesystem>
 #include <format>
 #include <iostream>
 #include <limits>
-#include <mutex>
-#include <unordered_map>
-#include <unordered_set>
 
 namespace grm {
 
@@ -35,16 +29,8 @@ struct ExtractedMedia {
   std::string file_name;
 };
 
-std::string to_lower_ascii(std::string_view input) {
-  std::string out(input);
-  for (char &ch : out) {
-    ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-  }
-  return out;
-}
-
 bool is_valid_media_type(std::string_view type) {
-  const std::string lower = to_lower_ascii(type);
+  const std::string lower = grm::str::to_lower_ascii(type);
   return lower == "all" || lower == "photo" || lower == "image" ||
          lower == "video" || lower == "doc" || lower == "document" ||
          lower == "audio" || lower == "voice" || lower == "voice_note" ||
@@ -55,7 +41,7 @@ bool is_valid_media_type(std::string_view type) {
 
 std::expected<MediaType, CommandError>
 parse_upload_media_type(std::string_view raw) {
-  const std::string lower = to_lower_ascii(raw);
+  const std::string lower = grm::str::to_lower_ascii(raw);
   if (lower == "auto") {
     return MediaType::Auto;
   }
@@ -123,11 +109,6 @@ fmt::RenderOptions make_render_options(const CliOptions &opts) {
       .pretty = opts.pretty,
       .fields = opts.fields,
   };
-}
-
-void emit_mutation(const CliOptions &opts, const fmt::MutationResult &res) {
-  fmt::Formatter::print_mutation_result(res, make_render_options(opts),
-                                        std::cout);
 }
 
 std::string format_int64_list(const std::vector<int64_t> &ids) {
@@ -259,172 +240,6 @@ download_and_save_file(TdClient &client, const ExtractedMedia &media,
   return *dest_res;
 }
 
-std::expected<std::vector<int64_t>, CommandError>
-send_album_and_wait(TdClient &client, const std::string &payload,
-                    double timeout_seconds) {
-  struct WaitState {
-    std::mutex mutex;
-    std::condition_variable cv;
-    std::unordered_map<int64_t, int64_t> succeeded_ids;
-    std::unordered_map<int64_t, std::string> failed_ids;
-    std::unordered_set<int64_t> pending_ids;
-    bool finished{false};
-    bool success{false};
-    std::string error;
-  };
-
-  auto state = std::make_shared<WaitState>();
-  auto guard = client.subscribe_update([state](const JsonValue &val) {
-    const std::string type = val.get_type().value_or("");
-    if (type == "updateMessageSendSucceeded") {
-      const int64_t old_id = val.get_int("old_message_id").value_or(0);
-      int64_t new_id = old_id;
-      if (auto msg_obj = val.get_object("message")) {
-        new_id = msg_obj->get_int("id").value_or(old_id);
-      }
-      std::scoped_lock lock(state->mutex);
-      if (old_id != 0) {
-        state->succeeded_ids[old_id] = new_id;
-      }
-      if (new_id != 0) {
-        state->succeeded_ids[new_id] = new_id;
-      }
-      if (!state->pending_ids.empty()) {
-        bool all_done = true;
-        bool any_failed = false;
-        for (int64_t pid : state->pending_ids) {
-          if (state->failed_ids.contains(pid)) {
-            any_failed = true;
-          } else if (!state->succeeded_ids.contains(pid)) {
-            all_done = false;
-            break;
-          }
-        }
-        if (all_done) {
-          state->finished = true;
-          state->success = !any_failed;
-          state->cv.notify_one();
-        }
-      }
-    } else if (type == "updateMessageSendFailed") {
-      const int64_t old_id = val.get_int("old_message_id").value_or(0);
-      int64_t new_id = 0;
-      std::string err_msg = "Send failed";
-      int64_t code = 0;
-      if (auto err_obj = val.get_object("error")) {
-        err_msg = err_obj->get_string("message").value_or("Send failed");
-        code = err_obj->get_int("code").value_or(0);
-      }
-      if (auto msg_obj = val.get_object("message")) {
-        new_id = msg_obj->get_int("id").value_or(0);
-      }
-      const std::string formatted =
-          std::format("TDLib Error [{}]: {}", code, err_msg);
-      std::scoped_lock lock(state->mutex);
-      if (old_id != 0) {
-        state->failed_ids[old_id] = formatted;
-      }
-      if (new_id != 0) {
-        state->failed_ids[new_id] = formatted;
-      }
-      if (!state->pending_ids.empty()) {
-        if ((old_id != 0 && state->pending_ids.contains(old_id)) ||
-            (new_id != 0 && state->pending_ids.contains(new_id))) {
-          state->success = false;
-          state->error = formatted;
-        }
-        bool all_done = true;
-        for (int64_t pid : state->pending_ids) {
-          if (!state->succeeded_ids.contains(pid) &&
-              !state->failed_ids.contains(pid)) {
-            all_done = false;
-            break;
-          }
-        }
-        if (all_done) {
-          state->finished = true;
-          state->cv.notify_one();
-        }
-      }
-    }
-  });
-
-  auto res = client.send_request("sendMessageAlbum", payload, timeout_seconds);
-  if (!res) {
-    return std::unexpected(CommandError{ExitCode::TdError, res.error()});
-  }
-
-  auto msg_array = res->get_array("messages");
-  if (msg_array.empty()) {
-    return std::unexpected(
-        CommandError{ExitCode::TdError, "sendMessageAlbum returned no items"});
-  }
-
-  std::vector<int64_t> returned_ids;
-  std::vector<int64_t> pending_to_wait;
-  for (const auto &msg_elem : msg_array) {
-    const int64_t mid = msg_elem.get_int("id").value_or(0);
-    if (mid != 0) {
-      returned_ids.push_back(mid);
-      if (msg_elem.get_object("sending_state")) {
-        pending_to_wait.push_back(mid);
-      }
-    }
-  }
-
-  if (returned_ids.empty()) {
-    return std::unexpected(
-        CommandError{ExitCode::TdError, "sendMessageAlbum returned no IDs"});
-  }
-  if (pending_to_wait.empty()) {
-    return returned_ids;
-  }
-
-  {
-    std::scoped_lock lock(state->mutex);
-    for (int64_t pid : pending_to_wait) {
-      state->pending_ids.insert(pid);
-    }
-    bool all_done = true;
-    for (int64_t pid : state->pending_ids) {
-      if (auto fail_it = state->failed_ids.find(pid);
-          fail_it != state->failed_ids.end()) {
-        state->success = false;
-        state->error = fail_it->second;
-      } else if (!state->succeeded_ids.contains(pid)) {
-        all_done = false;
-      }
-    }
-    if (all_done) {
-      state->finished = true;
-    }
-  }
-
-  std::unique_lock<std::mutex> lock(state->mutex);
-  const bool signaled =
-      state->cv.wait_for(lock, std::chrono::duration<double>(timeout_seconds),
-                         [&] { return state->finished; });
-  if (!signaled) {
-    grm::log::warn("Timeout waiting for album send confirmation.");
-    return returned_ids;
-  }
-  if (!state->success) {
-    return std::unexpected(CommandError{ExitCode::TdError, state->error});
-  }
-
-  std::vector<int64_t> final_ids;
-  final_ids.reserve(returned_ids.size());
-  for (int64_t rid : returned_ids) {
-    if (auto it = state->succeeded_ids.find(rid);
-        it != state->succeeded_ids.end()) {
-      final_ids.push_back(it->second);
-    } else {
-      final_ids.push_back(rid);
-    }
-  }
-  return final_ids;
-}
-
 struct FileGetOptions {
   int64_t chat_id{0};
   bool download_all{false};
@@ -519,7 +334,7 @@ parse_file_get_args(const std::vector<std::string> &args) {
         return std::unexpected(
             CommandError{ExitCode::Usage, "Missing value for --type"});
       }
-      opts.requested_type = to_lower_ascii(args[++i]);
+      opts.requested_type = grm::str::to_lower_ascii(args[++i]);
       if (!is_valid_media_type(opts.requested_type)) {
         return std::unexpected(CommandError{
             ExitCode::Usage,
@@ -529,7 +344,7 @@ parse_file_get_args(const std::vector<std::string> &args) {
         });
       }
     } else if (!end_of_options && arg.starts_with("--type=")) {
-      opts.requested_type = to_lower_ascii(arg.substr(7));
+      opts.requested_type = grm::str::to_lower_ascii(arg.substr(7));
       if (!is_valid_media_type(opts.requested_type)) {
         return std::unexpected(CommandError{
             ExitCode::Usage,
@@ -680,7 +495,7 @@ parse_file_upload_args(const std::vector<std::string> &args) {
         return std::unexpected(
             CommandError{ExitCode::Usage, "Missing value for --parse-mode"});
       }
-      const std::string lower = to_lower_ascii(args[++i]);
+      const std::string lower = grm::str::to_lower_ascii(args[++i]);
       if (lower != "markdown" && lower != "markdownv2" &&
           lower != "markdown_v2" && lower != "html" && lower != "plain") {
         return std::unexpected(
@@ -688,7 +503,7 @@ parse_file_upload_args(const std::vector<std::string> &args) {
       }
       opts.parse_mode = (lower == "markdown_v2") ? "markdownv2" : lower;
     } else if (!end_of_options && arg.starts_with("--parse-mode=")) {
-      const std::string lower = to_lower_ascii(arg.substr(13));
+      const std::string lower = grm::str::to_lower_ascii(arg.substr(13));
       if (lower != "markdown" && lower != "markdownv2" &&
           lower != "markdown_v2" && lower != "html" && lower != "plain") {
         return std::unexpected(CommandError{
@@ -801,7 +616,8 @@ App::cmd_file_get(const std::vector<std::string> &args) {
         {"limit", std::to_string(opts.limit), true},
         {"message_ids", "[" + format_int64_list(opts.message_ids) + "]", true},
     };
-    emit_mutation(options_, out);
+    fmt::Formatter::print_mutation_result(out, make_render_options(options_),
+                                          std::cout);
     return 0;
   }
 
@@ -959,7 +775,8 @@ App::cmd_file_get(const std::vector<std::string> &args) {
       {"failed", std::to_string(failed_count), true},
       {"output", opts.out_dir.string(), false},
   };
-  emit_mutation(options_, out);
+  fmt::Formatter::print_mutation_result(out, make_render_options(options_),
+                                        std::cout);
   return 0;
 }
 
@@ -995,6 +812,13 @@ App::cmd_file_info(const std::vector<std::string> &args) {
                 "Usage: grm file info <file_id> | <chat_id> <message_id>");
   }
 
+  if (positionals.size() == 1 &&
+      (positionals[0] <= 0 ||
+       positionals[0] > std::numeric_limits<int32_t>::max())) {
+    return fail(ExitCode::Usage,
+                "Invalid file ID: " + std::to_string(positionals[0]));
+  }
+
   if (auto auth = ensure_authenticated(); !auth) {
     return std::unexpected(auth.error());
   }
@@ -1002,11 +826,6 @@ App::cmd_file_info(const std::vector<std::string> &args) {
   int32_t file_id = 0;
   ExtractedMedia msg_media;
   if (positionals.size() == 1) {
-    if (positionals[0] <= 0 ||
-        positionals[0] > std::numeric_limits<int32_t>::max()) {
-      return fail(ExitCode::Usage,
-                  "Invalid file ID: " + std::to_string(positionals[0]));
-    }
     file_id = static_cast<int32_t>(positionals[0]);
   } else {
     const int64_t chat_id = positionals[0];
@@ -1091,7 +910,8 @@ App::cmd_file_info(const std::vector<std::string> &args) {
   out.action = "file.info";
   out.message = std::format("File {} ({} bytes)", file_id, size);
   out.details = std::move(details);
-  emit_mutation(options_, out);
+  fmt::Formatter::print_mutation_result(out, make_render_options(options_),
+                                        std::cout);
   return 0;
 }
 
@@ -1183,9 +1003,10 @@ App::cmd_file_upload(const std::vector<std::string> &args) {
       return fail(ExitCode::Usage, payload.error());
     }
     if (!options_.dry_run) {
-      auto mids = send_album_and_wait(*client_, *payload, 90.0);
+      auto mids =
+          wait_for_batch_send(*client_, "sendMessageAlbum", *payload, 90.0);
       if (!mids) {
-        return fail(mids.error().code, mids.error().message);
+        return fail(ExitCode::TdError, mids.error());
       }
       sent_ids = std::move(*mids);
     }
@@ -1208,7 +1029,8 @@ App::cmd_file_upload(const std::vector<std::string> &args) {
       {"media_type", resolved_kind, false},
       {"message_ids", "[" + format_int64_list(sent_ids) + "]", true},
   };
-  emit_mutation(options_, out);
+  fmt::Formatter::print_mutation_result(out, make_render_options(options_),
+                                        std::cout);
   return 0;
 }
 

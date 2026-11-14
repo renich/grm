@@ -175,6 +175,14 @@ void test_search_cli_validation() {
   TEST_ASSERT(!r13.has_value());
   TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);
 
+  auto r14 = app.run({"search", "files", "report", "--topic", "7"});
+  TEST_ASSERT(!r14.has_value());
+  TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);
+
+  auto r15 = app.run({"search", "files", "report", "--type", "invalid_kind"});
+  TEST_ASSERT(!r15.has_value());
+  TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);
+
   // Valid filter & scope combinations pass validation and reach auth check.
   for (const auto &valid_args : std::vector<std::vector<std::string>>{
            {
@@ -205,6 +213,41 @@ void test_search_cli_validation() {
            {"search", "files", "report", "--type", "voice"},
            {"search", "files", "clip", "--type", "video_note"},
            {"search", "files", "gif", "--type", "animation"},
+           {"search", "files", "report", "--type", "all"},
+           {
+               "search",
+               "files",
+               "report",
+               "--type",
+               "all",
+               "-n",
+               "5",
+               "--offset",
+               "2",
+               "-c",
+               "-100123",
+               "--topic",
+               "7",
+               "--since",
+               "1d",
+               "--until",
+               "now",
+           },
+           {
+               "search",
+               "files",
+               "report",
+               "--type",
+               "all",
+               "--since",
+               "1d",
+               "--until",
+               "now",
+               "--chat-list",
+               "main",
+               "--chat-type",
+               "group",
+           },
        }) {
     auto res = app.run(valid_args);
     TEST_ASSERT(!res.has_value());

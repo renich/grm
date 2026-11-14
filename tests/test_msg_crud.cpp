@@ -3,6 +3,7 @@
 #include "grm/payloads.hpp"
 #include <cstdlib>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <iostream>
 #include <sstream>
@@ -201,6 +202,53 @@ void test_msg_cli_validation() {
   TEST_ASSERT(!r25.has_value());
   TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);
 
+  // Conflict: --caption + positional text or --stdin/- without --media.
+  auto r26 = app.run(
+      {"msg", "edit", "-100123", "10", "--caption", "cap", "positional"});
+  TEST_ASSERT(!r26.has_value());
+  TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);
+  TEST_ASSERT(r26.error().contains("--caption"));
+
+  auto r27 =
+      app.run({"msg", "edit", "-100123", "10", "--caption", "cap", "--stdin"});
+  TEST_ASSERT(!r27.has_value());
+  TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);
+
+  auto r28 = app.run({"msg", "edit", "-100123", "10", "--caption", "cap", "-"});
+  TEST_ASSERT(!r28.has_value());
+  TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);
+
+  // Validation and auth-boundary checks for link, scheduled, and reactions.
+  auto r29 = app.run({"msg", "link", "-100123"});
+  TEST_ASSERT(!r29.has_value());
+  TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);
+
+  auto r30 = app.run({"msg", "link", "-100123", "10", "-t", "0"});
+  TEST_ASSERT(!r30.has_value());
+  TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);
+
+  auto r31 = app.run({"msg", "scheduled", "-100123", "--bogus"});
+  TEST_ASSERT(!r31.has_value());
+  TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);
+
+  auto r32 = app.run({"msg", "scheduled", "-100123", "extra"});
+  TEST_ASSERT(!r32.has_value());
+  TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);
+
+  auto r33 = app.run({"msg", "reactions", "-100123"});
+  TEST_ASSERT(!r33.has_value());
+  TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);
+
+  for (const auto &valid_cmd : std::vector<std::vector<std::string>>{
+           {"msg", "link", "--thread", "--album", "-100123", "10"},
+           {"msg", "scheduled", "-100123"},
+           {"msg", "reactions", "-100123", "10", "--emoji", "👍", "-n", "10"},
+       }) {
+    auto res = app.run(valid_cmd);
+    TEST_ASSERT(!res.has_value());
+    TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Auth);
+  }
+
   std::cout << "[PASS] test_msg_cli_validation\n";
 }
 
@@ -344,6 +392,32 @@ void test_msg_dry_run_and_stdin() {
     });
     TEST_ASSERT(edit_res.has_value());
     TEST_ASSERT(*edit_res == 0);
+
+    ScopedCoutCapture cap_edit_cap;
+    auto cap_res = app.run(
+        {"msg", "edit", "-100123", "42", "--caption", "Updated caption"});
+    TEST_ASSERT(cap_res.has_value());
+    TEST_ASSERT(*cap_res == 0);
+    TEST_ASSERT(
+        cap_edit_cap.stream.str().contains("\"edit_kind\":\"caption\""));
+
+    ScopedTempFile edit_media("test_msg_edit_media.jpg");
+    ScopedCoutCapture cap_edit_media;
+    auto media_res = app.run({
+        "msg",
+        "edit",
+        "-100123",
+        "42",
+        "--media",
+        edit_media.path.string(),
+        "--caption",
+        "Explicit caption",
+        "Positional caption",
+    });
+    TEST_ASSERT(media_res.has_value());
+    TEST_ASSERT(*media_res == 0);
+    TEST_ASSERT(
+        cap_edit_media.stream.str().contains("\"edit_kind\":\"media\""));
   }
 
   for (const auto &cmd : std::vector<std::vector<std::string>>{
@@ -410,6 +484,37 @@ void test_msg_batch_ndjson() {
     TEST_ASSERT(res.error().contains("1/3 succeeded, 2 failed"));
     TEST_ASSERT(cap.stream.str().contains("\"ok\":true"));
     TEST_ASSERT(cap.stream.str().contains("\"ok\":false"));
+  }
+
+  {
+    ScopedTempFile att1("test_batch_att1.txt");
+    ScopedTempFile att2("test_batch_att2.txt");
+    grm::App app(cfg, dry_json_opts);
+    ScopedCinRedirect cin_guard(std::format(
+        "{{\"chat_id\": -100123, \"text\": \"single\", "
+        "\"attachments\": [\"{}\"]}}\n"
+        "{{\"chat_id\": -100456, \"caption\": \"album\", "
+        "\"attachments\": [\"{}\", \"{}\"]}}\n",
+        att1.path.string(), att1.path.string(), att2.path.string()));
+    ScopedCoutCapture cap;
+    auto res = app.run({"msg", "send", "--batch"});
+    TEST_ASSERT(res.has_value());
+    TEST_ASSERT(*res == 0);
+    TEST_ASSERT(cap.stream.str().contains("\"mode\":\"document\""));
+    TEST_ASSERT(cap.stream.str().contains("\"mode\":\"album\""));
+  }
+
+  {
+    grm::App app(cfg, dry_json_opts);
+    ScopedCinRedirect cin_guard(
+        "{\"chat_id\": -100123, \"text\": \"bad mode\", "
+        "\"parse_mode\": \"invalid_mode\"}\n");
+    ScopedCoutCapture cap;
+    auto res = app.run({"msg", "send", "--batch"});
+    TEST_ASSERT(!res.has_value());
+    TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);
+    TEST_ASSERT(cap.stream.str().contains("\"ok\":false"));
+    TEST_ASSERT(cap.stream.str().contains("Invalid parse_mode in batch item"));
   }
 
   std::cout << "[PASS] test_msg_batch_ndjson\n";
