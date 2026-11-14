@@ -22,7 +22,7 @@ BASH_COMPLETION_DIR = $(DATAROOTDIR)/bash-completion/completions
 ZSH_COMPLETION_DIR = $(DATAROOTDIR)/zsh/site-functions
 FISH_COMPLETION_DIR = $(DATAROOTDIR)/fish/vendor_completions.d
 DESTDIR ?=
-VERSION ?= 0.10.3
+VERSION ?= 0.11.0
 
 # Build Toolchain & Directories
 BUILD_DIR := build

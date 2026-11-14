@@ -9,6 +9,36 @@ The format is based on `Keep a Changelog 1.1.0 <https://keepachangelog.com/en/1.
 [Unreleased]
 ============
 
+[0.11.0] — 2026-11-13
+=====================
+
+.. rubric:: Added
+
+* Added multi-profile isolation (``--profile``, ``GRM_PROFILE``), configuration management (``grm config init|path|get|set``),
+  account inspection (``grm auth whoami|login|logout``), and environment diagnostics (``grm doctor``).
+* Added global ``--dry-run`` mutation previews, ``--fields <csv>`` structured field projection, global ``-F csv`` output mode,
+  and deterministic process exit codes ``0``–``6`` (``Ok``, ``Error``, ``Usage``, ``Auth``, ``TdError``, ``Timeout``,
+  ``PartialBatch``).
+* Added ``grm msg react``, ``reactions``, ``scheduled``, ``read``, ``draft``, and ``link``, alongside ``--stdin``/``-``, NDJSON
+  ``--batch`` dispatching, ``--parse-mode`` (``markdown``, ``markdownv2``, ``html``, ``plain``), ``--schedule``, ``--silent``,
+  ``--protect``, and media edit options in ``msg send``/``edit``.
+* Added ``grm file upload`` (supporting 8 media kinds via ``Uploader``, albums, spoilers, ``--ttl``, ``--once``, and
+  ``--caption-above``) and ``grm file info`` supporting both ``<file_id>`` and ``<chat_id> <message_id>``.
+* Added ``chat archive|unarchive``, ``chat mute|unmute``, ``chat unread``, ``chat create --public|--forum|--description``,
+  ``chat delete --revoke``, ``folder info``, ``folder invite`` (``ls``, ``create``, ``delete``), ``folder create|edit`` icon/color/shareable/exclude
+  parity, extended ``search msgs|files`` filters, ``story post|edit --parse-mode``, ``status current [-C|--chat]``, and
+  ``ListOptions`` (``--until``, ``--has-media``, ``--unread``, ``--sort``).
+* Added native Zsh (``completions/_grm``) and Fish (``completions/grm.fish``) autocompletion generation alongside Bash.
+
+.. rubric:: Changed
+
+* Refactored ``cmd_msg``, ``cmd_file``, ``cmd_search``, ``cmd_chat``, ``cmd_folder``, ``cmd_topic``, ``cmd_story``,
+  ``cmd_status``, and ``formatter`` into cohesive internal helpers with unified ``ExitCode`` error handling and ``grm::payloads``.
+* Aligned forum topic mutation payloads (``editForumTopic``, ``toggleForumTopicIsClosed``, ``deleteForumTopic``) and message
+  ``topic_id`` union handling with TDLib ``1.8.70`` by removing obsolete ``message_thread_id`` fields.
+* Synchronized ``src/command_specs.cpp``, shell completions, ``docs/man/grm.1.rst``, ``docs/user/grm.rst``,
+  ``docs/functional/specs/``, ``README.rst``, and ``.agents/skills/grm/SKILL.md`` for ``v0.11.0``.
+
 [0.10.3] — 2026-11-13
 =====================
 

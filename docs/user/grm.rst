@@ -15,18 +15,27 @@ C++23/TDLib Telegram CLI User & Operator Guide
 Description
 ===========
 
-**grm** is a high-performance, asynchronous CLI manager for Telegram built with modern C++23 and TDLib. It provides comprehensive create, read, update, and delete management for private chats, basic groups, supergroups, channels, stories, custom folders, and forum topics, alongside a robust file and media download engine.
+**grm** is a high-performance, asynchronous CLI manager for Telegram built with modern C++23 and TDLib 1.8.70. It provides
+comprehensive CRUD management for private chats, basic groups, supergroups, channels, stories, custom emoji statuses, folders,
+and forum topics, alongside isolated session profiles, dry-run previews, and a multi-kind file upload/download engine.
 
 Features
 --------
 
-* **Full Authentication Flow**: Interactive or non-interactive phone code, QR code, and 2FA password verification.
-* **Complete CRUD Lifecycle**: Full lifecycle support for chats, groups, forum topics, stories, folders, and text/media messages.
-* **File Download Engine**: Batch download media attachments from chat history or specific forum topics with type filtering.
-* **Context-Aware Shell Autocompletion**: Full Bash, Zsh, and Fish tab completion covering commands, subcommands, options, and parameters.
-* **Telegram Rich Text & Emoji Icons**: Native Telegram Markdown entity parsing and custom supergroup topic and profile emoji icons.
-* **Multiple Output Formats**: Supports human-readable tables, ANSI color, Markdown, JSON, JSONL/NDJSON, and CSV export.
-* **POSIX & GNU Standard Compliance**: Supports GNU short/long option flags and positional parameters.
+* **Full Authentication & Profiles**: Interactive or non-interactive phone code, QR code, 2FA password verification,
+  ``--profile`` isolation, ``grm config``, and ``grm doctor``.
+* **Complete CRUD Lifecycle**: Full lifecycle support for chats, groups, forum topics, stories, statuses, folders, and
+  text/media messages.
+* **File Upload & Download Engine**: Upload up to 10 files or albums across 8 media kinds with spoilers, TTL, and
+  view-once options, or batch download attachments with type filtering.
+* **Context-Aware Shell Autocompletion**: Full Bash, Zsh, and Fish tab completion covering commands, subcommands, options,
+  and choices.
+* **Telegram Rich Text & Emoji Icons**: Configurable text parsing (``--parse-mode``), synchronized drafts, message
+  reactions, and custom supergroup topic and profile emoji icons.
+* **Multiple Output Formats**: Supports human-readable tables, ANSI color, Markdown, JSON, JSONL/NDJSON, plain text,
+  CSV export, and ``--fields`` projection.
+* **POSIX & GNU Standard Compliance**: Supports GNU short/long option flags, positional parameters, and deterministic
+  exit codes ``0``–``6``.
 
 Synopsis
 ========
@@ -59,14 +68,24 @@ Global Options
 -c, --config <file>
    Specify alternative path to configuration file (default: ``~/.config/grm/config.json``).
 
+--profile <name>
+   Select isolated session profile name (overrides ``GRM_PROFILE`` and config default).
+
+--dry-run
+   Validate arguments and preview planned mutations without sending modifying TDLib requests.
+
 -T, --test-dc
    Connect to Telegram Test Data Center (DC) environment.
 
 -F, --format <fmt>
-   Set output format: ``human``, ``markdown``, ``json``, ``jsonl`` (or ``ndjson``), or ``plain`` (default: ``auto``). Note: JSON format outputs compact single-line JSON by default.
+   Set output format: ``human``, ``markdown``, ``json``, ``jsonl`` (or ``ndjson``), ``plain``, or ``csv``
+   (default: ``auto``). Note: JSON format outputs compact single-line JSON by default.
 
 -p, -P, --pretty
    Pretty-print JSON output with multi-line indentation and spacing (when used with ``-F json``).
+
+--fields <csv>
+   Select comma-separated fields for structured output projection.
 
 -N, --name-format <fmt>
    Set sender name display format: ``username`` (default, e.g. ``@username``) or ``fullname`` (e.g. ``First Last``).
@@ -83,10 +102,19 @@ Global Options
 Commands & Subcommands
 ======================
 
-Authentication
---------------
+Authentication, Config & Diagnostics
+------------------------------------
 
-grm login [-p|--phone <num>] [-k|--code <code>] [-q|--qr]
+grm auth whoami
+   Display currently authenticated Telegram account details.
+
+grm auth login [-p|--phone <num>] [-k|--code <code>] [-q|--qr] [--password-file <path>] [--password-stdin]
+   Authenticate Telegram session (alias for ``grm login``).
+
+grm auth logout
+   Log out from Telegram and clear local session state (alias for ``grm logout``).
+
+grm login [-p|--phone <num>] [-k|--code <code>] [-q|--qr] [--password-file <path>] [--password-stdin]
    Authenticate against Telegram servers using terminal phone code flow or browser QR code.
 
    -p, --phone <num>
@@ -98,35 +126,80 @@ grm login [-p|--phone <num>] [-k|--code <code>] [-q|--qr]
    -q, --qr
       Authenticate via QR code by generating an interactive HTML QR code page and opening it via ``xdg-open``.
 
+   --password-file <path>
+      Read 2FA cloud password from file.
+
+   --password-stdin
+      Read 2FA cloud password from stdin.
+
 grm logout
    Log out from Telegram, terminate the active TDLib session, and clear local session state.
+
+grm config init [--api-id <id>] [--api-hash <hash>] [--profile <name>] [--format <fmt>] [--color <mode>] [--force]
+   Initialize a new ``config.json`` with secure ``0600`` permissions.
+
+grm config path
+   Print resolved configuration file path and active profile paths.
+
+grm config get [<key>]
+   Display active configuration or retrieve a single setting.
+
+grm config set <key> <value>
+   Update a configuration key in ``config.json``.
+
+grm doctor
+   Run local environment, config, profile, credentials, and TDLib diagnostics.
 
 Chat & Group Management
 -----------------------
 
-grm chat ls [-n|--limit <N>] [-S|--since <duration|date>] [-f|--filter <pattern>] [-F|--folder <id>]
+grm chat ls [-n|--limit <N>] [-S|--since <time>] [-U|--until <time>] [-f|--filter <pat>] [options]
    List active chats, supergroups, channels, and private conversations.
 
    -n, --limit <N>
       Maximum number of chats to list (default: 100).
 
    -S, --since <duration|date>
-      Filter chats active since natural duration (e.g. ``"1 day ago"``, ``"3 days ago"``, ``"2h"``), ISO date, or timestamp.
+      Filter chats active since natural duration (e.g. ``"1 day ago"``, ``"2h"``), ISO date, or timestamp.
 
-   -f, --filter <pattern>
-      Filter chats by title, type, or ID (case-insensitive substring or regex). Can be passed multiple times.
+   -U, --until <duration|date>
+      Filter chats active at or before timestamp or duration.
+
+   -f, --filter, --sender <pattern>
+      Filter chats by title or ID pattern (case-insensitive substring or regex). Repeatable.
 
    -F, --folder <id>
-      Filter chats by folder ID.
+      Filter chats by folder ID (mutually exclusive with ``--archived``).
 
-grm chat create group [--private] "<title>"
-   Create a new basic group or supergroup.
+   --archived
+      List chats from the Archive chat list.
 
-grm chat create channel [--private] "<title>"
-   Create a new broadcast channel.
+   --unread
+      Only show chats with unread messages.
+
+   --sort <asc|desc>
+      Sort order: ``asc`` or ``desc``.
+
+   -r, --reverse
+      Reverse chat display order.
+
+grm chat create <group|channel> [--private|--public <username>] [--forum] [-d|--description "<text>"] "<title>"
+   Create a new basic group, supergroup, or broadcast channel.
+
+   --private
+      Create as a private chat/channel.
+
+   --public <username>
+      Create as a public supergroup/channel with username.
+
+   --forum
+      Enable forum topics on created supergroup.
+
+   -d, --description "<text>"
+      Initial group or channel description.
 
 grm chat info <chat_id>
-   Display detailed JSON metadata for a specific chat or group.
+   Display detailed metadata for a specific chat or group.
 
 grm chat set-title <chat_id> "<new_title>"
    Update the title of a group or channel.
@@ -140,13 +213,31 @@ grm chat pin <chat_id>
 grm chat unpin <chat_id>
    Unpin a chat or group from the top of the chat list.
 
-grm chat delete <chat_id>
-   Delete chat history or leave group.
+grm chat delete [--revoke] <chat_id>
+   Delete chat history or leave group/channel (use ``--revoke`` to delete for all participants).
+
+grm chat leave <chat_id>
+   Leave a group, supergroup, or channel.
+
+grm chat archive <chat_id>
+   Move chat to Archive chat list.
+
+grm chat unarchive <chat_id>
+   Restore chat from Archive to Main chat list.
+
+grm chat mute [--for|--duration <duration>] <chat_id>
+   Mute chat notifications (e.g. ``1h``, ``8h``, ``7d``; default forever).
+
+grm chat unmute <chat_id>
+   Unmute chat notifications.
+
+grm chat unread [--clear|--read|--unread] <chat_id>
+   Toggle or explicitly set marked-as-unread status on chat.
 
 Message Lifecycle
 -----------------
 
-grm msg ls [-n|--limit <N>] [-t|--topic <id>] [-S|--since <duration|date>] [-f|--filter <pattern>] [-r|--reverse] <chat_id>
+grm msg ls [-t|--topic <id>] [-n|--limit <N>] [-S|--since <time>] [-U|--until <time>] [options] <chat_id>
    List messages from a chat or forum topic in chronological order (oldest first at top, newest at bottom).
 
    -n, --limit <N>
@@ -156,19 +247,31 @@ grm msg ls [-n|--limit <N>] [-t|--topic <id>] [-S|--since <duration|date>] [-f|-
       Filter messages by forum topic ID.
 
    -S, --since <duration|date>
-      Filter messages since natural human/systemd duration (e.g. ``"1 day ago"``, ``"3 days ago"``, ``"1 month ago"``, ``"2h"``, ``"30m"``, ``"yesterday"``, ``"today"``), ISO date (``YYYY-MM-DD``), or Unix timestamp.
+      Filter messages since natural duration (e.g. ``"1 day ago"``, ``"2h"``, ``"yesterday"``), ISO date, or timestamp.
+
+   -U, --until <duration|date>
+      Filter messages at or before natural duration, ISO date, or timestamp.
 
    -f, --filter, --sender <pattern>
-      Filter messages by sender username, display name, or handle (case-insensitive substring or regex). Can be passed multiple times (e.g. ``--filter="renichbon" --filter="k_brown"``) to match any specified sender.
+      Filter messages by sender username, display name, or pattern (case-insensitive substring or regex). Repeatable.
+
+   --has-media
+      Only show messages with attachments or media.
+
+   --unread
+      Only show unread messages.
+
+   --sort <asc|desc>
+      Sort order: ``asc`` or ``desc``.
 
    -r, --reverse
       Display messages in reverse-chronological order (newest first at top).
 
-grm msg pin <chat_id> <message_id>
-   Pin a specific message in a chat or supergroup.
+grm msg pin [--silent] [--only-for-self] <chat_id> <message_id>
+   Pin a specific message in a chat or supergroup (supports ``--silent`` and ``--only-for-self``/``--self``).
 
-grm msg unpin [-a|--all] <chat_id> [<message_id>]
-   Unpin a specific message or all pinned messages in a chat or supergroup.
+grm msg unpin [-a|--all] <chat_id> [<message_ids...>]
+   Unpin specific message(s) or all pinned messages in a chat or supergroup.
 
    -a, --all
       Unpin all pinned messages in the chat.
@@ -188,11 +291,11 @@ grm msg export [-f|--format csv|json|jsonl|ndjson] [-o|--output <file>] [-t|--to
    -n, --limit <N>
       Maximum number of messages to export.
 
-grm msg search [-q|--query "<query>"] [-n|--limit <N>] [-t|--topic <id>] [-S|--since <duration|date>] [-f|--filter <pattern>] <chat_id>
+grm msg search [-t|--topic <id>] [-q|--query "<query>"] [-S|--since <time>] [-f|--filter <pat>] [--sender <pat>] [-n <N>] <chat_id>
    Search message history using query pattern or regex.
 
    -q, --query "<query>"
-      Regex search pattern.
+      Search query substring or regex pattern.
 
    -n, --limit <N>
       Maximum matching messages to return.
@@ -201,23 +304,43 @@ grm msg search [-q|--query "<query>"] [-n|--limit <N>] [-t|--topic <id>] [-S|--s
       Target specific forum topic ID.
 
    -S, --since <duration|date>
-      Filter messages since natural human/systemd duration (e.g. ``"1 day ago"``, ``"3 days ago"``, ``"1 month ago"``, ``"2h"``, ``"30m"``, ``"yesterday"``, ``"today"``), ISO date (``YYYY-MM-DD``), or Unix timestamp.
+      Filter messages from date or duration.
 
    -f, --filter, --sender <pattern>
-      Filter messages by sender username, display name, or handle (case-insensitive substring or regex).
+      Filter matched messages by sender name, ID, or pattern.
 
-grm msg send [-a|--attach <file>] [-m|--media] [-C|--caption "<text>"] [-t|--topic <id>] [-r|--reply-to <msg_id>] <chat_id> ["<message>"]
-   Send a text message, document, or media file attachment. Supports native Telegram Markdown formatting
-   (``**bold**``, ``__italic__``, ``~~strike~~``, ``||spoiler||``, inline/fenced code, links).
+grm msg send [-a|-A|--attach <file>] [-m|--media] [-T|--type <kind>] [-C|--caption "<text>"] [options] <chat_id> ["<message>"]
+   Send a text message, file attachment(s), or media album.
 
-   -a, --attach <file>
-      Path to local file attachment (repeatable).
+   -a, -A, --attach, --attachment <file>
+      Path to local file attachment (repeatable; multiple compatible files group into an album).
 
    -m, --media
-      Send attachment as compressed media (photo/video).
+      Send attachment as inline visual media.
+
+   -T, --type, --media-type <kind>
+      Media kind: ``auto``, ``photo``, ``video``, ``audio``, ``voice``, ``video_note``, ``animation``, ``sticker``, ``document``.
 
    -C, --caption "<text>"
       Caption text for file attachment.
+
+   --parse-mode <mode>
+      Text parser mode: ``markdown`` (default), ``markdownv2``, ``html``, or ``plain``.
+
+   --stdin
+      Read message body from stdin (also triggered by trailing ``-``).
+
+   --batch
+      Read NDJSON batch send items from stdin (returns exit code ``6`` on partial failure).
+
+   --silent, --protect
+      Send silently without sound, or protect message from forwarding/saving.
+
+   --spoiler, --ttl <sec>, --once, --caption-above
+      Media presentation and self-destruct controls.
+
+   --schedule <time>
+      Schedule send time (ISO timestamp, duration, or ``when-online``).
 
    -t, --topic <id>
       Target specific forum topic ID.
@@ -226,67 +349,54 @@ grm msg send [-a|--attach <file>] [-m|--media] [-C|--caption "<text>"] [-t|--top
       Reply to a specific message ID.
 
 grm msg info <chat_id> <message_id>
-   View detailed message JSON metadata.
+   View detailed message metadata.
 
-grm msg edit <chat_id> <message_id> "<new_text>"
-   Edit sent text message content.
+grm msg edit [-C|--caption "<text>"] [--media <file>] [-T|--type <kind>] [options] <chat_id> <message_id> ["<new_text>"]
+   Edit sent text message, media caption, replacement media (``--spoiler``, ``--ttl``, ``--once``, ``--caption-above``),
+   or scheduled send time (``--schedule <time|now>``). Supports ``--parse-mode`` and ``--stdin``/``-``.
 
-grm msg delete [--for-everyone] <chat_id> <message_ids...>
+grm msg delete [-e|--for-everyone] <chat_id> <message_ids...>
    Delete one or more messages.
 
    -e, --for-everyone
       Delete message for all participants in group.
 
-grm msg forward [--from <source_chat_id>] [--to <target_chat_id>] [-t|--topic <id>] [-c|--copy] [--remove-caption] <source_chat_id> <target_chat_id> <message_ids...>
-   Forward one or more messages to another chat or forum topic. Supports text, photos, videos, documents, audio, and media albums.
+grm msg forward [-f|--from <src>] [--to <dst>] [-t|--topic <id>] [-c|--copy] [--remove-caption] [options] <dst> <message_ids...>
+   Forward one or more messages to another chat or forum topic (positional ``<source_chat_id>`` optional when ``-f`` given).
+   Supports ``--silent`` and ``--schedule <time>``.
 
-   -f, --from <chat_id>
-      Source chat ID (optional when specified as first positional argument).
+grm msg react [--remove] [--big] [--custom-emoji <id>] <chat_id> <message_id> [<emoji>]
+   Add or remove an emoji or custom emoji reaction on a message.
 
-   --to <chat_id>
-      Target chat ID (optional when specified as second positional argument).
+grm msg reactions [-n|--limit <N>] [--emoji <emoji>] [--offset <token>] <chat_id> <message_id>
+   List added reactions on a message.
 
-   -t, --topic <id>
-      Target forum topic ID in destination chat.
+grm msg scheduled <chat_id>
+   List scheduled messages in a chat.
 
-   -c, --copy
-      Send messages as a fresh copy without original forward header attribution.
+grm msg read <chat_id> <message_ids...>
+   Mark specific messages in chat as read.
 
-   --remove-caption
-      Remove media captions from forwarded photos, videos, documents, or audio files.
+grm msg draft [-t|--topic <id>] [-r|--reply-to <id>] [--parse-mode <mode>] [--stdin] [--clear] <chat_id> ["<text>"]
+   Set or clear a synchronized chat or topic message draft.
+
+grm msg link [--thread] [-t|--topic <id>] [--album] <chat_id> <message_id>
+   Generate an HTTPS permalink for a message.
 
 Forum Topic Management
 ----------------------
 
-grm topic ls [-n|--limit <N>] [-S|--since <duration|date>] [-f|--filter <pattern>] <supergroup_id>
+grm topic ls [-n|--limit <N>] [-S|--since <time>] [-U|--until <time>] [-f|--filter <pat>] [--unread] [--sort asc|desc] [-r] <sg_id>
    List active forum topics in a Telegram supergroup.
 
-   -n, --limit <N>
-      Maximum topics to list (default: 100).
-
-   -S, --since <duration|date>
-      Filter topics active since natural duration (e.g. ``"1 day ago"``, ``"3 days ago"``, ``"2h"``), ISO date, or timestamp.
-
-   -f, --filter <pattern>
-      Filter topics by name or thread ID (case-insensitive substring or regex). Can be passed multiple times.
-
-grm topic create [-e|--emoji <id>] [--icon-color <color>] <supergroup_id> "<topic_name>"
-   Create a new forum topic in a supergroup with optional custom emoji icon.
-
-   -e, --emoji, --icon <id>
-      Custom Telegram emoji icon identifier.
-
-   --icon-color <color>
-      RGB icon color hex integer (e.g. 0x6FB9F0).
+grm topic create [-e|--emoji|--icon <id>] [--icon-color <color>] <supergroup_id> "<topic_name>"
+   Create a new forum topic in a supergroup with optional custom emoji icon and RGB ``--icon-color`` (e.g. ``0x6FB9F0``).
 
 grm topic info <supergroup_id> <topic_id>
    View detailed metadata for a forum topic.
 
-grm topic edit [-e|--emoji <id>] <supergroup_id> <topic_id> ["<new_name>"]
+grm topic edit [-e|--emoji|--icon <id>] [--name "<name>"] <supergroup_id> <topic_id> ["<new_name>"]
    Rename an existing forum topic or change its custom emoji icon.
-
-   -e, --emoji, --icon <id>
-      Custom Telegram emoji icon identifier.
 
 grm topic close <supergroup_id> <topic_id>
    Close a forum topic.
@@ -303,10 +413,13 @@ grm topic unpin <supergroup_id> <topic_id>
 grm topic delete <supergroup_id> <topic_id>
    Delete a forum topic and its history.
 
+grm topic link <supergroup_id> <topic_id>
+   Generate an HTTPS permalink for a forum topic.
+
 Story Management
 ----------------
 
-grm story post [-f|--file <path>|-p|--photo <path>|-v|--video <path>] [-c|--caption <caption>] [--privacy everyone|contacts|close_friends] [--period <time>] [--pinned] [--protect] [-l|--link <url>] [-r|--reaction <emoji>] [-C|--chat <id>]
+grm story post [-f|--file <path>|-p|--photo <path>|-v|--video <path>] [-c|--caption <caption>] [--parse-mode <mode>] [options]
    Publish a new photo or video story with optional link and reaction sticker overlays.
 
    -f, --file <path>
@@ -320,6 +433,9 @@ grm story post [-f|--file <path>|-p|--photo <path>|-v|--video <path>] [-c|--capt
 
    -c, --caption <caption>
       Story caption (supports URLs and Markdown formatting).
+
+   --parse-mode <mode>
+      Caption parser mode: ``markdown`` (default), ``markdownv2``, ``html``, or ``plain``.
 
    --privacy <setting>
       Privacy setting: ``everyone`` (default), ``contacts``, or ``close_friends``.
@@ -342,7 +458,7 @@ grm story post [-f|--file <path>|-p|--photo <path>|-v|--video <path>] [-c|--capt
    -C, --chat <id>
       Target chat or channel ID (default: personal account).
 
-grm story edit -s|--story-id <id> [--photo <path>|--video <path>] [--caption <caption>] [-l|--link <url>] [-r|--reaction <emoji>] [-C|--chat <id>]
+grm story edit -s|--story-id <id> [-p|--photo <path>|-v|--video <path>] [-c|--caption <caption>] [--parse-mode <mode>] [options]
    Edit media content, caption, or interactive stickers of an existing story.
 
    -s, --story-id <id>
@@ -356,6 +472,9 @@ grm story edit -s|--story-id <id> [--photo <path>|--video <path>] [--caption <ca
 
    -c, --caption <caption>
       New story caption.
+
+   --parse-mode <mode>
+      Caption parser mode: ``markdown`` (default), ``markdownv2``, ``html``, or ``plain``.
 
    -l, --link <url>
       Add or update clickable link sticker overlay URL (requires ``-p``/``-v`` media replacement).
@@ -489,13 +608,20 @@ grm status clear [-C|--chat <id>]
    -C, --chat <id>
       Target boosted channel or supergroup chat ID.
 
-File Download Engine
---------------------
+grm status current [-C|--chat <id>]
+   Show currently active custom emoji status badge.
 
-grm file get [-A|--all] [-o|--output <dir|file>] [-t|--topic <id>] [-n|--limit <N>] [--type photo|video|doc|audio|all] <chat_id> [<message_ids...>]
-   Download specific attachment files by message ID, or bulk download all media files when ``-A`` or ``--all`` is specified.
+   -C, --chat <id>
+      Target supergroup or channel ID (default: personal account).
 
-   -A, --all
+File Upload & Download Engine
+-----------------------------
+
+grm file get [-a|-A|--all] [-o|--output <dir|file>] [-t|--topic <id>] [-n|--limit <N>] [--type <kind>] <chat_id> [<msg_ids...>]
+   Download specific attachment files by message ID, or bulk download all media files when ``-a``, ``-A``, or ``--all``
+   is specified (returns exit code ``6`` on partial batch failure).
+
+   -a, -A, --all
       Bulk download all attachment files in chat or topic.
 
    -o, --output <dir|file>
@@ -508,7 +634,15 @@ grm file get [-A|--all] [-o|--output <dir|file>] [-t|--topic <id>] [-n|--limit <
       Maximum messages to scan during bulk download (default: 100).
 
    --type <type>
-      Filter media type: ``photo``, ``video``, ``doc``, ``audio``, or ``all``.
+      Filter media type: ``photo``, ``image``, ``video``, ``doc``, ``document``, ``audio``, ``voice``, ``animation``,
+      ``gif``, ``sticker``, ``video_note``, or ``all``.
+
+grm file info <file_id> | <chat_id> <message_id>
+   Inspect TDLib file metadata and local/remote download state by TDLib ``file_id`` or message coordinates.
+
+grm file upload [-m|--media] [-T|--type <kind>] [-C|--caption "<text>"] [-t|--topic <id>] [options] <chat_id> <file...>
+   Upload up to 10 file(s) or a media album to a chat or topic. Supports ``-r|--reply-to <id>``, ``--parse-mode <mode>``,
+   ``--spoiler``, ``--ttl <sec>``, ``--once``, ``--caption-above``, ``--silent``, and ``--protect``.
 
 Chat Folder Management
 ----------------------
@@ -519,59 +653,25 @@ grm folder ls [-v|--verbose]
    -v, --verbose
       Display detailed folder metadata including full chat ID lists.
 
-grm folder create [-g|--include-groups] [-c|--include-channels] [-b|--include-bots] [-C|--include-contacts] [-N|--include-non-contacts] [--exclude-muted] [--exclude-read] [--exclude-archived] [-i|--include-chats <chat_ids>] [-p|--pinned-chats <chat_ids>] "<title>"
-   Create a new chat folder.
+grm folder create "<title>" [-g|--include-groups] [-c|--include-channels] [-b|--include-bots] [options]
+   Create a new chat folder. Supports ``-C|--include-contacts``, ``-N|--include-non-contacts``, ``--exclude-muted``,
+   ``--exclude-read``, ``--exclude-archived``, ``-i|--include-chats <ids>``, ``-p|--pinned-chats <ids>``,
+   ``-e|--exclude-chats <ids>``, ``--icon <name>``, ``--color|--color-id <-1..6>``, and ``--shareable|--is-shareable``.
 
-   -g, --include-groups
-      Include group and supergroup chats.
+grm folder edit <folder_id> [-t|--title "<name>"] [-a|-r|-P|-U <chat_id>] [options]
+   Edit an existing chat folder configuration. Supports ``--icon <name>``, ``--color|--color-id <-1..6>``,
+   ``--shareable|--is-shareable|--no-shareable``, ``--add-excluded-chat <id>``, ``--remove-excluded-chat <id>``,
+   ``-i|--include-chats <ids>``, ``-p|--pinned-chats <ids>``, ``-e|--exclude-chats <ids>``, and all 8 boolean filter
+   flags (``=true|false`` supported).
 
-   -c, --include-channels
-      Include broadcast channels.
-
-   -b, --include-bots
-      Include bot conversations.
-
-   -C, --include-contacts
-      Include contact conversations.
-
-   -N, --include-non-contacts
-      Include non-contact conversations.
-
-   --exclude-muted
-      Exclude muted chats.
-
-   --exclude-read
-      Exclude read chats.
-
-   --exclude-archived
-      Exclude archived chats.
-
-   -i, --include-chats <chat_ids>
-      Specific chat IDs to include (comma-separated or repeatable).
-
-   -p, --pinned-chats <chat_ids>
-      Specific chat IDs to pin in the folder (comma-separated or repeatable).
-
-grm folder edit [-t|--title "<name>"] [-a|--add-chat <chat_id>] [-r|--remove-chat <chat_id>] [-P|--pin-chat <chat_id>] [-U|--unpin-chat <chat_id>] <folder_id>
-   Edit an existing chat folder configuration.
-
-   -t, --title "<name>"
-      New display title for the folder.
-
-   -a, --add-chat <chat_id>
-      Add chat ID to folder included list (repeatable).
-
-   -r, --remove-chat <chat_id>
-      Remove chat ID from folder included list (repeatable).
-
-   -P, --pin-chat <chat_id>
-      Pin chat ID in folder (repeatable).
-
-   -U, --unpin-chat <chat_id>
-      Unpin chat ID from folder (repeatable).
+grm folder info <folder_id>
+   Display detailed metadata and chat lists for a folder.
 
 grm folder delete <folder_id>
    Delete a chat folder by its numeric identifier.
+
+grm folder invite [ls|create|delete] [--create|--delete <link>] [-N|--name "<label>"] [-c|--chats <csv>] <folder_id>
+   List, create, or delete shareable chat folder invite links (pass ``--link <url>`` or positional link for delete).
 
 Universal Cross-Domain Search
 -----------------------------
@@ -597,20 +697,35 @@ grm search supergroups <query> [-n|--limit <count>] [-o|--offset <count>] [-v|--
 grm search channels <query> [-n|--limit <count>] [-o|--offset <count>] [-v|--verbose]
    Search broadcast channels specifically.
 
-grm search msgs <query> [-c|--chat <chat_id>] [-n|--limit <count>] [-o|--offset <count>] [-v|--verbose]
-   Search message history globally across all chats or scoped to a specific chat.
+grm search msgs <query> [-c|--chat <chat_id>] [--topic <id>] [-t|--type <kind>] [-S|--since <time>] [-U|--until <time>] [options]
+   Search message history globally across all chats or scoped to a specific chat/topic.
 
    -c, --chat <chat_id>
       Restrict message search to target chat ID.
 
+   --topic <id>
+      Restrict search to forum topic thread (requires ``-c|--chat``).
+
+   -t, --type <kind>
+      Filter message content/status kind (e.g. ``all``, ``photo``, ``video``, ``doc``, ``audio``, ``voice``, ``animation``,
+      ``poll``, ``url``, ``mention``, ``pinned``).
+
+   -S, --since <time>, -U, --until <time>
+      Filter messages by date or duration range.
+
+   --chat-list <main|archive>, --chat-type <private|group|channel|community>
+      Scope global message search to chat list or chat type (cannot combine with ``-c``).
+
 grm search users <query> [-n|--limit <count>] [-o|--offset <count>] [-v|--verbose]
    Search contacts, direct messages, and public user profiles.
 
-grm search files <query> [-t|--type <doc|photo|video|audio|all>] [-n|--limit <count>] [-o|--offset <count>] [-v|--verbose]
+grm search files <query> [-t|--type <kind>] [-c|--chat <chat_id>] [--topic <id>] [-S|--since <time>] [-U|--until <time>] [options]
    Search file attachments and media across chats.
 
    -t, --type <type>
-      Filter attachment type: ``doc``, ``photo``, ``video``, ``audio``, or ``all`` (default: ``doc``).
+      Filter attachment type: ``doc``, ``document``, ``photo``, ``image``, ``video``, ``audio``, ``voice``, ``video_note``,
+      ``animation``, ``gif``, or ``all`` (default: ``doc``). Also supports ``--chat-list``, ``--chat-type``, ``-n``, ``-o``,
+      and ``-v``.
 
 Shell Autocompletion
 --------------------
@@ -696,21 +811,55 @@ The following features and specifications have been implemented and verified:
 
 - [x] **Single-Source Command Registry**: Unified ``CommandRegistry`` powering ``--help`` and ``grm completion``.
 - [x] **Introspective Shell Completion**: Native ``grm completion <bash|zsh|fish>`` engine with dynamic loader wrapper script.
+- [x] **Multi-Profile & Config Management**: ``--profile``, ``GRM_PROFILE``, ``grm config``, ``grm auth``, and ``grm doctor``.
 - [x] **GNU Standard Makefile**: Default ``PREFIX ?= /usr/local`` with ``PREFIX_USER ?= $(HOME)/.local`` for non-root ``make install-local`` and ``make install-user``.
-- [x] **File Engine Consolidation**: Unified ``grm file get [-A|--all] <chat_id> [<message_ids...>]`` syntax.
-- [x] **Message Pin & Unpin**: Consolidated ``grm msg pin`` and ``grm msg unpin [-a|--all]``.
-- [x] **Chat Folder Management**: Full CRUD via ``grm folder ls|create|edit|delete``.
+- [x] **File Upload & Download Engine**: ``grm file upload`` (8 media kinds, albums, spoilers, TTL) and ``grm file get [-a|-A|--all] <chat_id> [<message_ids...>]``.
+- [x] **Message Lifecycle & Automation**: ``react``, ``reactions``, ``scheduled``, ``read``, ``draft``, ``link``, ``--stdin``, ``--batch``, ``--dry-run``, and ``--fields``.
+- [x] **Chat Folder Management**: Full CRUD plus ``info`` and ``invite`` via ``grm folder``.
 - [x] **Universal Cross-Domain Search**: Multi-domain search via ``grm search [chats|supergroups|channels|msgs|users|files]``.
-- [x] **Story & Emoji Status Management**: Full lifecycle support via ``grm story`` and ``grm status``.
+- [x] **Story & Emoji Status Management**: Full lifecycle support via ``grm story`` and ``grm status`` (including ``current``).
+
+Exit Status
+===========
+
+0
+   Success (``Ok``).
+
+1
+   General runtime failure (``Error``).
+
+2
+   Invalid CLI arguments or usage syntax error (``Usage``).
+
+3
+   Authentication or session credential error (``Auth``).
+
+4
+   TDLib API error (``TdError``).
+
+5
+   Operation or network timeout (``Timeout``).
+
+6
+   Partial success in batch send or bulk file download (``PartialBatch``).
 
 Environment Variables
 =====================
 
 GRM_FORMAT
-   Set default output format: ``human``, ``markdown``, ``json``, ``jsonl`` (or ``ndjson``), or ``plain``.
+   Set default output format: ``human``, ``markdown``, ``json``, ``jsonl`` (or ``ndjson``), ``plain``, or ``csv``.
 
 GRM_COLOR
    Set default ANSI color mode: ``auto``, ``always``, or ``never``.
+
+GRM_PROFILE
+   Default isolated session profile name (overridden by ``--profile``).
+
+GRM_SENDER_NAME_FORMAT
+   Default sender name format: ``username`` or ``fullname`` (legacy alias: ``GRM_NAME_FORMAT``).
+
+GRM_API_ID, GRM_API_HASH
+   Override Telegram API credentials (fallback aliases: ``TELEGRAM_API_ID``, ``TELEGRAM_API_HASH``).
 
 NO_COLOR
    Disables ANSI color output when present and non-empty.
@@ -775,8 +924,8 @@ Files & Configuration
 ~/.config/grm/config.json
    User configuration file containing API credentials (``api_id``, ``api_hash``) and output format defaults.
 
-~/.local/lib/grm/tdlib_db/
-   Persistent TDLib database directory containing encrypted session state, authorization keys, and cache.
+~/.local/share/grm/profiles/<profile>/
+   Persistent per-profile TDLib database directory containing encrypted session state, authorization keys, and cache.
 
 ~/.local/bin/grm
    User executable installation path per FHS 3.0.
@@ -785,7 +934,13 @@ Files & Configuration
    User manual page installation path.
 
 ~/.local/share/bash-completion/completions/grm
-   User Bash tab autocompletion dynamic wrapper script.
+   User Bash tab autocompletion script.
+
+~/.local/share/zsh/site-functions/_grm
+   User Zsh tab autocompletion script.
+
+~/.local/share/fish/vendor_completions.d/grm.fish
+   User Fish tab autocompletion script.
 
 See Also
 ========

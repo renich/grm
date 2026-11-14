@@ -1,5 +1,5 @@
 Name:           grm
-Version:        0.10.3
+Version:        0.11.0
 Release:        %autorelease
 Summary:        Fast native Telegram CLI client powered by TDLib and C++23
 

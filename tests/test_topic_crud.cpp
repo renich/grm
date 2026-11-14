@@ -35,7 +35,8 @@ void test_edit_topic_payload() {
   std::string payload = grm::payloads::build_edit_topic_payload(
       -1001789902965, 2, "Architecture", true, 538289);
   TEST_ASSERT(payload.contains("editForumTopic"));
-  TEST_ASSERT(payload.contains("\"message_thread_id\": 2"));
+  TEST_ASSERT(payload.contains("\"forum_topic_id\": 2"));
+  TEST_ASSERT(!payload.contains("message_thread_id"));
   TEST_ASSERT(payload.contains("Architecture"));
   TEST_ASSERT(payload.contains("\"edit_icon_custom_emoji\": true"));
   TEST_ASSERT(payload.contains("\"icon_custom_emoji_id\": 538289"));
@@ -46,6 +47,8 @@ void test_toggle_topic_close_payload() {
   std::string payload =
       grm::payloads::build_toggle_topic_close_payload(-1001789902965, 2, true);
   TEST_ASSERT(payload.contains("toggleForumTopicIsClosed"));
+  TEST_ASSERT(payload.contains("\"forum_topic_id\": 2"));
+  TEST_ASSERT(!payload.contains("message_thread_id"));
   TEST_ASSERT(payload.contains("\"is_closed\": true"));
   std::cout << "[PASS] test_toggle_topic_close_payload\n";
 }
@@ -56,6 +59,7 @@ void test_delete_topic_payload() {
   TEST_ASSERT(payload.contains("deleteForumTopic"));
   TEST_ASSERT(payload.contains("-1001789902965"));
   TEST_ASSERT(payload.contains("\"forum_topic_id\": 2"));
+  TEST_ASSERT(!payload.contains("message_thread_id"));
   std::cout << "[PASS] test_delete_topic_payload\n";
 }
 

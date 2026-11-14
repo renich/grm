@@ -10,7 +10,7 @@ metadata:
 
 # Telegram Manager CLI (`grm`) Standards & Reference
 
-`grm` (Group & Telegram Manager CLI) is a high-performance, asynchronous CLI client for Telegram built in C++23 powered directly by Telegram's official **TDLib** (`libtdjson`) engine (TDLib 1.8.67/MTProto Layer 228). It replaces older wrappers (such as `tgcli`) by providing native protocol fidelity, eliminating access hash resolution bugs, supporting native Telegram Markdown formatting, Supergroup forum topics, story lifecycle management, custom emoji statuses, chat folders, and deep cross-domain search.
+`grm` (Group & Telegram Manager CLI) is a high-performance, asynchronous CLI client for Telegram built in C++23 powered directly by Telegram's official **TDLib** (`libtdjson`) engine (TDLib 1.8.70). It replaces older wrappers (such as `tgcli`) by providing native protocol fidelity, eliminating access hash resolution bugs, supporting configurable rich-text formatting, Supergroup forum topics, story lifecycle management, custom emoji statuses, chat folders, multi-profile isolation, and deep cross-domain search.
 
 ---
 
@@ -30,26 +30,41 @@ metadata:
 
 | Path/File | Purpose |
 | :--- | :--- |
-| `~/.config/grm/config.json` | API credentials (`api_id`, `api_hash`) and default settings |
-| `~/.local/lib/grm/tdlib_db/` | Persistent TDLib session database (`db.sqlite`), encryption keys, and cache |
+| `~/.config/grm/config.json` | API credentials (`api_id`, `api_hash`) and default settings (`0600`) |
+| `~/.local/share/grm/profiles/<profile>/` | Per-profile persistent TDLib session database, encryption keys, and cache |
 | `~/.local/bin/grm` | User executable installation path |
 | `~/.local/share/man/man1/grm.1` | User manual page |
-| `~/.local/share/bash-completion/completions/grm` | Dynamic Bash autocompletion wrapper calling `grm completion bash` |
+| `~/.local/share/bash-completion/completions/grm` | Bash autocompletion script |
+| `~/.local/share/zsh/site-functions/_grm` | Zsh autocompletion script |
+| `~/.local/share/fish/vendor_completions.d/grm.fish` | Fish autocompletion script |
 
 ### Environment Variables
 
-- `GRM_FORMAT`: Output format default (`human`, `markdown`, `json`, `jsonl`, `ndjson`, `plain`). Default is `auto`.
+- `GRM_FORMAT`: Output format default (`human`, `markdown`, `json`, `jsonl`, `ndjson`, `plain`, `csv`). Default is `auto`.
 - `GRM_COLOR`: ANSI color mode (`auto`, `always`, `never`).
+- `GRM_PROFILE`: Default isolated session profile name (overridden by `--profile`).
+- `GRM_SENDER_NAME_FORMAT`: Sender display format (`username` or `fullname`; legacy alias `GRM_NAME_FORMAT`).
+- `GRM_API_ID` / `GRM_API_HASH`: Override Telegram API credentials (fallback aliases: `TELEGRAM_API_ID`, `TELEGRAM_API_HASH`).
 - `NO_COLOR`: When set and non-empty, suppresses all ANSI color escapes.
 
 ---
 
 ## 3. Core Automation & AI Agent Rules
 
-1. **JSON-First Output (`-F json`)**:
-   For programmatic parsing, data extraction, or piped scripts, **always** pass `-F json` (or `-F json -p` for pretty-printed JSON). The returned envelope follows `{ "status": "success", "count": N, "data": [...] }` or JSON arrays for clean `jq` ingestion.
-2. **Machine-Readable CLI Self-Introspection**:
-   `grm` can dynamically emit JSON schemas for all commands and subcommands:
+1. **JSON-First Output (`-F json` / `-F jsonl`) & `--fields`**:
+   For programmatic parsing, data extraction, or piped scripts, pass `-F json` (or `-F json -p` for pretty-printed JSON, `-F jsonl` for streaming NDJSON, or `-F csv` for tabular exports). Use `--fields <csv>` to project specific JSON/table fields.
+2. **Dry-Run Previews (`--dry-run`)**:
+   Pass `--dry-run` before mutating commands (`msg send`, `msg forward`, `msg edit`, `file upload`, `chat create`, etc.) to validate arguments and preview planned TDLib actions without executing state changes.
+3. **Deterministic Exit Codes (`0`..`6`)**:
+   - `0` (`Ok`): Success.
+   - `1` (`Error`): General failure.
+   - `2` (`Usage`): Invalid CLI arguments or syntax.
+   - `3` (`Auth`): Authentication/credential failure.
+   - `4` (`TdError`): TDLib API failure.
+   - `5` (`Timeout`): Operation/network timeout.
+   - `6` (`PartialBatch`): Partial success in `msg send --batch` or multi-file `file get`.
+4. **Machine-Readable CLI Self-Introspection**:
+   `grm` dynamically emits JSON schemas for all commands and subcommands:
    ```bash
    # Emits schema of all available commands and global options in JSON
    grm --help=all -F json -p
@@ -57,13 +72,13 @@ metadata:
    # Emits schema and options for a specific subcommand
    grm msg send --help -F json -p
    ```
-3. **Chat & Entity ID Formats**:
+5. **Chat & Entity ID Formats**:
    - Supergroups and Channels always carry negative 64-bit IDs, usually prefixed with `-100` (e.g. `-1002312480906`). **Always preserve the leading minus sign**.
    - Basic groups carry negative IDs without the `-100` prefix (e.g. `-456789012`).
    - Private user chats carry positive integers (e.g. `123456789`).
-4. **Rich Text & Markdown Parsing**:
-   Text passed to `grm msg send`, `grm msg edit`, and story captions supports native Telegram Markdown formatting (`**bold**`, `__italic__`, `~~strikethrough~~`, `||spoiler||`, `[link](https://...)`, ```code```, ```` ```language\npre\n``` ````). Markdown formatting is parsed using TDLib's native human-friendly parser, tolerating unescaped punctuation without errors and falling back cleanly to plain text if needed.
-5. **Reporting on Rénich's Behalf (Communication Directives)**:
+6. **Rich Text & Parse Modes**:
+   Text passed to `grm msg send`, `grm msg edit`, `grm msg draft`, `grm file upload`, and story captions defaults to native Telegram Markdown (`**bold**`, `__italic__`, `~~strikethrough~~`, `||spoiler||`, `[link](https://...)`, ``code``). Override via `--parse-mode <markdown|markdownv2|html|plain>`.
+7. **Reporting on Rénich's Behalf (Communication Directives)**:
    When sending messages, broadcasting updates, or posting to channels/groups (such as `NorTK`, `EVALinux`, etc.) on Rénich's behalf:
    - **Identity Statement**: Explicitly declare reporting on behalf of Rénich (e.g. *"De parte de Rénich..."*).
    - **Mexican Spanish Tone**: Use a friendly, natural Mexican Spanish tone (e.g. *"¡Qué tal, equipo!"*, *"Les comparto los avances..."*, *"Saludos"*).
@@ -86,9 +101,12 @@ grm [GLOBAL_OPTIONS] <COMMAND> [<SUBCOMMAND>] [OPTIONS] [ARGS]
 - `-d, --debug`: Enable debug tracing and JSON payload logging.
 - `-q, --quiet`: Suppress non-error informational messages.
 - `-c, --config <file>`: Override configuration file path.
+- `--profile <name>`: Select isolated session profile (overrides `GRM_PROFILE` and config default).
+- `--dry-run`: Validate and preview planned mutations without executing TDLib mutating calls.
 - `-T, --test-dc`: Connect to Telegram Test Data Center environment.
-- `-F, --format <fmt>`: Output format (`human`, `markdown`, `json`, `jsonl`, `ndjson`, `plain`).
+- `-F, --format <fmt>`: Output format (`human`, `markdown`, `json`, `jsonl`, `ndjson`, `plain`, `csv`).
 - `-p, -P, --pretty`: Pretty-print JSON output when combined with `-F json`.
+- `--fields <csv>`: Comma-separated field projection for structured output.
 - `-N, --name-format <fmt>`: Sender name format (`username` [default] or `fullname`).
 - `-u, --username` or `--full-name`: Shortcuts for sender name format.
 - `--color <mode>`: Control ANSI colors (`auto`, `always`, `never` or `--no-color`).
@@ -97,20 +115,25 @@ grm [GLOBAL_OPTIONS] <COMMAND> [<SUBCOMMAND>] [OPTIONS] [ARGS]
 
 ## 5. Subcommand Reference & Usage Workflows
 
-### 5.1 Authentication (`login`, `logout`)
+### 5.1 Authentication, Config & Diagnostics
 
 ```bash
-# Interactive login (prompts for phone number, login code, and 2FA password)
+# Initialize config.json (0600) and run environment/TDLib diagnostics
+grm config init --api-id 123456 --api-hash "<hash>" --profile default
+grm config path
+grm config get
+grm config set format json
+grm doctor
+
+# Interactive or non-interactive login (with optional --profile isolation)
 grm login
-
-# Non-interactive terminal login with phone and pre-received code
-grm login --phone +523312345678 --code 12345
-
-# QR code login (launches an HTML QR page via xdg-open)
+grm --profile ops auth login --phone +523312345678 --code 12345 --password-file ~/.secret/tg2fa
 grm login --qr
+echo "my2fa" | grm login --phone +523312345678 --password-stdin
 
-# Terminate TDLib session and purge local authorization state
-grm logout
+# Inspect active authenticated user and terminate session
+grm auth whoami
+grm auth logout
 ```
 
 ---
@@ -120,111 +143,78 @@ grm logout
 Manage conversations, groups, supergroups, and channels.
 
 ```bash
-# List active chats (table format)
+# List active or archived chats (table or JSON, with date/unread/sort filters)
 grm chat ls
-
-# List chats formatted as JSON with limit
-grm chat ls --limit 20 -F json
-
-# Filter chats by title or regex pattern
-grm chat ls --filter "EVALinux"
-
-# Filter chats active since duration
-grm chat ls --since "2 days ago"
-
-# Restrict chat listing to a specific folder filter ID
+grm chat ls --limit 20 --unread --until "1h" --sort desc -F json
+grm chat ls --filter "EVALinux" --since "2 days ago"
 grm chat ls --folder 11
+grm chat ls --archived
 
 # Inspect detailed chat metadata (member counts, permissions, photo)
 grm chat info -1002312480906 -F json
 
-# Create a new private basic group/supergroup
-grm chat create group --private "Internal Ops"
+# Create private or public group/supergroup/forum/channel
+grm chat create group --private --forum -d "Ops coordination" "Internal Ops"
+grm chat create channel --public "nortk_news" "News Wire"
 
-# Create a new broadcast channel
-grm chat create channel --private "News Wire"
-
-# Update chat title or description
+# Update chat title, description, pin, archive, mute, unread, leave, or delete
 grm chat set-title -1002312480906 "NorTK Operations"
 grm chat set-desc -1002312480906 "Infrastructure, deployment, and monitoring coordination"
-
-# Pin/unpin chat at top of dialogs list
 grm chat pin -1002312480906
 grm chat unpin -1002312480906
-
-# Delete chat history or leave group/channel (alias: rm)
-grm chat delete -1002312480906
+grm chat archive -1002312480906
+grm chat unarchive -1002312480906
+grm chat mute --for 8h -1002312480906
+grm chat unmute -1002312480906
+grm chat unread -1002312480906
+grm chat unread --clear -1002312480906
+grm chat leave -1002312480906
+grm chat delete --revoke -1002312480906
 ```
 
 ---
 
 ### 5.3 Message Lifecycle (`msg`)
 
-Inspect, send, forward, edit, search, export, pin, and delete messages.
+Inspect, send, forward, edit, react, schedule, search, export, pin, draft, link, and delete messages.
 
 ```bash
-# List latest messages from a chat (oldest first at top, newest at bottom)
+# List messages with topic, date range, media/unread filters, and sorting
 grm msg ls -1002312480906
+grm msg ls -t 2 -n 50 --has-media --unread --since "1 day ago" --until "1h" -1002312480906
+grm msg ls -f "@renichbon" --sort desc -r -n 10 -1002312480906
 
-# List messages from a specific supergroup forum topic
-grm msg ls -t 2 -n 50 -1002312480906
-
-# Filter messages by sender handle or display name
-grm msg ls -f "@renichbon" -1002312480906
-
-# Filter messages active since natural duration or date
-grm msg ls --since "1 day ago" -1002312480906
-
-# Reverse chronological order (newest first)
-grm msg ls -r -n 10 -1002312480906
-
-# Send a plain or native Telegram Markdown text message
+# Send text, stdin, parse modes, scheduled, silent/protected, attachments, or albums
 grm msg send -1002312480906 "Deploy completed **successfully** to production!"
+echo "<b>HTML</b> body" | grm msg send --parse-mode html --stdin -1002312480906
+grm msg send --schedule "2h" --silent --protect -t 2 -r 3801088000 -1002312480906 "Scheduled update"
+grm msg send -a /var/log/app.log -C "Failure logs" -1002312480906
+grm msg send -a /tmp/chart.png -m -T photo --spoiler --ttl 30 --caption-above -C "Metrics" -1002312480906
+grm msg send --batch < batch_messages.jsonl
 
-# Send message to a specific forum topic thread
-grm msg send -t 2 -1002312480906 "Daily check-in for ops topic."
+# Forward messages (copy, remove caption, silent, scheduled)
+grm msg forward --from -1002312480906 --to -1002549279967 --silent --schedule "30m" 3801088000 3801088005
+grm msg forward -c --remove-caption -t 2 -1002312480906 -1002549279967 3801088000
 
-# Reply inline to an existing message ID
-grm msg send -r 3801088000 -1002312480906 "Acknowledged. Investigating now."
-
-# Send uncompressed document attachment with custom caption
-grm msg send -a /var/log/app.log -C "System failure log extract" -1002312480906
-
-# Send inline visual media (photo/video with compressed preview)
-grm msg send -a /tmp/chart.png -m -C "Weekly traffic metrics" -1002312480906
-
-# Forward message(s) to another chat or forum topic
-grm msg forward --from -1002312480906 --to -1002549279967 3801088000 3801088005
-
-# Forward as a copy without original forward header attribution
-grm msg forward -c -1002312480906 -1002549279967 3801088000
-
-# Forward messages into a specific destination forum topic thread
-grm msg forward -t 2 -1002312480906 -1002549279967 3801088000
-
-# Forward media and strip existing caption
-grm msg forward --remove-caption -1002312480906 -1002549279967 3801088000
-
-# Inspect message details
+# Inspect, edit text/media/schedule, react, read, draft, link, search, export
 grm msg info -1002312480906 3801088000 -F json
-
-# Edit content of a previously sent message (alias: update)
-grm msg edit -1002312480906 3801088000 "Updated deployment instructions: all nodes green."
-
-# Search messages in a chat by substring or regex
+grm msg edit --parse-mode markdown -1002312480906 3801088000 "Updated deployment instructions."
+grm msg edit --media /tmp/new.png -C "Updated diagram" --spoiler -1002312480906 3801088000
+grm msg edit --schedule now -1002312480906 3801088001
+grm msg react --big -1002312480906 3801088000 "👍"
+grm msg react --custom-emoji 5368560552786271734 -1002312480906 3801088000
+grm msg reactions -n 20 -1002312480906 3801088000
+grm msg scheduled -1002312480906
+grm msg read -1002312480906 3801088000 3801088005
+grm msg draft -t 2 -r 3801088000 -1002312480906 "Draft note"
+grm msg draft -t 2 --clear -1002312480906
+grm msg link --thread -1002312480906 3801088000
 grm msg search -q "outage" -n 10 -1002312480906
+grm msg export -f jsonl -o /tmp/history.jsonl -n 500 -1002312480906
 
-# Export chat or topic message history to JSON or CSV
-grm msg export -f json -o /tmp/history.json -n 500 -1002312480906
-
-# Pin/unpin message
-grm msg pin -1002312480906 3801088000
-grm msg unpin -1002312480906 3801088000
-
-# Unpin all messages in a chat
+# Pin/unpin and delete messages
+grm msg pin --silent --only-for-self -1002312480906 3801088000
 grm msg unpin --all -1002312480906
-
-# Delete message (alias: rm; optional: --for-everyone)
 grm msg delete --for-everyone -1002312480906 3801088000
 ```
 
@@ -235,44 +225,39 @@ grm msg delete --for-everyone -1002312480906 3801088000
 Full lifecycle management for forum supergroups and thread channels.
 
 ```bash
-# List forum topics in a supergroup
-grm topic ls -1003950065700
+# List forum topics with date/unread/sort filters
+grm topic ls --unread --sort desc -1003950065700
 
-# Create a new forum topic with custom emoji icon
+# Create, inspect, edit, link, close/reopen, pin/unpin, and delete topics
 grm topic create -e 5368560552786271734 --icon-color 0x6FB9F0 -1003950065700 "Site Reliability"
-
-# Inspect forum topic metadata
 grm topic info -1003950065700 2 -F json
-
-# Edit forum topic name or icon (alias: update)
-grm topic edit -e 5368560552786271734 -1003950065700 2 "SRE & Incident Management"
-
-# Close or reopen topic
+grm topic edit -e 5368560552786271734 --name "SRE & Incident Management" -1003950065700 2
+grm topic link -1003950065700 2
 grm topic close -1003950065700 2
 grm topic reopen -1003950065700 2
-
-# Pin or unpin topic
 grm topic pin -1003950065700 2
 grm topic unpin -1003950065700 2
-
-# Delete topic and all thread messages
 grm topic delete -1003950065700 2
 ```
 
 ---
 
-### 5.5 File & Media Download Engine (`file`)
+### 5.5 File & Media Upload/Download Engine (`file`)
 
-Download attachments directly from chat history or bulk download media by type.
+Inspect, upload, and download attachments or bulk media by type.
 
 ```bash
-# Download specific attachments by message ID (use -A|--all to bulk download)
+# Inspect file metadata by TDLib file_id or by <chat_id> <message_id>
+grm file info 4821 -F json
+grm file info -1002312480906 3801088000 -F json
+
+# Upload up to 10 file(s) or an album with presentation flags
+grm file upload -m -T photo --spoiler --ttl 60 -t 2 -C "Preview" -1003950065700 shot.png
+grm file upload -r 3801088000 --parse-mode markdown --silent -1002312480906 report.pdf notes.txt
+
+# Download specific attachments or bulk download by type
 grm file get -o ~/Downloads -1002312480906 3801088000 3801088005
-
-# Bulk download all documents from a chat or topic
 grm file get --all --type doc -o ~/Downloads/docs -1002312480906
-
-# Bulk download photos from a specific forum topic
 grm file get -A -t 2 --type photo -o ~/Downloads/photos -1003950065700
 ```
 
@@ -280,17 +265,23 @@ grm file get -A -t 2 --type photo -o ~/Downloads/photos -1003950065700
 
 ### 5.6 Chat Folders & Filters (`folder`)
 
-Manage Telegram folders and classification filters.
+Manage Telegram folders, icons, color tags, filters, and shareable invite links.
 
 ```bash
-# List configured folders with their included/excluded rules
+# List and inspect configured folders
 grm folder ls -v -F json
+grm folder info 4 -F json
 
-# Create a new folder filtering groups and contacts
-grm folder create "Infra Ops" --include-groups --include-contacts -i -1002312480906,-1002549279967
+# Create a new folder with icon, color (-1..6), shareable toggle, and include/exclude rules
+grm folder create "Infra Ops" --include-groups --include-contacts --icon Custom --color 2 --shareable -i -1002312480906,-1002549279967
 
-# Edit an existing folder (add/remove chats, pin chats)
-grm folder edit 4 --title "Personal & Close" --add-chat -1002289735000 --pin-chat -1002289735000
+# Edit an existing folder (title, icon, color, filters, included/pinned/excluded chats)
+grm folder edit 4 --title "Personal & Close" --add-chat -1002289735000 --pin-chat -1002289735000 --exclude-muted=true
+
+# Manage shareable folder invite links
+grm folder invite ls 4
+grm folder invite create --name "Ops Team" --chats -1002312480906,-1002549279967 4
+grm folder invite delete 4 "https://t.me/addlist/..."
 
 # Delete a folder
 grm folder delete 4
@@ -303,24 +294,19 @@ grm folder delete 4
 Unified server-side and local search across all Telegram domains.
 
 ```bash
-# Search public and private chats
+# Search chats, supergroups, channels, and users
 grm search chats "devops" -n 10 -F json
-
-# Search supergroups specifically
 grm search supergroups "linux" -n 15
-
-# Search broadcast channels
 grm search channels "security" -n 10
-
-# Search messages globally or scoped to a chat
-grm search msgs "CVE-2026" -n 20
-grm search msgs "backup failed" -c -1002312480906 -n 10
-
-# Search users/contacts by username, phone, or name
 grm search users "renich" -n 5
 
-# Search attachments/files across chats by type (doc, photo, video, audio, all)
+# Search messages globally (with chat-list/chat-type) or scoped to chat/topic/kind/date
+grm search msgs "CVE-2026" --chat-list main --chat-type group -t url --since "7 days ago" -n 20
+grm search msgs "backup failed" -c -1002312480906 --topic 2 -t pinned -n 10
+
+# Search attachments/files across chats or scoped to chat/topic
 grm search files "report" --type doc -n 10
+grm search files "demo" -c -1002312480906 --type video --since "30 days ago" -n 10
 ```
 
 ---
@@ -330,38 +316,20 @@ grm search files "report" --type doc -n 10
 Publish, edit, inspect, and manage 24-hour Stories.
 
 ```bash
-# Post a photo story with caption, link sticker, and pinned to profile page
-grm story post --photo /path/to/banner.png --caption "New post live: https://blog.woralelandia.com" --link "https://blog.woralelandia.com" --pinned --period 24h
-
-# Post a video story with interactive suggested reaction button
+# Post a photo or video story (supports --parse-mode markdown|markdownv2|html|plain)
+grm story post --photo /path/to/banner.png --caption "New post live: https://blog.woralelandia.com" --parse-mode markdown --link "https://blog.woralelandia.com" --pinned --period 24h
 grm story post --video /path/to/clip.mp4 --caption "Quick recap 🔥" --reaction "🔥" --privacy everyone
 
-# List active, profile-pinned, and archived stories
+# List, inspect, view interactions, edit, pin/unpin, react, privacy, stealth, delete
 grm story ls --all -F json
-
-# Inspect story views, forwards, and metadata
 grm story info --story-id 42 -F json
-
-# List story viewers and reactions (alias: interactions)
 grm story viewers --story-id 42 --limit 50
-
-# Edit story media and/or caption (interactive overlays require -p or -v media replacement)
-grm story edit --story-id 42 --caption "Updated caption text"
-
-# Pin/unpin story to profile page "Posts" tab
+grm story edit --story-id 42 --caption "Updated caption text" --parse-mode html
 grm story pin --story-id 42
 grm story unpin --story-id 42
-
-# React to someone else's story
 grm story react --story-id 42 --emoji "👍"
-
-# Update story privacy scope (everyone, contacts, close_friends)
 grm story privacy --story-id 42 --privacy contacts
-
-# Activate stealth mode for 25 minutes (Telegram Premium)
 grm story stealth
-
-# Delete story
 grm story delete --story-id 42
 ```
 
@@ -369,7 +337,7 @@ grm story delete --story-id 42
 
 ### 5.9 Custom Emoji Statuses (`status`)
 
-Search, set, and clear 3D/animated custom emoji status badges.
+Search, set, inspect, and clear 3D/animated custom emoji status badges.
 
 ```bash
 # Search emojis across installed packs
@@ -377,13 +345,11 @@ grm status ls 💻
 grm status ls --packs
 grm status ls --recent
 
-# Set an emoji status badge for 8 hours
+# Inspect active status, set badge for 8h (personal or boosted chat), and clear
+grm status current -F json
+grm status current -C -1002312480906
 grm status set --emoji 5431376038628171216 --duration 8h
-
-# Set status for a boosted channel/supergroup
 grm status set --emoji 5431376038628171216 -C -1002312480906
-
-# Clear custom status
 grm status clear
 ```
 

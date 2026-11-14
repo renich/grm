@@ -30,7 +30,7 @@ The system must provide complete CRUD lifecycle management for Telegram Supergro
 
 3. **Update/Edit/Toggle Forum Topics**:
 
-   - ``grm topic edit [-e|--emoji|--icon <id>] [--icon-color <color>] [--name "<new_name>"] <supergroup_id> <topic_id> ["<new_name>"]``:
+   - ``grm topic edit [-e|--emoji|--icon <id>] [--name "<new_name>"] <supergroup_id> <topic_id> ["<new_name>"]``:
      Rename or change custom emoji icon for an existing topic via ``editForumTopic`` (note: TDLib ``1.8.70``
      ``editForumTopic`` does not accept an icon color field; passing ``--icon-color`` on ``edit`` reports an explicit
      unsupported/validation error).

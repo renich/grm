@@ -205,22 +205,22 @@ std::string build_edit_topic_payload(int64_t chat_id, int64_t topic_id,
                                      std::string_view name, bool edit_icon,
                                      int64_t icon_emoji_id) {
   return std::format(
-      R"({{"@type": "editForumTopic", "chat_id": {}, "message_thread_id": {}, "forum_topic_id": {}, "name": "{}", "edit_icon_custom_emoji": {}, "icon_custom_emoji_id": {}}})",
-      chat_id, topic_id, topic_id, escape_json_string(name),
-      edit_icon ? "true" : "false", icon_emoji_id);
+      R"({{"@type": "editForumTopic", "chat_id": {}, "forum_topic_id": {}, "name": "{}", "edit_icon_custom_emoji": {}, "icon_custom_emoji_id": {}}})",
+      chat_id, topic_id, escape_json_string(name), edit_icon ? "true" : "false",
+      icon_emoji_id);
 }
 
 std::string build_toggle_topic_close_payload(int64_t chat_id, int64_t topic_id,
                                              bool is_closed) {
   return std::format(
-      R"({{"@type": "toggleForumTopicIsClosed", "chat_id": {}, "message_thread_id": {}, "forum_topic_id": {}, "is_closed": {}}})",
-      chat_id, topic_id, topic_id, is_closed ? "true" : "false");
+      R"({{"@type": "toggleForumTopicIsClosed", "chat_id": {}, "forum_topic_id": {}, "is_closed": {}}})",
+      chat_id, topic_id, is_closed ? "true" : "false");
 }
 
 std::string build_delete_topic_payload(int64_t chat_id, int64_t topic_id) {
   return std::format(
-      R"({{"@type": "deleteForumTopic", "chat_id": {}, "message_thread_id": {}, "forum_topic_id": {}}})",
-      chat_id, topic_id, topic_id);
+      R"({{"@type": "deleteForumTopic", "chat_id": {}, "forum_topic_id": {}}})",
+      chat_id, topic_id);
 }
 
 std::string build_get_forum_topic_link_payload(int64_t chat_id,

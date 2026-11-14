@@ -29,8 +29,9 @@ The system must support inspecting and downloading attachments from chats and fo
 
 1. **Attachment Metadata Inspection**:
 
-   - ``grm file info <chat_id> <message_id>``: Inspect attachment file metadata (``file_id``, remote ID, size, MIME type, local
-     download status/path) via ``getMessage`` and ``getFile``, respecting ``-F|--format``.
+   - ``grm file info <file_id> | <chat_id> <message_id>``: Inspect attachment file metadata (``file_id``, remote ID, size, MIME
+     type, local download status/path) directly by TDLib ``file_id`` via ``getFile`` or by message reference via ``getMessage``
+     and ``getFile``, respecting ``-F|--format``.
 
 2. **Single/Selective File Download**:
 
@@ -39,5 +40,5 @@ The system must support inspecting and downloading attachments from chats and fo
 
 3. **Bulk/Directory File Download**:
 
-   - ``grm file download-all [-o|--output <dir>] [-t|--topic <id>] [-n|--limit <N>] [--type photo|video|doc|audio|voice|animation|sticker|video_note|all] <chat_id>``:
-     Batch download attachments from a chat or forum topic matching file type filters.
+   - ``grm file get -a|-A|--all [-o|--output <dir>] [-t|--topic <id>] [-n|--limit <N>] [--type photo|image|video|doc|document|audio|voice|animation|gif|sticker|video_note|all] <chat_id>``
+     (alias: ``grm file download-all``): Batch download attachments from a chat or forum topic matching file type filters.

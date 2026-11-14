@@ -63,6 +63,11 @@ _grm() {
                 ;;
               login)
                 _arguments -s \
+                  '(-p --phone)'{-p,--phone}'[International phone number (e.g. +523330000000)]:value:' \
+                  '(-k --code)'{-k,--code}'[Authentication code received via Telegram or SMS]:value:' \
+                  '(-q --qr)'{-q,--qr}'[Authenticate via QR code (opens HTML QR code page in browser via xdg-open)]' \
+                  '--password-file[Read 2FA cloud password from file]:file:_files' \
+                  '--password-stdin[Read 2FA cloud password from stdin]' \
                   '(-h --help)'{-h,--help}'[Show login help message]'
                 ;;
               logout)
@@ -128,16 +133,22 @@ _grm() {
                 _arguments -s \
                   '(-n --limit)'{-n,--limit}'[Maximum number of chats to display (default: 100)]:value:' \
                   '(-S --since)'{-S,--since}'[Filter chats active since duration (e.g. '\''1 day ago'\'')]:value:' \
-                  '(-f --filter)'{-f,--filter}'[Filter chats by title or ID pattern filter]:value:' \
-                  '(-F --folder)'{-F,--folder}'[Filter chat listing to specific chat folder ID]:value:' \
                   '(-U --until)'{-U,--until}'[Filter chats active at or before timestamp/duration]:value:' \
+                  '(-f --filter)'{-f,--filter}'[Filter chats by title or ID pattern]:value:' \
+                  '--sender[Filter chats by sender/title pattern (alias for --filter)]:value:' \
+                  '(-F --folder)'{-F,--folder}'[Filter chat listing to specific chat folder ID]:value:' \
+                  '--archived[List chats from the Archive chat list]' \
                   '--unread[Only show chats with unread messages]' \
                   '--sort[Sort order (asc or desc)]:value:(asc desc)' \
+                  '(-r --reverse)'{-r,--reverse}'[Reverse chat display order]' \
                   '(-h --help)'{-h,--help}'[Show list help message]'
                 ;;
               create)
                 _arguments -s \
                   '--private[Create as a private chat/channel]' \
+                  '--public[Create as a public supergroup/channel with username]:value:' \
+                  '--forum[Enable forum topics on created supergroup]' \
+                  '(-d --description)'{-d,--description}'[Initial group or channel description]:value:' \
                   '(-h --help)'{-h,--help}'[Show create help message]'
                 ;;
               info)
@@ -162,6 +173,7 @@ _grm() {
                 ;;
               delete)
                 _arguments -s \
+                  '--revoke[Delete chat history for all participants]' \
                   '(-h --help)'{-h,--help}'[Show delete help message]'
                 ;;
               leave)
@@ -179,6 +191,7 @@ _grm() {
               mute)
                 _arguments -s \
                   '--for[Mute duration (e.g. 1h, 8h, 7d; default forever)]:value:' \
+                  '--duration[Mute duration (alias for --for)]:value:' \
                   '(-h --help)'{-h,--help}'[Show mute help message]'
                 ;;
               unmute)
@@ -188,6 +201,8 @@ _grm() {
               unread)
                 _arguments -s \
                   '--clear[Mark chat as read instead of unread]' \
+                  '--read[Mark chat as read (alias for --clear)]' \
+                  '--unread[Explicitly mark chat as unread]' \
                   '(-h --help)'{-h,--help}'[Show unread help message]'
                 ;;
             esac
@@ -205,16 +220,20 @@ _grm() {
                   '(-S --since)'{-S,--since}'[Filter messages since duration or ISO date]:value:' \
                   '(-U --until)'{-U,--until}'[Filter messages at or before duration or ISO date]:value:' \
                   '(-f --filter)'{-f,--filter}'[Filter messages by regex pattern filter]:value:' \
+                  '--sender[Filter messages by sender/pattern (alias for --filter)]:value:' \
                   '--has-media[Only show messages with attachments or media]' \
+                  '--unread[Only show unread messages]' \
                   '(-r --reverse)'{-r,--reverse}'[Display messages in reverse chronological order]' \
                   '--sort[Sort order (asc or desc)]:value:(asc desc)' \
                   '(-h --help)'{-h,--help}'[Show message list help message]'
                 ;;
               send)
                 _arguments -s \
-                  '(-a --attach)'{-a,--attach}'[Attach file or document path to message]:file:_files' \
+                  '(-a -A --attach)'{-a,-A,--attach}'[Attach file or document path to message]:file:_files' \
+                  '--attachment[Attach file or document path (alias for --attach)]:file:_files' \
                   '(-m --media)'{-m,--media}'[Send attachment as inline visual media]' \
-                  '--type[Explicit media kind (auto, photo, video, audio, voice, video_note, animation, sticker, document)]:value:(auto photo video audio voice video_note animation sticker document)' \
+                  '(-T --type)'{-T,--type}'[Explicit media kind (auto, photo, video, audio, voice, video_note, animation, sticker, document)]:value:(auto photo video audio voice video_note animation sticker document)' \
+                  '--media-type[Explicit media kind (alias for --type)]:value:(auto photo video audio voice video_note animation sticker document)' \
                   '(-C --caption)'{-C,--caption}'[Set caption for file attachment]:value:' \
                   '--parse-mode[Text parser mode (markdown, markdownv2, html, plain)]:value:(markdown markdownv2 html plain)' \
                   '--stdin[Read message body from stdin]' \
@@ -237,6 +256,8 @@ _grm() {
                   '(-t --topic)'{-t,--topic}'[Target forum topic thread ID in destination chat]:value:' \
                   '(-c --copy)'{-c,--copy}'[Copy message content without reference to original sender]' \
                   '--remove-caption[Remove media caption when copying message]' \
+                  '--silent[Forward silently without notification sound]' \
+                  '--schedule[Schedule forward time (ISO, duration, or when-online)]:value:' \
                   '(-h --help)'{-h,--help}'[Show forward help message]'
                 ;;
               info)
@@ -245,6 +266,17 @@ _grm() {
                 ;;
               edit)
                 _arguments -s \
+                  '(-C --caption)'{-C,--caption}'[Set or replace media caption text]:value:' \
+                  '--media[Replace attached media file]:file:_files' \
+                  '(-T --type)'{-T,--type}'[Explicit media kind (auto, photo, video, audio, animation, document)]:value:(auto photo video audio animation document)' \
+                  '--media-type[Explicit media kind (alias for --type)]:value:(auto photo video audio animation document)' \
+                  '--parse-mode[Text parser mode (markdown, markdownv2, html, plain)]:value:(markdown markdownv2 html plain)' \
+                  '--schedule[Reschedule message (ISO, duration, when-online, or now)]:value:' \
+                  '--caption-above[Render caption above media]' \
+                  '--spoiler[Mark replacement photo/video as spoiler]' \
+                  '--ttl[Self-destruct timer in seconds]:value:' \
+                  '--once[View-once media]' \
+                  '--stdin[Read new text or caption from stdin]' \
                   '(-h --help)'{-h,--help}'[Show edit help message]'
                 ;;
               search)
@@ -267,6 +299,9 @@ _grm() {
                 ;;
               pin)
                 _arguments -s \
+                  '--silent[Pin without sending notification]' \
+                  '--only-for-self[Pin message only for current user in private chats]' \
+                  '--self[Pin message only for current user (alias for --only-for-self)]' \
                   '(-h --help)'{-h,--help}'[Show pin help message]'
                 ;;
               unpin)
@@ -283,12 +318,14 @@ _grm() {
                 _arguments -s \
                   '--remove[Remove reaction instead of adding]' \
                   '--big[Send big reaction animation]' \
+                  '--custom-emoji[Custom emoji ID for premium/custom emoji reaction]:value:' \
                   '(-h --help)'{-h,--help}'[Show react help message]'
                 ;;
               reactions)
                 _arguments -s \
                   '(-n --limit)'{-n,--limit}'[Maximum reactions to fetch]:value:' \
                   '--emoji[Filter by emoji]:value:' \
+                  '--offset[Pagination offset token for additional reactions]:value:' \
                   '(-h --help)'{-h,--help}'[Show reactions help message]'
                 ;;
               scheduled)
@@ -302,12 +339,16 @@ _grm() {
               draft)
                 _arguments -s \
                   '(-t --topic)'{-t,--topic}'[Target forum topic ID]:value:' \
+                  '(-r --reply-to)'{-r,--reply-to}'[Reply to specific message ID in draft]:value:' \
+                  '--parse-mode[Text parser mode (markdown, markdownv2, html, plain)]:value:(markdown markdownv2 html plain)' \
+                  '--stdin[Read draft message text from stdin]' \
                   '--clear[Clear existing draft]' \
                   '(-h --help)'{-h,--help}'[Show draft help message]'
                 ;;
               link)
                 _arguments -s \
                   '--thread[Link inside message thread]' \
+                  '(-t --topic)'{-t,--topic}'[Target forum topic thread ID (implies thread link)]:value:' \
                   '--album[Link full media album]' \
                   '(-h --help)'{-h,--help}'[Show link help message]'
                 ;;
@@ -323,12 +364,17 @@ _grm() {
                 _arguments -s \
                   '(-n --limit)'{-n,--limit}'[Maximum topics to display (default: 100)]:value:' \
                   '(-S --since)'{-S,--since}'[Filter topics active since duration or date]:value:' \
+                  '(-U --until)'{-U,--until}'[Filter topics active at or before duration or date]:value:' \
                   '(-f --filter)'{-f,--filter}'[Filter topics by title pattern or regex]:value:' \
+                  '--unread[Only show topics with unread messages]' \
+                  '--sort[Sort order (asc or desc)]:value:(asc desc)' \
+                  '(-r --reverse)'{-r,--reverse}'[Reverse topic display order]' \
                   '(-h --help)'{-h,--help}'[Show topic list help message]'
                 ;;
               create)
                 _arguments -s \
                   '(-e --emoji)'{-e,--emoji}'[Custom Telegram emoji icon ID]:value:' \
+                  '--icon[Custom Telegram emoji icon ID (alias for --emoji)]:value:' \
                   '--icon-color[RGB icon color (e.g. 0x6FB9F0)]:value:' \
                   '(-h --help)'{-h,--help}'[Show create topic help message]'
                 ;;
@@ -339,6 +385,8 @@ _grm() {
               edit)
                 _arguments -s \
                   '(-e --emoji)'{-e,--emoji}'[Custom Telegram emoji icon ID]:value:' \
+                  '--icon[Custom Telegram emoji icon ID (alias for --emoji)]:value:' \
+                  '--name[New forum topic title (or pass as trailing argument)]:value:' \
                   '(-h --help)'{-h,--help}'[Show edit topic help message]'
                 ;;
               close)
@@ -380,7 +428,7 @@ _grm() {
                   '(-o --output)'{-o,--output}'[Destination output directory or filepath]:file:_files' \
                   '(-t --topic)'{-t,--topic}'[Target specific forum topic thread ID]:value:' \
                   '(-n --limit)'{-n,--limit}'[Maximum messages to fetch or search]:value:' \
-                  '--type[Filter media type for bulk download (photo, video, doc, audio, sticker, video_note, all)]:value:(photo video doc audio sticker video_note all)' \
+                  '--type[Filter media type for bulk download (photo, image, video, doc, document, audio, voice, animation, gif, sticker, video_note, all)]:value:(photo image video doc document audio voice animation gif sticker video_note all)' \
                   '(-h --help)'{-h,--help}'[Show file get help message]'
                 ;;
               info)
@@ -389,9 +437,19 @@ _grm() {
                 ;;
               upload)
                 _arguments -s \
-                  '--type[Media kind (auto, photo, video, audio, voice, video_note, animation, sticker, document)]:value:(auto photo video audio voice video_note animation sticker document)' \
+                  '(-m --media)'{-m,--media}'[Send file(s) as inline visual media]' \
+                  '(-T --type)'{-T,--type}'[Media kind (auto, photo, video, audio, voice, video_note, animation, sticker, document)]:value:(auto photo video audio voice video_note animation sticker document)' \
+                  '--media-type[Media kind (alias for --type)]:value:(auto photo video audio voice video_note animation sticker document)' \
                   '(-C --caption)'{-C,--caption}'[Attachment caption]:value:' \
                   '(-t --topic)'{-t,--topic}'[Forum topic ID]:value:' \
+                  '(-r --reply-to)'{-r,--reply-to}'[Reply to specific message ID in chat]:value:' \
+                  '--parse-mode[Caption parser mode (markdown, markdownv2, html, plain)]:value:(markdown markdownv2 html plain)' \
+                  '--spoiler[Mark uploaded photo/video as spoiler]' \
+                  '--ttl[Self-destruct timer in seconds]:value:' \
+                  '--once[View-once media]' \
+                  '--caption-above[Render caption above media]' \
+                  '--silent[Upload silently without notification sound]' \
+                  '--protect[Protect uploaded media from forwarding/saving]' \
                   '(-h --help)'{-h,--help}'[Show file upload help message]'
                 ;;
             esac
@@ -419,15 +477,40 @@ _grm() {
                   '--exclude-archived[Exclude archived chats]' \
                   '(-i --include-chats)'{-i,--include-chats}'[Comma-separated chat IDs to include]:value:' \
                   '(-p --pinned-chats)'{-p,--pinned-chats}'[Comma-separated chat IDs to pin]:value:' \
+                  '(-e --exclude-chats)'{-e,--exclude-chats}'[Comma-separated chat IDs to exclude]:value:' \
+                  '--icon[Folder icon name (e.g. All, Custom, Unread, Bots)]:value:' \
+                  '--color[Folder color tag ID (-1 to disable, or 0..6)]:value:' \
+                  '--color-id[Folder color tag ID (alias for --color)]:value:' \
+                  '--shareable[Enable folder invite links (make folder shareable)]' \
+                  '--is-shareable[Enable folder invite links (alias for --shareable)]' \
                   '(-h --help)'{-h,--help}'[Show folder create help message]'
                 ;;
               edit)
                 _arguments -s \
                   '(-t --title)'{-t,--title}'[Update folder title]:value:' \
+                  '--icon[Update folder icon name]:value:' \
+                  '--color[Update folder color tag ID (-1..6)]:value:' \
+                  '--color-id[Update folder color tag ID (alias for --color)]:value:' \
+                  '--shareable[Enable folder invite links]' \
+                  '--is-shareable[Enable folder invite links (alias for --shareable)]' \
+                  '--no-shareable[Disable folder invite links]' \
                   '(-a --add-chat)'{-a,--add-chat}'[Add chat ID to included list]:value:' \
                   '(-r --remove-chat)'{-r,--remove-chat}'[Remove chat ID from included list]:value:' \
                   '(-P --pin-chat)'{-P,--pin-chat}'[Pin chat ID in folder]:value:' \
                   '(-U --unpin-chat)'{-U,--unpin-chat}'[Unpin chat ID in folder]:value:' \
+                  '--add-excluded-chat[Add chat ID to excluded list]:value:' \
+                  '--remove-excluded-chat[Remove chat ID from excluded list]:value:' \
+                  '(-i --include-chats)'{-i,--include-chats}'[Replace included chat IDs (comma-separated)]:value:' \
+                  '(-p --pinned-chats)'{-p,--pinned-chats}'[Replace pinned chat IDs (comma-separated)]:value:' \
+                  '(-e --exclude-chats)'{-e,--exclude-chats}'[Replace excluded chat IDs (comma-separated)]:value:' \
+                  '(-g --include-groups)'{-g,--include-groups}'[Toggle including group chats (=true|false supported)]' \
+                  '(-c --include-channels)'{-c,--include-channels}'[Toggle including channels (=true|false supported)]' \
+                  '(-b --include-bots)'{-b,--include-bots}'[Toggle including bots (=true|false supported)]' \
+                  '(-C --include-contacts)'{-C,--include-contacts}'[Toggle including contacts (=true|false supported)]' \
+                  '(-N --include-non-contacts)'{-N,--include-non-contacts}'[Toggle including non-contacts (=true|false supported)]' \
+                  '--exclude-muted[Toggle excluding muted chats (=true|false supported)]' \
+                  '--exclude-read[Toggle excluding read chats (=true|false supported)]' \
+                  '--exclude-archived[Toggle excluding archived chats (=true|false supported)]' \
                   '(-h --help)'{-h,--help}'[Show folder edit help message]'
                 ;;
               delete)
@@ -441,8 +524,10 @@ _grm() {
               invite)
                 _arguments -s \
                   '--create[Create a new invite link]' \
-                  '--name[Invite link name]:value:' \
-                  '--chats[Comma-separated chat IDs to include]:value:' \
+                  '--delete[Delete an existing invite link URL]:value:' \
+                  '--link[Invite link URL for delete action]:value:' \
+                  '(-N --name)'{-N,--name}'[Invite link name]:value:' \
+                  '(-c --chats)'{-c,--chats}'[Comma-separated chat IDs to include]:value:' \
                   '(-h --help)'{-h,--help}'[Show folder invite help]'
                 ;;
             esac
@@ -477,6 +562,12 @@ _grm() {
               msgs)
                 _arguments -s \
                   '(-c --chat)'{-c,--chat}'[Restrict message search to target chat]:value:' \
+                  '--topic[Restrict search to forum topic thread (requires -c|--chat)]:value:' \
+                  '(-t --type)'{-t,--type}'[Filter message content/status kind (e.g. all, photo, video, doc, audio, voice, animation, poll, url, mention, pinned)]:value:(all empty doc document photo image video audio voice voice_note video_note animation gif poll url chat_photo photo_and_video voice_and_video_note mention unread_mention unread_reaction unread_poll_vote failed_to_send failed pinned)' \
+                  '(-S --since)'{-S,--since}'[Filter messages from date/duration]:value:' \
+                  '(-U --until)'{-U,--until}'[Filter messages up to date/duration]:value:' \
+                  '--chat-list[Scope global search to chat list (main or archive)]:value:(main archive)' \
+                  '--chat-type[Scope global search by chat type (private, group, channel, community)]:value:(private group channel community)' \
                   '(-n --limit)'{-n,--limit}'[Maximum search results (default: 20)]:value:' \
                   '(-o --offset)'{-o,--offset}'[Offset starting result index (default: 0)]:value:' \
                   '(-v --verbose)'{-v,--verbose}'[Show verbose search metadata]' \
@@ -491,7 +582,13 @@ _grm() {
                 ;;
               files)
                 _arguments -s \
-                  '(-t --type)'{-t,--type}'[Filter attachment type: doc, photo, video, audio, all (default: doc)]:value:(doc photo video audio all)' \
+                  '(-t --type)'{-t,--type}'[Filter attachment type (doc, document, photo, image, video, audio, voice, video_note, animation, gif, all; default: doc)]:value:(doc document photo image video audio voice video_note animation gif all)' \
+                  '(-c --chat)'{-c,--chat}'[Restrict file search to target chat]:value:' \
+                  '--topic[Restrict file search to forum topic (requires -c|--chat)]:value:' \
+                  '(-S --since)'{-S,--since}'[Filter files from date/duration]:value:' \
+                  '(-U --until)'{-U,--until}'[Filter files up to date/duration]:value:' \
+                  '--chat-list[Scope global search to chat list (main or archive)]:value:(main archive)' \
+                  '--chat-type[Scope global search by chat type (private, group, channel, community)]:value:(private group channel community)' \
                   '(-n --limit)'{-n,--limit}'[Maximum search results (default: 20)]:value:' \
                   '(-o --offset)'{-o,--offset}'[Offset starting result index (default: 0)]:value:' \
                   '(-v --verbose)'{-v,--verbose}'[Show verbose search metadata]' \
@@ -511,6 +608,7 @@ _grm() {
                   '(-p --photo)'{-p,--photo}'[Path to photo image file to publish as story]:file:_files' \
                   '(-v --video)'{-v,--video}'[Path to video file to publish as story]:file:_files' \
                   '(-c --caption)'{-c,--caption}'[Story caption (supports URLs and Markdown formatting)]:value:' \
+                  '--parse-mode[Caption parser mode (markdown, markdownv2, html, plain)]:value:(markdown markdownv2 html plain)' \
                   '--privacy[Privacy setting (everyone, contacts, close_friends; default: everyone)]:value:(everyone contacts close_friends)' \
                   '--period[Active story duration (6h, 12h, 24h, 48h; default: 24h)]:value:(6h 12h 24h 48h)' \
                   '--pinned[Post story to chat page/profile after expiration]' \
@@ -526,6 +624,7 @@ _grm() {
                   '(-p --photo)'{-p,--photo}'[New photo image file for story]:file:_files' \
                   '(-v --video)'{-v,--video}'[New video file for story]:file:_files' \
                   '(-c --caption)'{-c,--caption}'[New story caption (supports URLs and Markdown formatting)]:value:' \
+                  '--parse-mode[Caption parser mode (markdown, markdownv2, html, plain)]:value:(markdown markdownv2 html plain)' \
                   '(-l --link)'{-l,--link}'[Clickable link sticker overlay URL (requires --photo or --video)]:value:' \
                   '(-r --reaction)'{-r,--reaction}'[Interactive suggested reaction sticker button (requires --photo or --video)]:value:' \
                   '(-C --chat)'{-C,--chat}'[Target chat or channel ID (default: personal account)]:value:' \
@@ -618,6 +717,7 @@ _grm() {
                 ;;
               current)
                 _arguments -s \
+                  '(-C --chat)'{-C,--chat}'[Target supergroup/channel ID (default: personal account)]:value:' \
                   '(-h --help)'{-h,--help}'[Show status current help]'
                 ;;
             esac

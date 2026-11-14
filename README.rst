@@ -14,7 +14,7 @@
 .. image:: https://img.shields.io/badge/C%2B%2B-23-00599C?style=flat&logo=c%2B%2B&logoColor=white
    :target: https://en.cppreference.com/w/cpp/23
    :alt: C++23 Native
-.. image:: https://img.shields.io/badge/TDLib-1.8.67-2CA5E0?style=flat&logo=telegram&logoColor=white
+.. image:: https://img.shields.io/badge/TDLib-1.8.70-2CA5E0?style=flat&logo=telegram&logoColor=white
    :target: https://core.telegram.org/tdlib
    :alt: TDLib Engine
 .. image:: https://img.shields.io/badge/Podman-Quadlet-892CA0?style=flat&logo=podman&logoColor=white
@@ -36,22 +36,23 @@ grm — Group & Telegram Manager CLI
 :Pipeline Status: `GitLab CI Pipelines <https://gitlab.com/renich/grm/-/pipelines>`_
 :License: `GPL-3.0-or-later <https://gitlab.com/renich/grm/-/blob/master/LICENSE>`_
 :Language: C++23 (ISO/IEC 14882:2023)
-:Engine: Telegram TDLib 1.8.67 (``libtdjson``)
+:Engine: Telegram TDLib 1.8.70 (``libtdjson``)
 :Primary Repository: `GitLab (gitlab.com/renich/grm) <https://gitlab.com/renich/grm>`_
 :GitHub Mirror: `GitHub (github.com/renich/grm) <https://github.com/renich/grm>`_
 
 Why grm?
 --------
 
-* **Dual Human/AI UX Engine**: Optimized both for interactive terminal use (ANSI TTY tables, color schemes) and automated AI agent workflows (JSON envelope, NDJSON streams).
+* **Dual Human/AI UX Engine**: Optimized both for interactive terminal use (ANSI TTY tables, color schemes) and automated AI agent workflows (JSON/JSONL/CSV output, ``--fields`` projection, ``--dry-run`` previews, and deterministic exit codes ``0``–``6``).
 * **Native TDLib Engine**: Direct C++ bindings to ``libtdjson`` for zero-hallucination, full MTProto protocol fidelity.
+* **Multi-Profile & Configuration Diagnostics**: Isolated multi-account TDLib profiles via ``--profile``/``GRM_PROFILE``, ``grm config``, and ``grm doctor``.
 * **Universal Cross-Domain Search Suite**: Fast multi-entity discovery across chats, supergroups, channels, users, messages, and files (``grm search``).
-* **Chat Folder Management**: Organize and filter chats by custom categories and Telegram chat list folders (``grm folder``).
+* **Chat Folder Management**: Organize and filter chats by custom categories, invite links, and Telegram chat list folders (``grm folder``).
 * **Supergroup & Forum Topic First**: Complete lifecycle management for Telegram Supergroups, Forum Topics, custom emoji icons, and thread messages.
 * **Message & Media Forwarding Engine**: Full-fidelity message and album forwarding across chats and forum topics with copy mode and caption removal.
-* **File Upload & Download Engine**: Streamlined document, photo, video, and media extractions with MIME detection and progress tracking.
-* **Shell Tab Auto-Completion**: Context-aware Bash tab completion covering commands, subcommands, flags, and options.
-* **Telegram Rich Text & Emoji Customization**: Native Telegram Markdown entity formatting, inline message replies (``--reply-to``), and custom Supergroup topic emoji icons.
+* **File Upload & Download Engine**: Streamlined upload and download for documents, photos, videos, audio, voice/video notes, animations, and stickers with MIME detection and progress tracking.
+* **Shell Tab Auto-Completion**: Context-aware Bash, Zsh, and Fish tab completion covering commands, subcommands, flags, and choices.
+* **Telegram Rich Text & Emoji Customization**: Configurable text parsing (``--parse-mode``), inline message replies (``--reply-to``), reactions, drafts, and custom Supergroup topic emoji icons.
 * **FreeDesktop & XDG Compliant**: Strictly honors FreeDesktop standards for user binaries, man pages, shell completions, and session state.
 
 FreeDesktop & XDG Configuration Standards
@@ -59,15 +60,17 @@ FreeDesktop & XDG Configuration Standards
 
 **grm** strictly honors the **FreeDesktop XDG Base Directory Specification** and **FHS 3.0**:
 
-=================================================== ====================================================================
-File/Directory                                      Purpose
-=================================================== ====================================================================
-``~/.config/grm/config.json``                       Primary configuration file containing API credentials (``api_id``, ``api_hash``)
-``~/.local/lib/grm/tdlib_db/``                      Persistent TDLib session database, encryption keys, and cache
-``~/.local/bin/grm``                                User binary installation path (non-root)
-``~/.local/share/man/man1/grm.1``                   User manual page installation path
-``~/.local/share/bash-completion/completions/grm``  User Bash tab autocompletion script
-=================================================== ====================================================================
+===================================================== ====================================================================
+File/Directory                                        Purpose
+===================================================== ====================================================================
+``~/.config/grm/config.json``                         Primary configuration file (``api_id``, ``api_hash``, defaults)
+``~/.local/share/grm/profiles/<profile>/``            Persistent per-profile TDLib session database, keys, and cache
+``~/.local/bin/grm``                                  User binary installation path (non-root)
+``~/.local/share/man/man1/grm.1``                     User manual page installation path
+``~/.local/share/bash-completion/completions/grm``    User Bash tab autocompletion script
+``~/.local/share/zsh/site-functions/_grm``            User Zsh tab autocompletion script
+``~/.local/share/fish/vendor_completions.d/grm.fish`` User Fish tab autocompletion script
+===================================================== ====================================================================
 
 Dependencies
 ------------
@@ -212,11 +215,16 @@ Usage Highlights
 
 .. code-block:: bash
 
-   # Authenticate Telegram account
-   grm login
+   # Initialize config and inspect diagnostics
+   grm config init --api-id 123456 --api-hash "YOUR_API_HASH"
+   grm doctor
 
-   # List active chats filtered by custom folder
-   grm chat ls --folder 1
+   # Authenticate Telegram account (with optional profile isolation)
+   grm --profile ops login --qr
+   grm auth whoami
+
+   # List active chats filtered by custom folder or unread status
+   grm chat ls --folder 1 --unread
 
    # Search supergroups and channels globally across Telegram
    grm search supergroups "devops"
@@ -224,42 +232,31 @@ Usage Highlights
    # Search message history with sender and regex filters
    grm msg search -q "error" --sender "@admin" -1003750297693
 
-   # Send inline message reply to a specific message ID
-   grm msg send -r 42 -t 2 -1003750297693 "Acknowledged and resolved."
-
    # Create a supergroup forum topic with a custom emoji icon
    grm topic create -e 5368560552786271734 -1003750297693 "DevOps Operations"
 
-   # Send a message with native Telegram Markdown formatting
-   grm msg send -t 2 -1003750297693 "Deployment **successful** to production!"
+   # Send inline reply with native Telegram Markdown formatting (or preview via --dry-run)
+   grm --dry-run msg send -r 42 -t 2 -1003750297693 "Deployment **successful** to production!"
 
-   # Send document attachment with custom caption
-   grm msg send -a /var/log/syslog -C "System logs" -t 2 -1003750297693
+   # React to a message, manage synchronized drafts, and export history
+   grm msg react -1003750297693 42 "👍"
+   grm msg draft -t 2 -1003750297693 "WIP deployment notes"
+   grm msg export -f jsonl -o history.jsonl -t 2 -1003750297693
 
-   # Forward messages across chats or into a forum topic (with optional copy mode)
-   grm msg forward --copy -t 5 -100123456789 -100987654321 42 43
-
-   # Export topic message history as JSON for AI LLM context
-   grm msg export -f json -o history.json -t 2 -1003750297693
-
-   # Bulk download all photos from a forum topic
+   # Upload media with spoiler/TTL or bulk download photos from a forum topic
+   grm file upload -m --spoiler -t 2 -C "Preview" -1003750297693 shot.png
    grm file get -A -o ~/Downloads -t 2 --type photo -1003750297693
 
    # Publish a Telegram Story with clickable URL and pin to profile
-   grm story post --photo assets/logo.png --caption "grm ya soporta historias 🚀 https://gitlab.com/renich/grm" --pinned --period 24h
+   grm story post --photo assets/logo.png --caption "Release live 🚀 https://gitlab.com/renich/grm" --pinned --period 24h
 
-   # Edit an existing story's caption or media
-   grm story edit --story-id 32 --caption "Updated story caption with link: https://gitlab.com/renich/grm"
-
-   # List all active, profile, and archived stories
-   grm story ls --all
-
-   # Search and set 3D animated emoji status badge for 8 hours
+   # Search, set, and inspect 3D animated emoji status badge
    grm status ls 💻
    grm status set --emoji 5431376038628171216 --duration 8h
+   grm status current
 
    # Log out from Telegram and clear session credentials
-   grm logout
+   grm auth logout
 
 Documentation & Specs
 ---------------------

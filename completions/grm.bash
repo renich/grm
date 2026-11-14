@@ -49,7 +49,7 @@ _grm_completions() {
       elif [[ "${words[sub_idx]}" == "whoami" ]]; then
         COMPREPLY=($(compgen -W "-h --help" -- "${cur}"))
       elif [[ "${words[sub_idx]}" == "login" ]]; then
-        COMPREPLY=($(compgen -W "-h --help" -- "${cur}"))
+        COMPREPLY=($(compgen -W "-h --help -p --phone -k --code -q --qr --password-file --password-stdin" -- "${cur}"))
       elif [[ "${words[sub_idx]}" == "logout" ]]; then
         COMPREPLY=($(compgen -W "-h --help" -- "${cur}"))
       fi
@@ -88,9 +88,9 @@ _grm_completions() {
           COMPREPLY=($(compgen -W "ls create info set-title set-desc pin unpin delete leave archive unarchive mute unmute unread" -- "${cur}"))
         fi
       elif [[ "${words[sub_idx]}" == "ls" ]]; then
-        COMPREPLY=($(compgen -W "-h --help -n --limit -S --since -f --filter -F --folder -U --until --unread --sort" -- "${cur}"))
+        COMPREPLY=($(compgen -W "-h --help -n --limit -S --since -U --until -f --filter --sender -F --folder --archived --unread --sort -r --reverse" -- "${cur}"))
       elif [[ "${words[sub_idx]}" == "create" ]]; then
-        COMPREPLY=($(compgen -W "-h --help --private" -- "${cur}"))
+        COMPREPLY=($(compgen -W "-h --help --private --public --forum -d --description" -- "${cur}"))
       elif [[ "${words[sub_idx]}" == "info" ]]; then
         COMPREPLY=($(compgen -W "-h --help" -- "${cur}"))
       elif [[ "${words[sub_idx]}" == "set-title" ]]; then
@@ -102,7 +102,7 @@ _grm_completions() {
       elif [[ "${words[sub_idx]}" == "unpin" ]]; then
         COMPREPLY=($(compgen -W "-h --help" -- "${cur}"))
       elif [[ "${words[sub_idx]}" == "delete" ]]; then
-        COMPREPLY=($(compgen -W "-h --help" -- "${cur}"))
+        COMPREPLY=($(compgen -W "-h --help --revoke" -- "${cur}"))
       elif [[ "${words[sub_idx]}" == "leave" ]]; then
         COMPREPLY=($(compgen -W "-h --help" -- "${cur}"))
       elif [[ "${words[sub_idx]}" == "archive" ]]; then
@@ -110,11 +110,11 @@ _grm_completions() {
       elif [[ "${words[sub_idx]}" == "unarchive" ]]; then
         COMPREPLY=($(compgen -W "-h --help" -- "${cur}"))
       elif [[ "${words[sub_idx]}" == "mute" ]]; then
-        COMPREPLY=($(compgen -W "-h --help --for" -- "${cur}"))
+        COMPREPLY=($(compgen -W "-h --help --for --duration" -- "${cur}"))
       elif [[ "${words[sub_idx]}" == "unmute" ]]; then
         COMPREPLY=($(compgen -W "-h --help" -- "${cur}"))
       elif [[ "${words[sub_idx]}" == "unread" ]]; then
-        COMPREPLY=($(compgen -W "-h --help --clear" -- "${cur}"))
+        COMPREPLY=($(compgen -W "-h --help --clear --read --unread" -- "${cur}"))
       fi
       ;;
     msg)
@@ -125,37 +125,37 @@ _grm_completions() {
           COMPREPLY=($(compgen -W "ls send forward info edit search export pin unpin delete react reactions scheduled read draft link" -- "${cur}"))
         fi
       elif [[ "${words[sub_idx]}" == "ls" ]]; then
-        COMPREPLY=($(compgen -W "-h --help -t --topic -n --limit -S --since -U --until -f --filter --has-media -r --reverse --sort" -- "${cur}"))
+        COMPREPLY=($(compgen -W "-h --help -t --topic -n --limit -S --since -U --until -f --filter --sender --has-media --unread -r --reverse --sort" -- "${cur}"))
       elif [[ "${words[sub_idx]}" == "send" ]]; then
-        COMPREPLY=($(compgen -W "-h --help -a --attach -m --media --type -C --caption --parse-mode --stdin --batch --silent --protect --spoiler --ttl --once --caption-above --schedule -t --topic -r --reply-to" -- "${cur}"))
+        COMPREPLY=($(compgen -W "-h --help -a -A --attach --attachment -m --media -T --type --media-type -C --caption --parse-mode --stdin --batch --silent --protect --spoiler --ttl --once --caption-above --schedule -t --topic -r --reply-to" -- "${cur}"))
       elif [[ "${words[sub_idx]}" == "forward" ]]; then
-        COMPREPLY=($(compgen -W "-h --help -f --from --to -t --topic -c --copy --remove-caption" -- "${cur}"))
+        COMPREPLY=($(compgen -W "-h --help -f --from --to -t --topic -c --copy --remove-caption --silent --schedule" -- "${cur}"))
       elif [[ "${words[sub_idx]}" == "info" ]]; then
         COMPREPLY=($(compgen -W "-h --help" -- "${cur}"))
       elif [[ "${words[sub_idx]}" == "edit" ]]; then
-        COMPREPLY=($(compgen -W "-h --help" -- "${cur}"))
+        COMPREPLY=($(compgen -W "-h --help -C --caption --media -T --type --media-type --parse-mode --schedule --caption-above --spoiler --ttl --once --stdin" -- "${cur}"))
       elif [[ "${words[sub_idx]}" == "search" ]]; then
         COMPREPLY=($(compgen -W "-h --help -q --query -t --topic -S --since -f --filter --sender -n --limit" -- "${cur}"))
       elif [[ "${words[sub_idx]}" == "export" ]]; then
         COMPREPLY=($(compgen -W "-h --help -f --format -o --output -t --topic -n --limit" -- "${cur}"))
       elif [[ "${words[sub_idx]}" == "pin" ]]; then
-        COMPREPLY=($(compgen -W "-h --help" -- "${cur}"))
+        COMPREPLY=($(compgen -W "-h --help --silent --only-for-self --self" -- "${cur}"))
       elif [[ "${words[sub_idx]}" == "unpin" ]]; then
         COMPREPLY=($(compgen -W "-h --help -a --all" -- "${cur}"))
       elif [[ "${words[sub_idx]}" == "delete" ]]; then
         COMPREPLY=($(compgen -W "-h --help -e --for-everyone" -- "${cur}"))
       elif [[ "${words[sub_idx]}" == "react" ]]; then
-        COMPREPLY=($(compgen -W "-h --help --remove --big" -- "${cur}"))
+        COMPREPLY=($(compgen -W "-h --help --remove --big --custom-emoji" -- "${cur}"))
       elif [[ "${words[sub_idx]}" == "reactions" ]]; then
-        COMPREPLY=($(compgen -W "-h --help -n --limit --emoji" -- "${cur}"))
+        COMPREPLY=($(compgen -W "-h --help -n --limit --emoji --offset" -- "${cur}"))
       elif [[ "${words[sub_idx]}" == "scheduled" ]]; then
         COMPREPLY=($(compgen -W "-h --help" -- "${cur}"))
       elif [[ "${words[sub_idx]}" == "read" ]]; then
         COMPREPLY=($(compgen -W "-h --help" -- "${cur}"))
       elif [[ "${words[sub_idx]}" == "draft" ]]; then
-        COMPREPLY=($(compgen -W "-h --help -t --topic --clear" -- "${cur}"))
+        COMPREPLY=($(compgen -W "-h --help -t --topic -r --reply-to --parse-mode --stdin --clear" -- "${cur}"))
       elif [[ "${words[sub_idx]}" == "link" ]]; then
-        COMPREPLY=($(compgen -W "-h --help --thread --album" -- "${cur}"))
+        COMPREPLY=($(compgen -W "-h --help --thread -t --topic --album" -- "${cur}"))
       fi
       ;;
     topic)
@@ -166,13 +166,13 @@ _grm_completions() {
           COMPREPLY=($(compgen -W "ls create info edit close reopen pin unpin delete link" -- "${cur}"))
         fi
       elif [[ "${words[sub_idx]}" == "ls" ]]; then
-        COMPREPLY=($(compgen -W "-h --help -n --limit -S --since -f --filter" -- "${cur}"))
+        COMPREPLY=($(compgen -W "-h --help -n --limit -S --since -U --until -f --filter --unread --sort -r --reverse" -- "${cur}"))
       elif [[ "${words[sub_idx]}" == "create" ]]; then
-        COMPREPLY=($(compgen -W "-h --help -e --emoji --icon-color" -- "${cur}"))
+        COMPREPLY=($(compgen -W "-h --help -e --emoji --icon --icon-color" -- "${cur}"))
       elif [[ "${words[sub_idx]}" == "info" ]]; then
         COMPREPLY=($(compgen -W "-h --help" -- "${cur}"))
       elif [[ "${words[sub_idx]}" == "edit" ]]; then
-        COMPREPLY=($(compgen -W "-h --help -e --emoji" -- "${cur}"))
+        COMPREPLY=($(compgen -W "-h --help -e --emoji --icon --name" -- "${cur}"))
       elif [[ "${words[sub_idx]}" == "close" ]]; then
         COMPREPLY=($(compgen -W "-h --help" -- "${cur}"))
       elif [[ "${words[sub_idx]}" == "reopen" ]]; then
@@ -199,7 +199,7 @@ _grm_completions() {
       elif [[ "${words[sub_idx]}" == "info" ]]; then
         COMPREPLY=($(compgen -W "-h --help" -- "${cur}"))
       elif [[ "${words[sub_idx]}" == "upload" ]]; then
-        COMPREPLY=($(compgen -W "-h --help --type -C --caption -t --topic" -- "${cur}"))
+        COMPREPLY=($(compgen -W "-h --help -m --media -T --type --media-type -C --caption -t --topic -r --reply-to --parse-mode --spoiler --ttl --once --caption-above --silent --protect" -- "${cur}"))
       fi
       ;;
     folder)
@@ -212,15 +212,15 @@ _grm_completions() {
       elif [[ "${words[sub_idx]}" == "ls" ]]; then
         COMPREPLY=($(compgen -W "-h --help -v --verbose" -- "${cur}"))
       elif [[ "${words[sub_idx]}" == "create" ]]; then
-        COMPREPLY=($(compgen -W "-h --help -g --include-groups -c --include-channels -b --include-bots -C --include-contacts -N --include-non-contacts --exclude-muted --exclude-read --exclude-archived -i --include-chats -p --pinned-chats" -- "${cur}"))
+        COMPREPLY=($(compgen -W "-h --help -g --include-groups -c --include-channels -b --include-bots -C --include-contacts -N --include-non-contacts --exclude-muted --exclude-read --exclude-archived -i --include-chats -p --pinned-chats -e --exclude-chats --icon --color --color-id --shareable --is-shareable" -- "${cur}"))
       elif [[ "${words[sub_idx]}" == "edit" ]]; then
-        COMPREPLY=($(compgen -W "-h --help -t --title -a --add-chat -r --remove-chat -P --pin-chat -U --unpin-chat" -- "${cur}"))
+        COMPREPLY=($(compgen -W "-h --help -t --title --icon --color --color-id --shareable --is-shareable --no-shareable -a --add-chat -r --remove-chat -P --pin-chat -U --unpin-chat --add-excluded-chat --remove-excluded-chat -i --include-chats -p --pinned-chats -e --exclude-chats -g --include-groups -c --include-channels -b --include-bots -C --include-contacts -N --include-non-contacts --exclude-muted --exclude-read --exclude-archived" -- "${cur}"))
       elif [[ "${words[sub_idx]}" == "delete" ]]; then
         COMPREPLY=($(compgen -W "-h --help" -- "${cur}"))
       elif [[ "${words[sub_idx]}" == "info" ]]; then
         COMPREPLY=($(compgen -W "-h --help" -- "${cur}"))
       elif [[ "${words[sub_idx]}" == "invite" ]]; then
-        COMPREPLY=($(compgen -W "-h --help --create --name --chats" -- "${cur}"))
+        COMPREPLY=($(compgen -W "-h --help --create --delete --link -N --name -c --chats" -- "${cur}"))
       fi
       ;;
     search)
@@ -237,11 +237,11 @@ _grm_completions() {
       elif [[ "${words[sub_idx]}" == "channels" ]]; then
         COMPREPLY=($(compgen -W "-h --help -n --limit -o --offset -v --verbose" -- "${cur}"))
       elif [[ "${words[sub_idx]}" == "msgs" ]]; then
-        COMPREPLY=($(compgen -W "-h --help -c --chat -n --limit -o --offset -v --verbose" -- "${cur}"))
+        COMPREPLY=($(compgen -W "-h --help -c --chat --topic -t --type -S --since -U --until --chat-list --chat-type -n --limit -o --offset -v --verbose" -- "${cur}"))
       elif [[ "${words[sub_idx]}" == "users" ]]; then
         COMPREPLY=($(compgen -W "-h --help -n --limit -o --offset -v --verbose" -- "${cur}"))
       elif [[ "${words[sub_idx]}" == "files" ]]; then
-        COMPREPLY=($(compgen -W "-h --help -t --type -n --limit -o --offset -v --verbose" -- "${cur}"))
+        COMPREPLY=($(compgen -W "-h --help -t --type -c --chat --topic -S --since -U --until --chat-list --chat-type -n --limit -o --offset -v --verbose" -- "${cur}"))
       fi
       ;;
     story)
@@ -252,9 +252,9 @@ _grm_completions() {
           COMPREPLY=($(compgen -W "post edit info viewers pin unpin react privacy stealth ls delete" -- "${cur}"))
         fi
       elif [[ "${words[sub_idx]}" == "post" ]]; then
-        COMPREPLY=($(compgen -W "-h --help -f --file -p --photo -v --video -c --caption --privacy --period --pinned --protect -l --link -r --reaction -C --chat" -- "${cur}"))
+        COMPREPLY=($(compgen -W "-h --help -f --file -p --photo -v --video -c --caption --parse-mode --privacy --period --pinned --protect -l --link -r --reaction -C --chat" -- "${cur}"))
       elif [[ "${words[sub_idx]}" == "edit" ]]; then
-        COMPREPLY=($(compgen -W "-h --help -s --story-id -p --photo -v --video -c --caption -l --link -r --reaction -C --chat" -- "${cur}"))
+        COMPREPLY=($(compgen -W "-h --help -s --story-id -p --photo -v --video -c --caption --parse-mode -l --link -r --reaction -C --chat" -- "${cur}"))
       elif [[ "${words[sub_idx]}" == "info" ]]; then
         COMPREPLY=($(compgen -W "-h --help -s --story-id -C --chat" -- "${cur}"))
       elif [[ "${words[sub_idx]}" == "viewers" ]]; then
@@ -289,7 +289,7 @@ _grm_completions() {
       elif [[ "${words[sub_idx]}" == "clear" ]]; then
         COMPREPLY=($(compgen -W "-h --help -C --chat" -- "${cur}"))
       elif [[ "${words[sub_idx]}" == "current" ]]; then
-        COMPREPLY=($(compgen -W "-h --help" -- "${cur}"))
+        COMPREPLY=($(compgen -W "-h --help -C --chat" -- "${cur}"))
       fi
       ;;
     completion)

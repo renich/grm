@@ -18,7 +18,45 @@ CommandSpec get_auth_spec() {
               "[-p|--phone <number>] [-k|--code <code>] [-q|--qr] "
               "[--password-file <path>] [--password-stdin]",
               "Authenticate Telegram session",
-              {OptionSpec{"-h", "--help", "", "Show login help message", {}}},
+              {
+                  OptionSpec{
+                      "-p",
+                      "--phone",
+                      "<number>",
+                      "International phone number (e.g. +523330000000)",
+                      {},
+                  },
+                  OptionSpec{
+                      "-k",
+                      "--code",
+                      "<code>",
+                      "Authentication code received via Telegram or SMS",
+                      {},
+                  },
+                  OptionSpec{
+                      "-q",
+                      "--qr",
+                      "",
+                      "Authenticate via QR code (opens HTML QR code page in "
+                      "browser via xdg-open)",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--password-file",
+                      "<path>",
+                      "Read 2FA cloud password from file",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--password-stdin",
+                      "",
+                      "Read 2FA cloud password from stdin",
+                      {},
+                  },
+                  OptionSpec{"-h", "--help", "", "Show login help message", {}},
+              },
           },
           SubcommandSpec{
               "logout",
@@ -207,8 +245,10 @@ CommandSpec get_chat_spec() {
       {
           SubcommandSpec{
               "ls",
-              "[-n|--limit <N>] [-S|--since <time>] [-f|--filter <pattern>] "
-              "[-F|--folder <id>]",
+              "[-n|--limit <N>] [-S|--since <time>] [-U|--until <time>] "
+              "[-f|--filter <pattern>] [--sender <pattern>] "
+              "[-F|--folder <id>] [--archived] [--unread] "
+              "[--sort <asc|desc>] [-r|--reverse]",
               "List active conversations, groups, channels, and private chats",
               {
                   OptionSpec{
@@ -226,10 +266,25 @@ CommandSpec get_chat_spec() {
                       {},
                   },
                   OptionSpec{
+                      "-U",
+                      "--until",
+                      "<time>",
+                      "Filter chats active at or before timestamp/duration",
+                      {},
+                  },
+                  OptionSpec{
                       "-f",
                       "--filter",
                       "<pattern>",
-                      "Filter chats by title or ID pattern filter",
+                      "Filter chats by title or ID pattern",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--sender",
+                      "<pattern>",
+                      "Filter chats by sender/title pattern (alias for "
+                      "--filter)",
                       {},
                   },
                   OptionSpec{
@@ -240,10 +295,10 @@ CommandSpec get_chat_spec() {
                       {},
                   },
                   OptionSpec{
-                      "-U",
-                      "--until",
-                      "<time>",
-                      "Filter chats active at or before timestamp/duration",
+                      "",
+                      "--archived",
+                      "",
+                      "List chats from the Archive chat list",
                       {},
                   },
                   OptionSpec{
@@ -260,12 +315,20 @@ CommandSpec get_chat_spec() {
                       "Sort order (asc or desc)",
                       {"asc", "desc"},
                   },
+                  OptionSpec{
+                      "-r",
+                      "--reverse",
+                      "",
+                      "Reverse chat display order",
+                      {},
+                  },
                   OptionSpec{"-h", "--help", "", "Show list help message", {}},
               },
           },
           SubcommandSpec{
               "create",
-              "<group|channel> [--private] \"<title>\"",
+              "<group|channel> [--private|--public <username>] [--forum] "
+              "[-d|--description \"<text>\"] \"<title>\"",
               "Create a new basic group, supergroup, or broadcast channel",
               {
                   OptionSpec{
@@ -273,6 +336,27 @@ CommandSpec get_chat_spec() {
                       "--private",
                       "",
                       "Create as a private chat/channel",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--public",
+                      "<username>",
+                      "Create as a public supergroup/channel with username",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--forum",
+                      "",
+                      "Enable forum topics on created supergroup",
+                      {},
+                  },
+                  OptionSpec{
+                      "-d",
+                      "--description",
+                      "<text>",
+                      "Initial group or channel description",
                       {},
                   },
                   OptionSpec{
@@ -332,9 +416,24 @@ CommandSpec get_chat_spec() {
           },
           SubcommandSpec{
               "delete",
-              "<chat_id>",
+              "[--revoke] <chat_id>",
               "Delete chat history or leave group/channel",
-              {OptionSpec{"-h", "--help", "", "Show delete help message", {}}},
+              {
+                  OptionSpec{
+                      "",
+                      "--revoke",
+                      "",
+                      "Delete chat history for all participants",
+                      {},
+                  },
+                  OptionSpec{
+                      "-h",
+                      "--help",
+                      "",
+                      "Show delete help message",
+                      {},
+                  },
+              },
           },
           SubcommandSpec{
               "leave",
@@ -364,7 +463,7 @@ CommandSpec get_chat_spec() {
           },
           SubcommandSpec{
               "mute",
-              "[--for <duration>] <chat_id>",
+              "[--for|--duration <duration>] <chat_id>",
               "Mute chat notifications",
               {
                   OptionSpec{
@@ -372,6 +471,13 @@ CommandSpec get_chat_spec() {
                       "--for",
                       "<duration>",
                       "Mute duration (e.g. 1h, 8h, 7d; default forever)",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--duration",
+                      "<duration>",
+                      "Mute duration (alias for --for)",
                       {},
                   },
                   OptionSpec{"-h", "--help", "", "Show mute help message", {}},
@@ -385,7 +491,7 @@ CommandSpec get_chat_spec() {
           },
           SubcommandSpec{
               "unread",
-              "[--clear] <chat_id>",
+              "[--clear|--read|--unread] <chat_id>",
               "Toggle marked-as-unread status on chat",
               {
                   OptionSpec{
@@ -393,6 +499,20 @@ CommandSpec get_chat_spec() {
                       "--clear",
                       "",
                       "Mark chat as read instead of unread",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--read",
+                      "",
+                      "Mark chat as read (alias for --clear)",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--unread",
+                      "",
+                      "Explicitly mark chat as unread",
                       {},
                   },
                   OptionSpec{
@@ -416,7 +536,11 @@ CommandSpec get_msg_spec() {
       {
           SubcommandSpec{
               "ls",
-              "[-t|--topic <id>] [-n|--limit <N>] <chat_id>",
+              "[-t|--topic <id>] [-n|--limit <N>] [-S|--since <time>] "
+              "[-U|--until <time>] [-f|--filter <pattern>] [--sender "
+              "<pattern>] "
+              "[--has-media] [--unread] [--sort <asc|desc>] [-r|--reverse] "
+              "<chat_id>",
               "List recent messages from chat or topic thread",
               {
                   OptionSpec{
@@ -456,9 +580,23 @@ CommandSpec get_msg_spec() {
                   },
                   OptionSpec{
                       "",
+                      "--sender",
+                      "<pattern>",
+                      "Filter messages by sender/pattern (alias for --filter)",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
                       "--has-media",
                       "",
                       "Only show messages with attachments or media",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--unread",
+                      "",
+                      "Only show unread messages",
                       {},
                   },
                   OptionSpec{
@@ -486,18 +624,26 @@ CommandSpec get_msg_spec() {
           },
           SubcommandSpec{
               "send",
-              "[-a|--attach <file>] [-m|--media] [--type <kind>] [-C|--caption "
-              "\"<text>\"] "
-              "[--parse-mode <mode>] [--stdin] [--batch] [-t|--topic <id>] "
-              "[-r|--reply-to <id>] [--silent] [--protect] [--schedule <time>] "
-              "<chat_id> [\"<message>\"]",
+              "[-a|-A|--attach <file>] [-m|--media] [-T|--type <kind>] "
+              "[-C|--caption \"<text>\"] [--parse-mode <mode>] [--stdin] "
+              "[--batch] [-t|--topic <id>] [-r|--reply-to <id>] [--silent] "
+              "[--protect] [--spoiler] [--ttl <sec>] [--once] "
+              "[--caption-above] [--schedule <time>] <chat_id> "
+              "[\"<message>\"|-]",
               "Send text message, file attachment(s), or media album",
               {
                   OptionSpec{
-                      "-a",
+                      "-a, -A",
                       "--attach",
                       "<file>",
                       "Attach file or document path to message",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--attachment",
+                      "<file>",
+                      "Attach file or document path (alias for --attach)",
                       {},
                   },
                   OptionSpec{
@@ -508,11 +654,28 @@ CommandSpec get_msg_spec() {
                       {},
                   },
                   OptionSpec{
-                      "",
+                      "-T",
                       "--type",
                       "<kind>",
                       "Explicit media kind (auto, photo, video, audio, voice, "
                       "video_note, animation, sticker, document)",
+                      {
+                          "auto",
+                          "photo",
+                          "video",
+                          "audio",
+                          "voice",
+                          "video_note",
+                          "animation",
+                          "sticker",
+                          "document",
+                      },
+                  },
+                  OptionSpec{
+                      "",
+                      "--media-type",
+                      "<kind>",
+                      "Explicit media kind (alias for --type)",
                       {
                           "auto",
                           "photo",
@@ -616,8 +779,7 @@ CommandSpec get_msg_spec() {
           SubcommandSpec{
               "forward",
               "[-f|--from <chat_id>] [--to <chat_id>] [-t|--topic <id>] "
-              "[-c|--copy] "
-              "[--remove-caption] "
+              "[-c|--copy] [--remove-caption] [--silent] [--schedule <time>] "
               "[<source_chat_id>] <target_chat_id> <message_ids...>",
               "Forward one or more messages to another chat or topic",
               {
@@ -659,6 +821,20 @@ CommandSpec get_msg_spec() {
                       {},
                   },
                   OptionSpec{
+                      "",
+                      "--silent",
+                      "",
+                      "Forward silently without notification sound",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--schedule",
+                      "<time>",
+                      "Schedule forward time (ISO, duration, or when-online)",
+                      {},
+                  },
+                  OptionSpec{
                       "-h",
                       "--help",
                       "",
@@ -675,9 +851,100 @@ CommandSpec get_msg_spec() {
           },
           SubcommandSpec{
               "edit",
-              "<chat_id> <message_id> \"<new_text>\"",
-              "Edit previously sent text message content",
-              {OptionSpec{"-h", "--help", "", "Show edit help message", {}}},
+              "[-C|--caption \"<text>\"] [--media <file>] [-T|--type <kind>] "
+              "[--parse-mode <mode>] [--schedule <time>] [--caption-above] "
+              "[--spoiler] [--ttl <sec>] [--once] [--stdin] <chat_id> "
+              "<message_id> [\"<new_text>\"|-]",
+              "Edit message text, caption, media, or scheduled send time",
+              {
+                  OptionSpec{
+                      "-C",
+                      "--caption",
+                      "<text>",
+                      "Set or replace media caption text",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--media",
+                      "<file>",
+                      "Replace attached media file",
+                      {},
+                  },
+                  OptionSpec{
+                      "-T",
+                      "--type",
+                      "<kind>",
+                      "Explicit media kind (auto, photo, video, audio, "
+                      "animation, document)",
+                      {
+                          "auto",
+                          "photo",
+                          "video",
+                          "audio",
+                          "animation",
+                          "document",
+                      },
+                  },
+                  OptionSpec{
+                      "",
+                      "--media-type",
+                      "<kind>",
+                      "Explicit media kind (alias for --type)",
+                      {
+                          "auto",
+                          "photo",
+                          "video",
+                          "audio",
+                          "animation",
+                          "document",
+                      },
+                  },
+                  OptionSpec{
+                      "",
+                      "--parse-mode",
+                      "<mode>",
+                      "Text parser mode (markdown, markdownv2, html, plain)",
+                      {"markdown", "markdownv2", "html", "plain"},
+                  },
+                  OptionSpec{
+                      "",
+                      "--schedule",
+                      "<time>",
+                      "Reschedule message (ISO, duration, when-online, or now)",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--caption-above",
+                      "",
+                      "Render caption above media",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--spoiler",
+                      "",
+                      "Mark replacement photo/video as spoiler",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--ttl",
+                      "<sec>",
+                      "Self-destruct timer in seconds",
+                      {},
+                  },
+                  OptionSpec{"", "--once", "", "View-once media", {}},
+                  OptionSpec{
+                      "",
+                      "--stdin",
+                      "",
+                      "Read new text or caption from stdin",
+                      {},
+                  },
+                  OptionSpec{"-h", "--help", "", "Show edit help message", {}},
+              },
           },
           SubcommandSpec{
               "search",
@@ -784,9 +1051,33 @@ CommandSpec get_msg_spec() {
           },
           SubcommandSpec{
               "pin",
-              "<chat_id> <message_id>",
+              "[--silent] [--only-for-self] <chat_id> <message_id>",
               "Pin message in chat",
-              {OptionSpec{"-h", "--help", "", "Show pin help message", {}}},
+              {
+                  OptionSpec{
+                      "",
+                      "--silent",
+                      "",
+                      "Pin without sending notification",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--only-for-self",
+                      "",
+                      "Pin message only for current user in private chats",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--self",
+                      "",
+                      "Pin message only for current user (alias for "
+                      "--only-for-self)",
+                      {},
+                  },
+                  OptionSpec{"-h", "--help", "", "Show pin help message", {}},
+              },
           },
           SubcommandSpec{
               "unpin",
@@ -826,8 +1117,9 @@ CommandSpec get_msg_spec() {
           },
           SubcommandSpec{
               "react",
-              "[--remove] [--big] <chat_id> <message_id> <emoji>",
-              "Add or remove an emoji reaction on a message",
+              "[--remove] [--big] [--custom-emoji <id>] <chat_id> <message_id> "
+              "[<emoji>]",
+              "Add or remove an emoji or custom emoji reaction on a message",
               {
                   OptionSpec{
                       "",
@@ -843,12 +1135,20 @@ CommandSpec get_msg_spec() {
                       "Send big reaction animation",
                       {},
                   },
+                  OptionSpec{
+                      "",
+                      "--custom-emoji",
+                      "<id>",
+                      "Custom emoji ID for premium/custom emoji reaction",
+                      {},
+                  },
                   OptionSpec{"-h", "--help", "", "Show react help message", {}},
               },
           },
           SubcommandSpec{
               "reactions",
-              "[-n|--limit <N>] [--emoji <emoji>] <chat_id> <message_id>",
+              "[-n|--limit <N>] [--emoji <emoji>] [--offset <token>] "
+              "<chat_id> <message_id>",
               "List added reactions on a message",
               {
                   OptionSpec{
@@ -859,6 +1159,13 @@ CommandSpec get_msg_spec() {
                       {},
                   },
                   OptionSpec{"", "--emoji", "<emoji>", "Filter by emoji", {}},
+                  OptionSpec{
+                      "",
+                      "--offset",
+                      "<token>",
+                      "Pagination offset token for additional reactions",
+                      {},
+                  },
                   OptionSpec{
                       "-h",
                       "--help",
@@ -890,7 +1197,8 @@ CommandSpec get_msg_spec() {
           },
           SubcommandSpec{
               "draft",
-              "[-t|--topic <id>] [--clear] <chat_id> [\"<text>\"]",
+              "[-t|--topic <id>] [-r|--reply-to <id>] [--parse-mode <mode>] "
+              "[--stdin] [--clear] <chat_id> [\"<text>\"|-]",
               "Set or clear a synchronized chat/topic message draft",
               {
                   OptionSpec{
@@ -900,13 +1208,34 @@ CommandSpec get_msg_spec() {
                       "Target forum topic ID",
                       {},
                   },
+                  OptionSpec{
+                      "-r",
+                      "--reply-to",
+                      "<id>",
+                      "Reply to specific message ID in draft",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--parse-mode",
+                      "<mode>",
+                      "Text parser mode (markdown, markdownv2, html, plain)",
+                      {"markdown", "markdownv2", "html", "plain"},
+                  },
+                  OptionSpec{
+                      "",
+                      "--stdin",
+                      "",
+                      "Read draft message text from stdin",
+                      {},
+                  },
                   OptionSpec{"", "--clear", "", "Clear existing draft", {}},
                   OptionSpec{"-h", "--help", "", "Show draft help message", {}},
               },
           },
           SubcommandSpec{
               "link",
-              "[--thread] [--album] <chat_id> <message_id>",
+              "[--thread] [-t|--topic <id>] [--album] <chat_id> <message_id>",
               "Generate an HTTPS permalink for a message",
               {
                   OptionSpec{
@@ -914,6 +1243,13 @@ CommandSpec get_msg_spec() {
                       "--thread",
                       "",
                       "Link inside message thread",
+                      {},
+                  },
+                  OptionSpec{
+                      "-t",
+                      "--topic",
+                      "<id>",
+                      "Target forum topic thread ID (implies thread link)",
                       {},
                   },
                   OptionSpec{"", "--album", "", "Link full media album", {}},
@@ -933,7 +1269,8 @@ CommandSpec get_topic_spec() {
           SubcommandSpec{
               "ls",
               "[-n|--limit <N>] [-S|--since <duration|date>] "
-              "[-f|--filter <pattern>] <supergroup_id>",
+              "[-U|--until <duration|date>] [-f|--filter <pattern>] "
+              "[--unread] [--sort <asc|desc>] [-r|--reverse] <supergroup_id>",
               "List forum topics in supergroup",
               {
                   OptionSpec{
@@ -951,10 +1288,38 @@ CommandSpec get_topic_spec() {
                       {},
                   },
                   OptionSpec{
+                      "-U",
+                      "--until",
+                      "<duration|date>",
+                      "Filter topics active at or before duration or date",
+                      {},
+                  },
+                  OptionSpec{
                       "-f",
                       "--filter",
                       "<pattern>",
                       "Filter topics by title pattern or regex",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--unread",
+                      "",
+                      "Only show topics with unread messages",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--sort",
+                      "<asc|desc>",
+                      "Sort order (asc or desc)",
+                      {"asc", "desc"},
+                  },
+                  OptionSpec{
+                      "-r",
+                      "--reverse",
+                      "",
+                      "Reverse topic display order",
                       {},
                   },
                   OptionSpec{
@@ -968,7 +1333,7 @@ CommandSpec get_topic_spec() {
           },
           SubcommandSpec{
               "create",
-              "[-e|--emoji <id>] [--icon-color <color>] <supergroup_id> "
+              "[-e|--emoji|--icon <id>] [--icon-color <color>] <supergroup_id> "
               "\"<name>\"",
               "Create a new forum topic in supergroup",
               {
@@ -977,6 +1342,13 @@ CommandSpec get_topic_spec() {
                       "--emoji",
                       "<id>",
                       "Custom Telegram emoji icon ID",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--icon",
+                      "<id>",
+                      "Custom Telegram emoji icon ID (alias for --emoji)",
                       {},
                   },
                   OptionSpec{
@@ -1011,7 +1383,8 @@ CommandSpec get_topic_spec() {
           },
           SubcommandSpec{
               "edit",
-              "[-e|--emoji <id>] <supergroup_id> <topic_id> [\"<name>\"]",
+              "[-e|--emoji|--icon <id>] [--name \"<name>\"] <supergroup_id> "
+              "<topic_id> [\"<new_name>\"]",
               "Edit topic title or icon",
               {
                   OptionSpec{
@@ -1019,6 +1392,20 @@ CommandSpec get_topic_spec() {
                       "--emoji",
                       "<id>",
                       "Custom Telegram emoji icon ID",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--icon",
+                      "<id>",
+                      "Custom Telegram emoji icon ID (alias for --emoji)",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--name",
+                      "<name>",
+                      "New forum topic title (or pass as trailing argument)",
                       {},
                   },
                   OptionSpec{
@@ -1096,8 +1483,8 @@ CommandSpec get_file_spec() {
               "get",
               "[-a|-A|--all] [-o|--output <dir|file>] [-t|--topic <id>] "
               "[-n|--limit <N>] "
-              "[--type photo|video|doc|audio|sticker|video_note|all] <chat_id> "
-              "[<message_ids...>]",
+              "[--type photo|video|doc|audio|voice|animation|sticker|"
+              "video_note|all] <chat_id> [<message_ids...>]",
               "Download media and file attachments from chats and topics",
               {
                   OptionSpec{
@@ -1140,13 +1527,19 @@ CommandSpec get_file_spec() {
                       "",
                       "--type",
                       "<type>",
-                      "Filter media type for bulk download (photo, video, doc, "
-                      "audio, sticker, video_note, all)",
+                      "Filter media type for bulk download (photo, image, "
+                      "video, doc, document, audio, voice, animation, gif, "
+                      "sticker, video_note, all)",
                       {
                           "photo",
+                          "image",
                           "video",
                           "doc",
+                          "document",
                           "audio",
+                          "voice",
+                          "animation",
+                          "gif",
                           "sticker",
                           "video_note",
                           "all",
@@ -1163,7 +1556,7 @@ CommandSpec get_file_spec() {
           },
           SubcommandSpec{
               "info",
-              "<file_id>",
+              "<file_id> | <chat_id> <message_id>",
               "Inspect TDLib file metadata and local/remote download state",
               {
                   OptionSpec{
@@ -1177,16 +1570,42 @@ CommandSpec get_file_spec() {
           },
           SubcommandSpec{
               "upload",
-              "[--type <kind>] [-C|--caption \"<text>\"] [-t|--topic <id>] "
-              "<chat_id> <file...>",
+              "[-m|--media] [-T|--type <kind>] [-C|--caption \"<text>\"] "
+              "[-t|--topic <id>] [-r|--reply-to <id>] [--parse-mode <mode>] "
+              "[--spoiler] [--ttl <sec>] [--once] [--caption-above] "
+              "[--silent] [--protect] <chat_id> <file...>",
               "Upload file(s) or media album to a chat or topic",
               {
                   OptionSpec{
+                      "-m",
+                      "--media",
                       "",
+                      "Send file(s) as inline visual media",
+                      {},
+                  },
+                  OptionSpec{
+                      "-T",
                       "--type",
                       "<kind>",
                       "Media kind (auto, photo, video, audio, voice, "
                       "video_note, animation, sticker, document)",
+                      {
+                          "auto",
+                          "photo",
+                          "video",
+                          "audio",
+                          "voice",
+                          "video_note",
+                          "animation",
+                          "sticker",
+                          "document",
+                      },
+                  },
+                  OptionSpec{
+                      "",
+                      "--media-type",
+                      "<kind>",
+                      "Media kind (alias for --type)",
                       {
                           "auto",
                           "photo",
@@ -1207,6 +1626,56 @@ CommandSpec get_file_spec() {
                       {},
                   },
                   OptionSpec{"-t", "--topic", "<id>", "Forum topic ID", {}},
+                  OptionSpec{
+                      "-r",
+                      "--reply-to",
+                      "<id>",
+                      "Reply to specific message ID in chat",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--parse-mode",
+                      "<mode>",
+                      "Caption parser mode (markdown, markdownv2, html, plain)",
+                      {"markdown", "markdownv2", "html", "plain"},
+                  },
+                  OptionSpec{
+                      "",
+                      "--spoiler",
+                      "",
+                      "Mark uploaded photo/video as spoiler",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--ttl",
+                      "<sec>",
+                      "Self-destruct timer in seconds",
+                      {},
+                  },
+                  OptionSpec{"", "--once", "", "View-once media", {}},
+                  OptionSpec{
+                      "",
+                      "--caption-above",
+                      "",
+                      "Render caption above media",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--silent",
+                      "",
+                      "Upload silently without notification sound",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--protect",
+                      "",
+                      "Protect uploaded media from forwarding/saving",
+                      {},
+                  },
                   OptionSpec{
                       "-h",
                       "--help",
@@ -1323,6 +1792,48 @@ CommandSpec get_folder_spec() {
                       {},
                   },
                   OptionSpec{
+                      "-e",
+                      "--exclude-chats",
+                      "<ids...>",
+                      "Comma-separated chat IDs to exclude",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--icon",
+                      "<name>",
+                      "Folder icon name (e.g. All, Custom, Unread, Bots)",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--color",
+                      "<-1..6>",
+                      "Folder color tag ID (-1 to disable, or 0..6)",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--color-id",
+                      "<-1..6>",
+                      "Folder color tag ID (alias for --color)",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--shareable",
+                      "",
+                      "Enable folder invite links (make folder shareable)",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--is-shareable",
+                      "",
+                      "Enable folder invite links (alias for --shareable)",
+                      {},
+                  },
+                  OptionSpec{
                       "-h",
                       "--help",
                       "",
@@ -1341,6 +1852,48 @@ CommandSpec get_folder_spec() {
                       "--title",
                       "<title>",
                       "Update folder title",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--icon",
+                      "<name>",
+                      "Update folder icon name",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--color",
+                      "<-1..6>",
+                      "Update folder color tag ID (-1..6)",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--color-id",
+                      "<-1..6>",
+                      "Update folder color tag ID (alias for --color)",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--shareable",
+                      "",
+                      "Enable folder invite links",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--is-shareable",
+                      "",
+                      "Enable folder invite links (alias for --shareable)",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--no-shareable",
+                      "",
+                      "Disable folder invite links",
                       {},
                   },
                   OptionSpec{
@@ -1369,6 +1922,97 @@ CommandSpec get_folder_spec() {
                       "--unpin-chat",
                       "<id>",
                       "Unpin chat ID in folder",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--add-excluded-chat",
+                      "<id>",
+                      "Add chat ID to excluded list",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--remove-excluded-chat",
+                      "<id>",
+                      "Remove chat ID from excluded list",
+                      {},
+                  },
+                  OptionSpec{
+                      "-i",
+                      "--include-chats",
+                      "<ids...>",
+                      "Replace included chat IDs (comma-separated)",
+                      {},
+                  },
+                  OptionSpec{
+                      "-p",
+                      "--pinned-chats",
+                      "<ids...>",
+                      "Replace pinned chat IDs (comma-separated)",
+                      {},
+                  },
+                  OptionSpec{
+                      "-e",
+                      "--exclude-chats",
+                      "<ids...>",
+                      "Replace excluded chat IDs (comma-separated)",
+                      {},
+                  },
+                  OptionSpec{
+                      "-g",
+                      "--include-groups",
+                      "",
+                      "Toggle including group chats (=true|false supported)",
+                      {},
+                  },
+                  OptionSpec{
+                      "-c",
+                      "--include-channels",
+                      "",
+                      "Toggle including channels (=true|false supported)",
+                      {},
+                  },
+                  OptionSpec{
+                      "-b",
+                      "--include-bots",
+                      "",
+                      "Toggle including bots (=true|false supported)",
+                      {},
+                  },
+                  OptionSpec{
+                      "-C",
+                      "--include-contacts",
+                      "",
+                      "Toggle including contacts (=true|false supported)",
+                      {},
+                  },
+                  OptionSpec{
+                      "-N",
+                      "--include-non-contacts",
+                      "",
+                      "Toggle including non-contacts (=true|false supported)",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--exclude-muted",
+                      "",
+                      "Toggle excluding muted chats (=true|false supported)",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--exclude-read",
+                      "",
+                      "Toggle excluding read chats (=true|false supported)",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--exclude-archived",
+                      "",
+                      "Toggle excluding archived chats (=true|false supported)",
                       {},
                   },
                   OptionSpec{
@@ -1410,8 +2054,10 @@ CommandSpec get_folder_spec() {
           },
           SubcommandSpec{
               "invite",
-              "[--create] [--name \"<label>\"] [--chats <csv>] <folder_id>",
-              "List or create shareable chat folder invite links",
+              "[ls|create|delete] [--create|--delete <link>] "
+              "[-N|--name \"<label>\"] [-c|--chats <csv>] [--link <url>] "
+              "<folder_id>",
+              "List, create, or delete shareable chat folder invite links",
               {
                   OptionSpec{
                       "",
@@ -1420,9 +2066,23 @@ CommandSpec get_folder_spec() {
                       "Create a new invite link",
                       {},
                   },
-                  OptionSpec{"", "--name", "<label>", "Invite link name", {}},
                   OptionSpec{
                       "",
+                      "--delete",
+                      "<link>",
+                      "Delete an existing invite link URL",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--link",
+                      "<url>",
+                      "Invite link URL for delete action",
+                      {},
+                  },
+                  OptionSpec{"-N", "--name", "<label>", "Invite link name", {}},
+                  OptionSpec{
+                      "-c",
                       "--chats",
                       "<csv>",
                       "Comma-separated chat IDs to include",
@@ -1513,8 +2173,12 @@ CommandSpec get_search_spec() {
       },
       {
           "msgs",
-          "<query> [-c|--chat <chat_id>] [-n|--limit <count>] [-o|--offset "
-          "<count>] [-v|--verbose]",
+          "<query> [-c|--chat <chat_id>] [--topic <id>] [-t|--type <kind>] "
+          "[-S|--since <time>] [-U|--until <time>] "
+          "[--chat-list <main|archive>] "
+          "[--chat-type <private|group|channel|community>] [-n|--limit "
+          "<count>] "
+          "[-o|--offset <count>] [-v|--verbose]",
           "Search message history across all chats or scoped to a target chat",
           {
               {
@@ -1523,6 +2187,76 @@ CommandSpec get_search_spec() {
                   "<chat_id>",
                   "Restrict message search to target chat",
                   {},
+              },
+              {
+                  "",
+                  "--topic",
+                  "<id>",
+                  "Restrict search to forum topic thread (requires -c|--chat)",
+                  {},
+              },
+              {
+                  "-t",
+                  "--type",
+                  "<kind>",
+                  "Filter message content/status kind (e.g. all, photo, video, "
+                  "doc, audio, voice, animation, poll, url, mention, pinned)",
+                  {
+                      "all",
+                      "empty",
+                      "doc",
+                      "document",
+                      "photo",
+                      "image",
+                      "video",
+                      "audio",
+                      "voice",
+                      "voice_note",
+                      "video_note",
+                      "animation",
+                      "gif",
+                      "poll",
+                      "url",
+                      "chat_photo",
+                      "photo_and_video",
+                      "voice_and_video_note",
+                      "mention",
+                      "unread_mention",
+                      "unread_reaction",
+                      "unread_poll_vote",
+                      "failed_to_send",
+                      "failed",
+                      "pinned",
+                  },
+              },
+              {
+                  "-S",
+                  "--since",
+                  "<time>",
+                  "Filter messages from date/duration",
+                  {},
+              },
+              {
+                  "-U",
+                  "--until",
+                  "<time>",
+                  "Filter messages up to date/duration",
+                  {},
+              },
+              {
+                  "",
+                  "--chat-list",
+                  "<list>",
+                  "Scope global search to chat list (main or archive)",
+                  {"main", "archive"},
+              },
+              {
+                  "",
+                  "--chat-type",
+                  "<kind>",
+                  "Scope global search by chat type (private, group, channel, "
+                  "community)",
+                  {"private", "group", "channel", "community"},
               },
               {
                   "-n",
@@ -1567,7 +2301,11 @@ CommandSpec get_search_spec() {
       },
       {
           "files",
-          "<query> [-t|--type <doc|photo|video|audio|all>] [-n|--limit "
+          "<query> [-t|--type <doc|photo|video|audio|voice|video_note|"
+          "animation|all>] [-c|--chat <chat_id>] [--topic <id>] "
+          "[-S|--since <time>] [-U|--until <time>] "
+          "[--chat-list <main|archive>] "
+          "[--chat-type <private|group|channel|community>] [-n|--limit "
           "<count>] "
           "[-o|--offset <count>] [-v|--verbose]",
           "Search file and media attachments",
@@ -1576,9 +2314,65 @@ CommandSpec get_search_spec() {
                   "-t",
                   "--type",
                   "<type>",
-                  "Filter attachment type: doc, photo, video, audio, all "
-                  "(default: doc)",
-                  {"doc", "photo", "video", "audio", "all"},
+                  "Filter attachment type (doc, document, photo, image, video, "
+                  "audio, voice, video_note, animation, gif, all; default: "
+                  "doc)",
+                  {
+                      "doc",
+                      "document",
+                      "photo",
+                      "image",
+                      "video",
+                      "audio",
+                      "voice",
+                      "video_note",
+                      "animation",
+                      "gif",
+                      "all",
+                  },
+              },
+              {
+                  "-c",
+                  "--chat",
+                  "<chat_id>",
+                  "Restrict file search to target chat",
+                  {},
+              },
+              {
+                  "",
+                  "--topic",
+                  "<id>",
+                  "Restrict file search to forum topic (requires -c|--chat)",
+                  {},
+              },
+              {
+                  "-S",
+                  "--since",
+                  "<time>",
+                  "Filter files from date/duration",
+                  {},
+              },
+              {
+                  "-U",
+                  "--until",
+                  "<time>",
+                  "Filter files up to date/duration",
+                  {},
+              },
+              {
+                  "",
+                  "--chat-list",
+                  "<list>",
+                  "Scope global search to chat list (main or archive)",
+                  {"main", "archive"},
+              },
+              {
+                  "",
+                  "--chat-type",
+                  "<kind>",
+                  "Scope global search by chat type (private, group, channel, "
+                  "community)",
+                  {"private", "group", "channel", "community"},
               },
               {
                   "-n",
@@ -1610,7 +2404,7 @@ CommandSpec get_story_spec() {
           SubcommandSpec{
               "post",
               "[-p|--photo <path>|-v|--video <path>|-f|--file <path>] "
-              "[-c|--caption <caption>] [--privacy "
+              "[-c|--caption <caption>] [--parse-mode <mode>] [--privacy "
               "everyone|contacts|close_friends] "
               "[--period <time>] [--pinned] [--protect] "
               "[-l|--link <url>] [-r|--reaction <emoji>] [-C|--chat <id>]",
@@ -1644,6 +2438,13 @@ CommandSpec get_story_spec() {
                       "<caption>",
                       "Story caption (supports URLs and Markdown formatting)",
                       {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--parse-mode",
+                      "<mode>",
+                      "Caption parser mode (markdown, markdownv2, html, plain)",
+                      {"markdown", "markdownv2", "html", "plain"},
                   },
                   OptionSpec{
                       "",
@@ -1707,8 +2508,8 @@ CommandSpec get_story_spec() {
           SubcommandSpec{
               "edit",
               "-s|--story-id <id> [-p|--photo <path>|-v|--video <path>] "
-              "[-c|--caption <caption>] [-l|--link <url>] "
-              "[-r|--reaction <emoji>] [-C|--chat <id>]",
+              "[-c|--caption <caption>] [--parse-mode <mode>] "
+              "[-l|--link <url>] [-r|--reaction <emoji>] [-C|--chat <id>]",
               "Edit content, caption, or interactive stickers of a posted "
               "story",
               {
@@ -1740,6 +2541,13 @@ CommandSpec get_story_spec() {
                       "New story caption (supports URLs and Markdown "
                       "formatting)",
                       {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--parse-mode",
+                      "<mode>",
+                      "Caption parser mode (markdown, markdownv2, html, plain)",
+                      {"markdown", "markdownv2", "html", "plain"},
                   },
                   OptionSpec{
                       "-l",
@@ -2163,9 +2971,25 @@ CommandSpec get_status_spec() {
           },
           SubcommandSpec{
               "current",
-              "[-h|--help]",
+              "[-C|--chat <id>]",
               "Show currently active custom emoji status",
-              {OptionSpec{"-h", "--help", "", "Show status current help", {}}},
+              {
+                  OptionSpec{
+                      "-C",
+                      "--chat",
+                      "<id>",
+                      "Target supergroup/channel ID (default: personal "
+                      "account)",
+                      {},
+                  },
+                  OptionSpec{
+                      "-h",
+                      "--help",
+                      "",
+                      "Show status current help",
+                      {},
+                  },
+              },
           },
       },
       {},
