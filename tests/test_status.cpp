@@ -1,7 +1,9 @@
+#include "grm/app.hpp"
 #include "grm/cmd_status.hpp"
 #include "grm/json_utils.hpp"
 #include <cstdlib>
 #include <iostream>
+#include <sstream>
 
 static void test_assert(bool cond, const char *msg, int line) {
   if (!cond) {
@@ -230,10 +232,68 @@ void test_status_json_builders() {
   std::cout << "[PASS] test_status_json_builders\n";
 }
 
+struct StatusCoutCapture {
+  std::ostringstream buf;
+  std::streambuf *orig{nullptr};
+  StatusCoutCapture() : orig(std::cout.rdbuf(buf.rdbuf())) {}
+  ~StatusCoutCapture() { std::cout.rdbuf(orig); }
+  StatusCoutCapture(const StatusCoutCapture &) = delete;
+  StatusCoutCapture &operator=(const StatusCoutCapture &) = delete;
+  StatusCoutCapture(StatusCoutCapture &&) = delete;
+  StatusCoutCapture &operator=(StatusCoutCapture &&) = delete;
+};
+
+void test_status_cli_and_dry_run() {
+  grm::Config cfg;
+  {
+    grm::App app(cfg);
+    auto r1 = app.run({"status", "current", "--chat", "bad"});
+    TEST_ASSERT(!r1.has_value());
+    TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);
+
+    auto r2 = app.run({"status", "current"});
+    TEST_ASSERT(!r2.has_value());
+    TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Auth);
+
+    auto r3 = app.run({"status", "unknown_sub"});
+    TEST_ASSERT(!r3.has_value());
+    TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);
+  }
+
+  grm::CliOptions opts;
+  opts.format = grm::fmt::OutputFormat::Json;
+  opts.dry_run = true;
+  {
+    grm::App app(cfg, opts);
+    StatusCoutCapture cap;
+    auto r =
+        app.run({"status", "set", "-e", "538289", "-d", "1h", "-C", "-100123"});
+    TEST_ASSERT(r.has_value() && *r == 0);
+    auto j = grm::JsonValue::parse(cap.buf.str());
+    TEST_ASSERT(j.has_value());
+    TEST_ASSERT(j->get_string("status").value_or("") == "dry_run");
+    TEST_ASSERT(j->get_string("action").value_or("") == "status.set");
+    TEST_ASSERT(j->get_bool("dry_run").value_or(false));
+    TEST_ASSERT(j->get_int("duration_seconds").value_or(0) == 3600);
+  }
+  {
+    grm::App app(cfg, opts);
+    StatusCoutCapture cap;
+    auto r = app.run({"status", "clear"});
+    TEST_ASSERT(r.has_value() && *r == 0);
+    auto j = grm::JsonValue::parse(cap.buf.str());
+    TEST_ASSERT(j.has_value());
+    TEST_ASSERT(j->get_string("action").value_or("") == "status.clear");
+    TEST_ASSERT(j->get_string("scope").value_or("") == "user");
+  }
+  std::cout << "[PASS] test_status_cli_and_dry_run\n";
+}
+
 int main() {
   test_duration_parsing();
   test_status_args_parsing();
   test_status_json_builders();
+  test_status_cli_and_dry_run();
   std::cout << "All Emoji Status unit tests passed successfully!\n";
   return 0;
 }

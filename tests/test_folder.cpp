@@ -1,6 +1,7 @@
 #include "grm/app.hpp"
 #include "grm/command_registry.hpp"
 #include "grm/formatter.hpp"
+#include "grm/json_utils.hpp"
 #include <cstdlib>
 #include <iostream>
 #include <sstream>
@@ -94,14 +95,152 @@ void test_folder_cli_validation() {
   auto r6 = app.run({"folder", "delete", "1", "extra"});
   TEST_ASSERT(!r6.has_value());
   TEST_ASSERT(r6.error().contains("Unexpected extra argument"));
+  TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);
+
+  // Stage 2 validation: color bounds, boolean filter invalid value, invite &
+  // info
+  auto r7 = app.run({"folder", "create", "Work", "--color", "99"});
+  TEST_ASSERT(!r7.has_value());
+  TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);
+
+  auto r8 = app.run({"folder", "edit", "1", "--exclude-read=maybe"});
+  TEST_ASSERT(!r8.has_value());
+  TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);
+
+  auto r9 = app.run({"folder", "info", "bad_id"});
+  TEST_ASSERT(!r9.has_value());
+  TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);
+
+  auto r10 = app.run({"folder", "invite", "delete", "1"});
+  TEST_ASSERT(!r10.has_value());
+  TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);
+
+  auto r11 = app.run({
+      "folder",
+      "invite",
+      "1",
+      "--create",
+      "--delete",
+      "https://t.me/addlist/x",
+  });
+  TEST_ASSERT(!r11.has_value());
+  TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);
 
   std::cout << "[TEST PASS] test_folder_cli_validation\n";
+}
+
+struct FolderCoutCapture {
+  std::ostringstream buf;
+  std::streambuf *orig{nullptr};
+  FolderCoutCapture() : orig(std::cout.rdbuf(buf.rdbuf())) {}
+  ~FolderCoutCapture() { std::cout.rdbuf(orig); }
+  FolderCoutCapture(const FolderCoutCapture &) = delete;
+  FolderCoutCapture &operator=(const FolderCoutCapture &) = delete;
+  FolderCoutCapture(FolderCoutCapture &&) = delete;
+  FolderCoutCapture &operator=(FolderCoutCapture &&) = delete;
+};
+
+static std::string run_folder_dry_json(const std::vector<std::string> &args) {
+  grm::Config cfg;
+  grm::CliOptions opts;
+  opts.format = grm::fmt::OutputFormat::Json;
+  opts.dry_run = true;
+  grm::App app(cfg, opts);
+
+  FolderCoutCapture cap;
+  auto res = app.run(args);
+  TEST_ASSERT(res.has_value() && *res == 0);
+  TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Ok);
+  return cap.buf.str();
+}
+
+void test_folder_stage2_dry_run_mutations() {
+  {
+    auto out = run_folder_dry_json({
+        "folder",
+        "create",
+        "Clients",
+        "--include-chats",
+        "10,20",
+        "--exclude-chats",
+        "30",
+        "--icon",
+        "Work",
+        "--color",
+        "3",
+        "--is-shareable",
+        "--include-bots",
+    });
+    auto j = grm::JsonValue::parse(out);
+    TEST_ASSERT(j.has_value());
+    TEST_ASSERT(j->get_string("status").value_or("") == "dry_run");
+    TEST_ASSERT(j->get_string("action").value_or("") == "folder.create");
+    TEST_ASSERT(j->get_bool("dry_run").value_or(false));
+    TEST_ASSERT(j->get_int("color_id").value_or(-2) == 3);
+    TEST_ASSERT(j->get_bool("is_shareable").value_or(false));
+  }
+  {
+    auto out = run_folder_dry_json({
+        "folder",
+        "edit",
+        "5",
+        "--title",
+        "Clients2",
+        "--add-excluded-chat",
+        "40",
+        "--remove-excluded-chat",
+        "30",
+        "--icon",
+        "Book",
+        "--color-id",
+        "-1",
+        "--is-shareable=false",
+        "--exclude-muted=true",
+        "--include-contacts=false",
+    });
+    auto j = grm::JsonValue::parse(out);
+    TEST_ASSERT(j.has_value());
+    TEST_ASSERT(j->get_string("action").value_or("") == "folder.edit");
+    TEST_ASSERT(j->get_int("id").value_or(0) == 5);
+    TEST_ASSERT(j->get_string("title").value_or("") == "Clients2");
+    TEST_ASSERT(j->get_int("color_id").value_or(0) == -1);
+  }
+  {
+    auto out = run_folder_dry_json({
+        "folder",
+        "invite",
+        "create",
+        "5",
+        "--name",
+        "Team",
+        "--chats",
+        "10,20",
+    });
+    auto j = grm::JsonValue::parse(out);
+    TEST_ASSERT(j.has_value());
+    TEST_ASSERT(j->get_string("action").value_or("") == "folder.invite.create");
+  }
+  {
+    auto out = run_folder_dry_json(
+        {"folder", "invite", "5", "--delete", "https://t.me/addlist/abc"});
+    auto j = grm::JsonValue::parse(out);
+    TEST_ASSERT(j.has_value());
+    TEST_ASSERT(j->get_string("action").value_or("") == "folder.invite.delete");
+  }
+  {
+    auto out = run_folder_dry_json({"folder", "delete", "5"});
+    auto j = grm::JsonValue::parse(out);
+    TEST_ASSERT(j.has_value());
+    TEST_ASSERT(j->get_string("action").value_or("") == "folder.delete");
+  }
+  std::cout << "[TEST PASS] test_folder_stage2_dry_run_mutations\n";
 }
 
 int main() {
   test_folder_spec_registration();
   test_folder_formatter();
   test_folder_cli_validation();
+  test_folder_stage2_dry_run_mutations();
   std::cout << "All test_folder assertions passed successfully!\n";
   return 0;
 }

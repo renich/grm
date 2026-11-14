@@ -1,45 +1,192 @@
 #include "grm/app.hpp"
+#include "grm/cmd_status.hpp"
 #include "grm/formatter.hpp"
 #include "grm/json_utils.hpp"
 #include "grm/list_options.hpp"
-#include <algorithm>
-#include <charconv>
-#include <format>
-#include <iostream>
-#include <regex>
-
 #include "grm/payloads.hpp"
 #include "grm/string_utils.hpp"
+#include <algorithm>
+#include <cctype>
+#include <format>
+#include <iostream>
+#include <limits>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <unistd.h>
+#include <vector>
 
 namespace grm {
 
-std::expected<int, std::string>
-App::cmd_chat_ls(const std::vector<std::string> &args) {
-  if (is_help_requested(args)) {
-    print_subcommand_help("chat", "ls");
-    return 0;
+namespace {
+
+struct InfoField {
+  std::string key;
+  std::string label;
+  std::string value;
+  bool raw_json{false};
+};
+
+struct ParsedChatLsArgs {
+  int32_t folder_id{-1};
+  bool has_folder{false};
+  bool archived{false};
+  ListOptions list_opts;
+};
+
+struct ParsedChatCreateArgs {
+  std::string kind;
+  std::string title;
+  std::string public_username;
+  std::string description;
+  bool is_private{false};
+  bool is_public{false};
+  bool is_forum{false};
+};
+
+[[nodiscard]] std::string to_lower_ascii(std::string_view input) {
+  std::string out(input);
+  for (char &ch : out) {
+    ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+  }
+  return out;
+}
+
+[[nodiscard]] std::vector<InfoField>
+filter_info_fields(const std::vector<InfoField> &fields,
+                   const std::vector<std::string> &requested) {
+  if (requested.empty()) {
+    return fields;
+  }
+  std::vector<InfoField> filtered;
+  filtered.reserve(requested.size());
+  for (const auto &req : requested) {
+    const std::string req_lower = to_lower_ascii(req);
+    for (const auto &field : fields) {
+      if (to_lower_ascii(field.key) == req_lower) {
+        filtered.push_back(field);
+        break;
+      }
+    }
+  }
+  return filtered;
+}
+
+void print_info_record(const std::vector<InfoField> &all_fields,
+                       const CliOptions &opts, std::ostream &out) {
+  const auto fields = filter_info_fields(all_fields, opts.fields);
+  const fmt::OutputFormat resolved =
+      fmt::resolve_format(opts.format, isatty(STDOUT_FILENO) == 1);
+
+  if (resolved == fmt::OutputFormat::Json ||
+      resolved == fmt::OutputFormat::JsonL) {
+    const bool pretty = opts.pretty && resolved == fmt::OutputFormat::Json;
+    out << '{';
+    for (size_t i = 0; i < fields.size(); ++i) {
+      if (i > 0) {
+        out << ',';
+      }
+      if (pretty) {
+        out << "\n  ";
+      }
+      out << '"' << escape_json_string(fields[i].key) << "\":";
+      if (pretty) {
+        out << ' ';
+      }
+      if (fields[i].raw_json) {
+        out << fields[i].value;
+      } else {
+        out << '"' << escape_json_string(fields[i].value) << '"';
+      }
+    }
+    if (pretty && !fields.empty()) {
+      out << '\n';
+    }
+    out << "}\n";
+    return;
   }
 
-  int32_t folder_id = -1;
-  bool has_folder = false;
+  if (resolved == fmt::OutputFormat::Csv) {
+    for (size_t i = 0; i < fields.size(); ++i) {
+      if (i > 0) {
+        out << ',';
+      }
+      out << fmt::escape_csv_cell(fields[i].key);
+    }
+    out << '\n';
+    for (size_t i = 0; i < fields.size(); ++i) {
+      if (i > 0) {
+        out << ',';
+      }
+      out << fmt::escape_csv_cell(fields[i].value);
+    }
+    out << '\n';
+    return;
+  }
+
+  if (resolved == fmt::OutputFormat::Markdown) {
+    out << "| Field | Value |\n| --- | --- |\n";
+    for (const auto &f : fields) {
+      out << "| " << fmt::escape_markdown_table_cell(f.label) << " | "
+          << fmt::escape_markdown_table_cell(f.value) << " |\n";
+    }
+    return;
+  }
+
+  if (resolved == fmt::OutputFormat::Plain) {
+    for (const auto &f : fields) {
+      out << f.key << '=' << f.value << '\n';
+    }
+    return;
+  }
+
+  for (const auto &f : fields) {
+    out << f.label << ": " << f.value << '\n';
+  }
+}
+
+void emit_chat_mutation(const CliOptions &opts, std::string_view action,
+                        std::string message,
+                        std::vector<fmt::MutationField> details) {
+  fmt::MutationResult result;
+  result.status = opts.dry_run ? "dry_run" : "success";
+  result.action = std::string(action);
+  result.message = std::move(message);
+  result.details = std::move(details);
+  result.dry_run = opts.dry_run;
+  fmt::Formatter::print_mutation_result(result, opts.format, opts.color_mode,
+                                        std::cout, opts.pretty, opts.fields);
+}
+
+[[nodiscard]] std::expected<ParsedChatLsArgs, std::string>
+parse_chat_ls_args(const std::vector<std::string> &args) {
+  ParsedChatLsArgs parsed;
   std::vector<std::string> filtered_args;
   filtered_args.reserve(args.size());
 
   bool end_of_options = false;
   for (size_t i = 0; i < args.size(); ++i) {
-    std::string_view arg(args[i]);
+    const std::string_view arg(args[i]);
     if (!end_of_options && arg == "--") {
       end_of_options = true;
       filtered_args.push_back(args[i]);
-    } else if (!end_of_options &&
-               (arg == "-f" || arg == "--filter" || arg == "-n" ||
-                arg == "--limit" || arg == "-t" || arg == "--topic" ||
-                arg == "-S" || arg == "--since" || arg == "--sender")) {
+      continue;
+    }
+    if (!end_of_options &&
+        (arg == "-f" || arg == "--filter" || arg == "-n" || arg == "--limit" ||
+         arg == "-t" || arg == "--topic" || arg == "-S" || arg == "--since" ||
+         arg == "--until" || arg == "--sender" || arg == "--sort")) {
       filtered_args.push_back(args[i]);
       if (i + 1 < args.size()) {
         filtered_args.push_back(args[++i]);
       }
-    } else if (!end_of_options && (arg == "-F" || arg == "--folder")) {
+      continue;
+    }
+    if (!end_of_options && arg == "--archived") {
+      parsed.archived = true;
+      continue;
+    }
+    if (!end_of_options && (arg == "-F" || arg == "--folder")) {
       if (i + 1 >= args.size()) {
         return std::unexpected(
             std::format("Missing value for {}", std::string(arg)));
@@ -48,47 +195,185 @@ App::cmd_chat_ls(const std::vector<std::string> &args) {
       if (!fid || *fid <= 0) {
         return std::unexpected("Invalid folder ID: " + args[i]);
       }
-      folder_id = *fid;
-      has_folder = true;
-    } else if (!end_of_options && arg.starts_with("--folder=")) {
-      std::string_view val = arg.substr(9);
-      auto fid = parse_int32(val);
-      if (!fid || *fid <= 0) {
-        return std::unexpected("Invalid folder ID: " + std::string(val));
-      }
-      folder_id = *fid;
-      has_folder = true;
-    } else if (!end_of_options && arg.starts_with("-F=")) {
-      std::string_view val = arg.substr(3);
-      auto fid = parse_int32(val);
-      if (!fid || *fid <= 0) {
-        return std::unexpected("Invalid folder ID: " + std::string(val));
-      }
-      folder_id = *fid;
-      has_folder = true;
-    } else {
-      filtered_args.push_back(args[i]);
+      parsed.folder_id = *fid;
+      parsed.has_folder = true;
+      continue;
     }
+    if (!end_of_options &&
+        (arg.starts_with("--folder=") || arg.starts_with("-F="))) {
+      const std::string_view val =
+          arg.starts_with("--folder=") ? arg.substr(9) : arg.substr(3);
+      auto fid = parse_int32(val);
+      if (!fid || *fid <= 0) {
+        return std::unexpected("Invalid folder ID: " + std::string(val));
+      }
+      parsed.folder_id = *fid;
+      parsed.has_folder = true;
+      continue;
+    }
+    filtered_args.push_back(args[i]);
+  }
+
+  if (parsed.archived && parsed.has_folder) {
+    return std::unexpected("Cannot specify both --archived and --folder");
   }
 
   std::vector<std::string> positionals;
   auto opts_res = ListOptions::parse(filtered_args, positionals);
   if (!opts_res) {
-    print_subcommand_help("chat", "ls");
     return std::unexpected(opts_res.error());
   }
-  const auto &opts = *opts_res;
-
-  if (opts.limit <= 0) {
+  if (opts_res->limit <= 0) {
     return std::unexpected("Invalid limit: must be greater than 0");
   }
+  parsed.list_opts = std::move(*opts_res);
+  return parsed;
+}
+
+[[nodiscard]] std::expected<ParsedChatCreateArgs, std::string>
+parse_chat_create_args(const std::vector<std::string> &args) {
+  ParsedChatCreateArgs parsed;
+  bool end_of_options = false;
+  std::vector<std::string> positionals;
+
+  for (size_t i = 0; i < args.size(); ++i) {
+    const std::string &arg = args[i];
+    if (!end_of_options && arg == "--") {
+      end_of_options = true;
+      continue;
+    }
+    if (!end_of_options && arg == "--private") {
+      parsed.is_private = true;
+    } else if (!end_of_options && arg == "--public") {
+      parsed.is_public = true;
+      if (i + 1 >= args.size() || args[i + 1].starts_with('-')) {
+        return std::unexpected("Missing username value for --public");
+      }
+      parsed.public_username = args[++i];
+    } else if (!end_of_options && arg.starts_with("--public=")) {
+      parsed.is_public = true;
+      parsed.public_username = arg.substr(9);
+    } else if (!end_of_options && arg == "--forum") {
+      parsed.is_forum = true;
+    } else if (!end_of_options && (arg == "--description" || arg == "-d")) {
+      if (i + 1 >= args.size()) {
+        return std::unexpected("Missing value for " + arg);
+      }
+      parsed.description = args[++i];
+    } else if (!end_of_options && arg.starts_with("--description=")) {
+      parsed.description = arg.substr(14);
+    } else if (!end_of_options && arg.starts_with('-')) {
+      return std::unexpected("Unknown option: " + arg);
+    } else {
+      positionals.push_back(arg);
+    }
+  }
+
+  if (parsed.is_private && parsed.is_public) {
+    return std::unexpected("Cannot specify both --private and --public");
+  }
+  if (parsed.is_public) {
+    if (parsed.public_username.starts_with('@')) {
+      parsed.public_username.erase(0, 1);
+    }
+    if (parsed.public_username.empty()) {
+      return std::unexpected("Public username cannot be empty");
+    }
+  }
+  if (positionals.size() < 2) {
+    return std::unexpected("Usage: grm chat create <group|channel> "
+                           "[--private|--public <username>] "
+                           "[--forum] [--description <text>] \"<title>\"");
+  }
+  if (positionals.size() > 2) {
+    return std::unexpected("Unexpected extra argument: " + positionals[2]);
+  }
+
+  parsed.kind = positionals[0];
+  parsed.title = positionals[1];
+  if (parsed.kind != "group" && parsed.kind != "channel") {
+    return std::unexpected("Invalid chat kind '" + parsed.kind +
+                           "': expected 'group' or 'channel'");
+  }
+  if (parsed.title.empty()) {
+    return std::unexpected("Chat title cannot be empty");
+  }
+  if (parsed.is_forum && parsed.kind == "channel") {
+    return std::unexpected(
+        "Channels cannot be forums; omit --forum or use 'group --forum'");
+  }
+  return parsed;
+}
+
+[[nodiscard]] std::expected<int64_t, std::string>
+parse_single_chat_id(const std::vector<std::string> &args,
+                     std::string_view usage) {
+  if (args.empty()) {
+    return std::unexpected(std::string(usage));
+  }
+  if (args.size() > 1) {
+    if (args[1].starts_with('-')) {
+      return std::unexpected("Unknown option: " + args[1]);
+    }
+    return std::unexpected("Unexpected extra argument: " + args[1]);
+  }
+  if (args[0].starts_with('-') && !parse_int64(args[0]).has_value()) {
+    return std::unexpected("Unknown option: " + args[0]);
+  }
+  return parse_int64(args[0]);
+}
+
+[[nodiscard]] std::expected<int32_t, std::string>
+parse_mute_duration(std::string_view val) {
+  if (val == "forever") {
+    return std::numeric_limits<int32_t>::max();
+  }
+  auto parsed = parse_duration_string(val);
+  if (!parsed) {
+    return std::unexpected(parsed.error());
+  }
+  if (*parsed <= 0) {
+    return std::unexpected(
+        "Mute duration must be greater than 0 (use 'chat unmute' to unmute)");
+  }
+  return *parsed;
+}
+
+[[nodiscard]] std::string build_chat_list_object(bool archived, bool has_folder,
+                                                 int32_t folder_id) {
+  if (has_folder) {
+    return std::format(R"({{"@type": "chatListFolder", "chat_folder_id": {}}})",
+                       folder_id);
+  }
+  if (archived) {
+    return R"({"@type": "chatListArchive"})";
+  }
+  return R"({"@type": "chatListMain"})";
+}
+
+} // namespace
+
+std::expected<int, std::string>
+App::cmd_chat_ls(const std::vector<std::string> &args) {
+  if (is_help_requested(args)) {
+    print_subcommand_help("chat", "ls");
+    return 0;
+  }
+
+  auto parsed_res = parse_chat_ls_args(args);
+  if (!parsed_res) {
+    return fail(ExitCode::Usage, parsed_res.error());
+  }
+  const auto &parsed = *parsed_res;
+  const auto &opts = parsed.list_opts;
 
   if (auto res = ensure_authenticated(); !res) {
     return std::unexpected(res.error());
   }
 
   std::string chat_query;
-  if (!has_folder && opts.has_filter && opts.filter_patterns.size() == 1) {
+  if (!parsed.has_folder && !parsed.archived && opts.has_filter &&
+      opts.filter_patterns.size() == 1) {
     chat_query = opts.filter_patterns[0];
   }
 
@@ -98,8 +383,7 @@ App::cmd_chat_ls(const std::vector<std::string> &args) {
         R"({{"query": "{}", "limit": 100}})", escape_json_string(chat_query));
     if (auto search_res =
             client_->send_request("searchChats", search_req, 5.0)) {
-      auto found_ids = search_res->get_array("chat_ids");
-      for (const auto &val : found_ids) {
+      for (const auto &val : search_res->get_array("chat_ids")) {
         if (auto cid = val.as_int64()) {
           target_chat_ids.push_back(*cid);
         }
@@ -108,30 +392,21 @@ App::cmd_chat_ls(const std::vector<std::string> &args) {
   }
 
   if (target_chat_ids.empty()) {
-    std::string load_req =
-        has_folder
-            ? std::format(
-                  R"({{"chat_list": {{"@type": "chatListFolder", "chat_folder_id": {}}}, "limit": 100}})",
-                  folder_id)
-            : R"({"limit": 100})";
-    auto load_res = client_->send_request("loadChats", load_req, 5.0);
-    if (!load_res) {
+    const std::string chat_list_json = build_chat_list_object(
+        parsed.archived, parsed.has_folder, parsed.folder_id);
+    const std::string list_req =
+        std::format(R"({{"chat_list": {}, "limit": 100}})", chat_list_json);
+    if (auto load_res = client_->send_request("loadChats", list_req, 5.0);
+        !load_res) {
       grm::log::debug("loadChats: " + load_res.error());
     }
 
-    std::string chats_req =
-        has_folder
-            ? std::format(
-                  R"({{"chat_list": {{"@type": "chatListFolder", "chat_folder_id": {}}}, "limit": 100}})",
-                  folder_id)
-            : R"({"limit": 100})";
-    auto chats_res = client_->send_request("getChats", chats_req, 10.0);
+    auto chats_res = client_->send_request("getChats", list_req, 10.0);
     if (!chats_res) {
-      return std::unexpected("Failed to get chats: " + chats_res.error());
+      return fail(ExitCode::TdError,
+                  "Failed to get chats: " + chats_res.error());
     }
-
-    auto chat_ids = chats_res->get_array("chat_ids");
-    for (const auto &id_val : chat_ids) {
+    for (const auto &id_val : chats_res->get_array("chat_ids")) {
       if (auto cid = id_val.as_int64()) {
         target_chat_ids.push_back(*cid);
       }
@@ -139,53 +414,73 @@ App::cmd_chat_ls(const std::vector<std::string> &args) {
   }
 
   std::vector<fmt::ChatItem> items;
-  items.reserve(
-      std::min(target_chat_ids.size(), static_cast<size_t>(opts.limit)));
+  items.reserve(target_chat_ids.size());
 
+  const bool defer_limit = opts.sort_explicit || opts.reverse_order;
   for (const int64_t cid : target_chat_ids) {
-    if (items.size() >= static_cast<size_t>(opts.limit)) {
+    if (!defer_limit && items.size() >= static_cast<size_t>(opts.limit)) {
       break;
     }
     const std::string chat_req = std::format(R"({{"chat_id": {}}})", cid);
     auto chat_info = client_->send_request("getChat", chat_req, 3.0);
-    if (chat_info) {
-      std::string title = chat_info->get_string("title").value_or("Private");
-      std::string type_name = "Chat";
-      if (auto type_obj = chat_info->get_object("type")) {
-        type_name = type_obj->get_type().value_or("Chat");
-      }
-      int32_t unread =
-          static_cast<int32_t>(chat_info->get_int("unread_count").value_or(0));
-      int64_t last_date = 0;
-      if (auto last_msg = chat_info->get_object("last_message")) {
-        last_date = last_msg->get_int("date").value_or(0);
-      }
-
-      if (!opts.matches_since(last_date)) {
-        continue;
-      }
-
-      if (!opts.matches_filter_multi({title, type_name, std::to_string(cid)})) {
-        continue;
-      }
-
-      items.push_back(fmt::ChatItem{
-          .id = cid,
-          .type = type_name,
-          .title = title,
-          .unread_count = unread,
-          .last_message_date = last_date,
-      });
+    if (!chat_info) {
+      continue;
     }
+
+    const std::string title =
+        chat_info->get_string("title").value_or("Private");
+    std::string type_name = "Chat";
+    if (auto type_obj = chat_info->get_object("type")) {
+      type_name = type_obj->get_type().value_or("Chat");
+    }
+    const auto unread =
+        static_cast<int32_t>(chat_info->get_int("unread_count").value_or(0));
+    const bool marked_unread =
+        chat_info->get_bool("is_marked_as_unread").value_or(false);
+    int64_t last_date = 0;
+    if (auto last_msg = chat_info->get_object("last_message")) {
+      last_date = last_msg->get_int("date").value_or(0);
+    }
+
+    if (opts.unread_only && unread <= 0 && !marked_unread) {
+      continue;
+    }
+    if (!opts.matches_time_range(last_date)) {
+      continue;
+    }
+    if (!opts.matches_filter_multi({title, type_name, std::to_string(cid)})) {
+      continue;
+    }
+
+    items.push_back(fmt::ChatItem{
+        .id = cid,
+        .type = type_name,
+        .title = title,
+        .unread_count = unread,
+        .last_message_date = last_date,
+    });
   }
 
-  if (opts.reverse_order) {
+  if (opts.sort_explicit) {
+    std::ranges::stable_sort(
+        items, [&](const fmt::ChatItem &a, const fmt::ChatItem &b) {
+          if (opts.sort_order == SortOrder::Asc) {
+            return a.last_message_date < b.last_message_date;
+          }
+          return a.last_message_date > b.last_message_date;
+        });
+  } else if (opts.reverse_order) {
     std::ranges::reverse(items);
+  }
+
+  if (items.size() > static_cast<size_t>(opts.limit)) {
+    items.resize(static_cast<size_t>(opts.limit));
   }
 
   fmt::Formatter::render(items, "chat.ls", options_.format, options_.color_mode,
                          std::cout,
-                         (options_.verbosity >= log::VerbosityLevel::Verbose));
+                         (options_.verbosity >= log::VerbosityLevel::Verbose),
+                         options_.pretty, options_.fields);
   return 0;
 }
 
@@ -196,71 +491,90 @@ App::cmd_chat_create(const std::vector<std::string> &args) {
     return 0;
   }
 
-  bool is_private = false;
-  bool is_public = false;
-  bool end_of_options = false;
-  std::vector<std::string> positionals;
-
-  for (const auto &arg : args) {
-    if (!end_of_options && arg == "--") {
-      end_of_options = true;
-    } else if (!end_of_options && arg == "--private") {
-      is_private = true;
-    } else if (!end_of_options && arg == "--public") {
-      is_public = true;
-    } else if (!end_of_options && arg.starts_with('-')) {
-      return std::unexpected("Unknown option: " + arg);
-    } else {
-      positionals.push_back(arg);
-    }
+  auto parsed_res = parse_chat_create_args(args);
+  if (!parsed_res) {
+    return fail(ExitCode::Usage, parsed_res.error());
   }
+  const auto &parsed = *parsed_res;
 
-  if (is_private && is_public) {
-    return std::unexpected("Cannot specify both --private and --public");
+  std::vector<fmt::MutationField> details = {
+      {"kind", parsed.kind, false},
+      {"title", parsed.title, false},
+      {"is_forum", parsed.is_forum ? "true" : "false", true},
+  };
+  if (parsed.is_public) {
+    details.push_back({"username", parsed.public_username, false});
+  }
+  if (!parsed.description.empty()) {
+    details.push_back({"description", parsed.description, false});
   }
 
-  if (positionals.size() < 2) {
-    print_subcommand_help("chat", "create");
-    return std::unexpected("Usage: grm chat create <group|channel> "
-                           "[--private] \"<title>\"");
-  }
-  if (positionals.size() > 2) {
-    return std::unexpected("Unexpected extra argument: " + positionals[2]);
-  }
-
-  const std::string &kind = positionals[0];
-  const std::string &title = positionals[1];
-
-  if (kind != "group" && kind != "channel") {
-    return std::unexpected("Invalid chat kind '" + kind +
-                           "': expected 'group' or 'channel'");
-  }
-  if (title.empty()) {
-    return std::unexpected("Chat title cannot be empty");
-  }
-  if (is_public) {
-    return std::unexpected(
-        "Creating a public " + kind +
-        " requires assigning a @username (not supported by 'chat create'; "
-        "use --private or omit --public)");
+  if (options_.dry_run) {
+    emit_chat_mutation(
+        options_, "chat.create",
+        std::format("Would create {} '{}'", parsed.kind, parsed.title),
+        std::move(details));
+    return 0;
   }
 
   if (auto res = ensure_authenticated(); !res) {
     return std::unexpected(res.error());
   }
 
-  std::string method = (kind == "channel") ? "createNewSupergroupChat"
-                                           : "createNewBasicGroupChat";
-  std::string payload = (kind == "channel")
-                            ? payloads::build_create_channel_payload(title)
-                            : payloads::build_create_group_payload(title);
+  std::string method = "createNewBasicGroupChat";
+  std::string payload;
+  if (parsed.kind == "channel") {
+    method = "createNewSupergroupChat";
+    payload = payloads::build_create_channel_payload(parsed.title,
+                                                     parsed.description);
+  } else if (parsed.is_forum || parsed.is_public ||
+             !parsed.description.empty()) {
+    method = "createNewSupergroupChat";
+    payload = payloads::build_create_supergroup_payload({
+        .title = parsed.title,
+        .is_forum = parsed.is_forum,
+        .is_channel = false,
+        .description = parsed.description,
+    });
+  } else {
+    payload = payloads::build_create_group_payload(parsed.title);
+  }
 
   auto res = client_->send_request(method, payload, 10.0);
   if (!res) {
-    return std::unexpected("Failed to create " + kind + ": " + res.error());
+    return fail(ExitCode::TdError,
+                "Failed to create " + parsed.kind + ": " + res.error());
   }
 
-  grm::log::info(kind + " created successfully: " + title);
+  const int64_t chat_id = res->get_int("id").value_or(0);
+  if (chat_id != 0) {
+    details.insert(details.begin(), {"chat_id", std::to_string(chat_id), true});
+  }
+
+  if (parsed.is_public) {
+    int64_t supergroup_id = 0;
+    if (auto type_obj = res->get_object("type")) {
+      supergroup_id = type_obj->get_int("supergroup_id").value_or(0);
+    }
+    if (supergroup_id <= 0) {
+      return fail(ExitCode::TdError,
+                  "Created chat does not expose a supergroup_id for --public");
+    }
+    const std::string uname_payload =
+        payloads::build_set_supergroup_username_payload(supergroup_id,
+                                                        parsed.public_username);
+    auto uname_res =
+        client_->send_request("setSupergroupUsername", uname_payload, 10.0);
+    if (!uname_res) {
+      return fail(ExitCode::TdError,
+                  "Chat created but failed to assign username @" +
+                      parsed.public_username + ": " + uname_res.error());
+    }
+  }
+
+  emit_chat_mutation(options_, "chat.create",
+                     std::format("Created {} '{}'", parsed.kind, parsed.title),
+                     std::move(details));
   return 0;
 }
 
@@ -271,27 +585,131 @@ App::cmd_chat_info(const std::vector<std::string> &args) {
     return 0;
   }
 
-  if (args.empty()) {
-    print_subcommand_help("chat", "info");
-    return std::unexpected("Usage: grm chat info <chat_id>");
+  auto cid_res = parse_single_chat_id(args, "Usage: grm chat info <chat_id>");
+  if (!cid_res) {
+    return fail(ExitCode::Usage, cid_res.error());
   }
-
-  auto cid_res = parse_int64(args[0]);
-  if (!cid_res)
-    return std::unexpected(cid_res.error());
   const int64_t chat_id = *cid_res;
 
-  if (auto res = ensure_authenticated(); !res)
+  if (auto res = ensure_authenticated(); !res) {
     return std::unexpected(res.error());
+  }
   ensure_chat_loaded(chat_id);
 
   const std::string req = std::format(R"({{"chat_id": {}}})", chat_id);
   auto chat_res = client_->send_request("getChat", req, 5.0);
   if (!chat_res) {
-    return std::unexpected("Failed to get chat info: " + chat_res.error());
+    return fail(ExitCode::TdError,
+                "Failed to get chat info: " + chat_res.error());
   }
 
-  std::cout << chat_res->to_string() << '\n';
+  std::string type_name = "unknown";
+  int64_t basic_group_id = 0;
+  int64_t supergroup_id = 0;
+  bool is_channel = false;
+  if (auto type_obj = chat_res->get_object("type")) {
+    type_name = type_obj->get_type().value_or("unknown");
+    basic_group_id = type_obj->get_int("basic_group_id").value_or(0);
+    supergroup_id = type_obj->get_int("supergroup_id").value_or(0);
+    is_channel = type_obj->get_bool("is_channel").value_or(false);
+  }
+
+  std::string description;
+  std::string invite_link;
+  int64_t member_count = 0;
+  bool has_member_count = false;
+  int64_t slow_mode_delay = 0;
+  int64_t linked_chat_id = 0;
+
+  if (basic_group_id > 0) {
+    if (auto full = client_->send_request(
+            "getBasicGroupFullInfo",
+            payloads::build_get_basic_group_full_info_payload(basic_group_id),
+            5.0)) {
+      description = full->get_string("description").value_or("");
+      member_count = static_cast<int64_t>(full->get_array("members").size());
+      has_member_count = true;
+      if (auto link_obj = full->get_object("invite_link")) {
+        invite_link = link_obj->get_string("invite_link").value_or("");
+      }
+    }
+  } else if (supergroup_id > 0) {
+    if (auto full = client_->send_request(
+            "getSupergroupFullInfo",
+            payloads::build_get_supergroup_full_info_payload(supergroup_id),
+            5.0)) {
+      description = full->get_string("description").value_or("");
+      member_count = full->get_int("member_count").value_or(0);
+      has_member_count = true;
+      slow_mode_delay = full->get_int("slow_mode_delay").value_or(0);
+      linked_chat_id = full->get_int("linked_chat_id").value_or(0);
+      if (auto link_obj = full->get_object("invite_link")) {
+        invite_link = link_obj->get_string("invite_link").value_or("");
+      }
+    }
+  }
+
+  std::vector<InfoField> fields = {
+      {"id", "ID", std::to_string(chat_id), true},
+      {"title", "Title", chat_res->get_string("title").value_or(""), false},
+      {"type", "Type", type_name, false},
+      {"is_channel", "Is Channel", is_channel ? "true" : "false", true},
+      {
+          "unread_count",
+          "Unread Count",
+          std::to_string(chat_res->get_int("unread_count").value_or(0)),
+          true,
+      },
+      {
+          "is_marked_as_unread",
+          "Marked Unread",
+          chat_res->get_bool("is_marked_as_unread").value_or(false) ? "true"
+                                                                    : "false",
+          true,
+      },
+      {
+          "view_as_topics",
+          "Forum / View as Topics",
+          chat_res->get_bool("view_as_topics").value_or(false) ? "true"
+                                                               : "false",
+          true,
+      },
+      {
+          "has_protected_content",
+          "Protected Content",
+          chat_res->get_bool("has_protected_content").value_or(false) ? "true"
+                                                                      : "false",
+          true,
+      },
+  };
+  if (has_member_count) {
+    fields.push_back(
+        {"member_count", "Members", std::to_string(member_count), true});
+  }
+  if (!description.empty()) {
+    fields.push_back({"description", "Description", description, false});
+  }
+  if (!invite_link.empty()) {
+    fields.push_back({"invite_link", "Invite Link", invite_link, false});
+  }
+  if (slow_mode_delay > 0) {
+    fields.push_back({
+        "slow_mode_delay",
+        "Slow Mode (s)",
+        std::to_string(slow_mode_delay),
+        true,
+    });
+  }
+  if (linked_chat_id != 0) {
+    fields.push_back({
+        "linked_chat_id",
+        "Linked Chat ID",
+        std::to_string(linked_chat_id),
+        true,
+    });
+  }
+
+  print_info_record(fields, options_, std::cout);
   return 0;
 }
 
@@ -303,30 +721,48 @@ App::cmd_chat_set_title(const std::vector<std::string> &args) {
   }
 
   if (args.size() < 2) {
-    print_subcommand_help("chat", "set-title");
-    return std::unexpected(
-        "Usage: grm chat set-title <chat_id> \"<new_title>\"");
+    return fail(ExitCode::Usage,
+                "Usage: grm chat set-title <chat_id> \"<new_title>\"");
+  }
+  if (args.size() > 2) {
+    return fail(ExitCode::Usage, "Unexpected extra argument: " + args[2]);
   }
 
   auto cid_res = parse_int64(args[0]);
-  if (!cid_res)
-    return std::unexpected(cid_res.error());
+  if (!cid_res) {
+    return fail(ExitCode::Usage, cid_res.error());
+  }
   const int64_t chat_id = *cid_res;
   const std::string &title = args[1];
+  if (title.empty()) {
+    return fail(ExitCode::Usage, "Chat title cannot be empty");
+  }
 
-  if (auto res = ensure_authenticated(); !res)
+  std::vector<fmt::MutationField> details = {
+      {"chat_id", std::to_string(chat_id), true},
+      {"title", title, false},
+  };
+  if (options_.dry_run) {
+    emit_chat_mutation(options_, "chat.set_title",
+                       std::format("Would set title of chat {}", chat_id),
+                       std::move(details));
+    return 0;
+  }
+
+  if (auto res = ensure_authenticated(); !res) {
     return std::unexpected(res.error());
+  }
   ensure_chat_loaded(chat_id);
 
   const std::string payload =
       payloads::build_set_chat_title_payload(chat_id, title);
-
-  auto res = client_->send_request("setChatTitle", payload, 10.0);
-  if (!res) {
-    return std::unexpected("Failed to set chat title: " + res.error());
+  if (auto res = client_->send_request("setChatTitle", payload, 10.0); !res) {
+    return fail(ExitCode::TdError, "Failed to set chat title: " + res.error());
   }
 
-  grm::log::info("Chat title updated successfully.");
+  emit_chat_mutation(options_, "chat.set_title",
+                     std::format("Updated title for chat {}", chat_id),
+                     std::move(details));
   return 0;
 }
 
@@ -338,34 +774,48 @@ App::cmd_chat_set_desc(const std::vector<std::string> &args) {
   }
 
   if (args.size() < 2) {
-    print_subcommand_help("chat", "set-desc");
-    return std::unexpected(
-        "Usage: grm chat set-desc <chat_id> \"<description>\"");
+    return fail(ExitCode::Usage,
+                "Usage: grm chat set-desc <chat_id> \"<description>\"");
+  }
+  if (args.size() > 2) {
+    return fail(ExitCode::Usage, "Unexpected extra argument: " + args[2]);
   }
 
   auto cid_res = parse_int64(args[0]);
-  if (!cid_res)
-    return std::unexpected(cid_res.error());
+  if (!cid_res) {
+    return fail(ExitCode::Usage, cid_res.error());
+  }
   const int64_t chat_id = *cid_res;
   const std::string &desc = args[1];
 
-  if (auto res = ensure_authenticated(); !res)
-    return std::unexpected(res.error());
-  ensure_chat_loaded(chat_id);
-
-  const std::string payload = std::format(
-      R"({{
-        "chat_id": {},
-        "description": "{}"
-      }})",
-      chat_id, escape_json_string(desc));
-
-  auto res = client_->send_request("setChatDescription", payload, 10.0);
-  if (!res) {
-    return std::unexpected("Failed to set chat description: " + res.error());
+  std::vector<fmt::MutationField> details = {
+      {"chat_id", std::to_string(chat_id), true},
+      {"description", desc, false},
+  };
+  if (options_.dry_run) {
+    emit_chat_mutation(options_, "chat.set_desc",
+                       std::format("Would set description of chat {}", chat_id),
+                       std::move(details));
+    return 0;
   }
 
-  grm::log::info("Chat description updated successfully.");
+  if (auto res = ensure_authenticated(); !res) {
+    return std::unexpected(res.error());
+  }
+  ensure_chat_loaded(chat_id);
+
+  const std::string payload =
+      std::format(R"({{"chat_id": {}, "description": "{}"}})", chat_id,
+                  escape_json_string(desc));
+  if (auto res = client_->send_request("setChatDescription", payload, 10.0);
+      !res) {
+    return fail(ExitCode::TdError,
+                "Failed to set chat description: " + res.error());
+  }
+
+  emit_chat_mutation(options_, "chat.set_desc",
+                     std::format("Updated description for chat {}", chat_id),
+                     std::move(details));
   return 0;
 }
 
@@ -376,33 +826,57 @@ App::cmd_chat_delete(const std::vector<std::string> &args) {
     return 0;
   }
 
-  if (args.empty()) {
-    print_subcommand_help("chat", "delete");
-    return std::unexpected("Usage: grm chat delete <chat_id>");
+  bool revoke = false;
+  bool end_of_options = false;
+  std::vector<std::string> positionals;
+  for (const auto &arg : args) {
+    if (!end_of_options && arg == "--") {
+      end_of_options = true;
+    } else if (!end_of_options && arg == "--revoke") {
+      revoke = true;
+    } else if (!end_of_options && arg.starts_with('-') &&
+               !parse_int64(arg).has_value()) {
+      return fail(ExitCode::Usage, "Unknown option: " + arg);
+    } else {
+      positionals.push_back(arg);
+    }
   }
 
-  auto cid_res = parse_int64(args[0]);
-  if (!cid_res)
-    return std::unexpected(cid_res.error());
+  auto cid_res = parse_single_chat_id(
+      positionals, "Usage: grm chat delete <chat_id> [--revoke]");
+  if (!cid_res) {
+    return fail(ExitCode::Usage, cid_res.error());
+  }
+  const int64_t chat_id = *cid_res;
 
-  if (auto res = ensure_authenticated(); !res)
+  std::vector<fmt::MutationField> details = {
+      {"chat_id", std::to_string(chat_id), true},
+      {"revoke", revoke ? "true" : "false", true},
+  };
+  if (options_.dry_run) {
+    emit_chat_mutation(options_, "chat.delete",
+                       std::format("Would delete chat {}", chat_id),
+                       std::move(details));
+    return 0;
+  }
+
+  if (auto res = ensure_authenticated(); !res) {
     return std::unexpected(res.error());
-  ensure_chat_loaded(*cid_res);
+  }
+  ensure_chat_loaded(chat_id);
 
   const std::string payload = std::format(
-      R"({{
-        "chat_id": {},
-        "remove_from_chat_list": true,
-        "revoke": false
-      }})",
-      *cid_res);
-
-  auto res = client_->send_request("deleteChatHistory", payload, 10.0);
-  if (!res) {
-    return std::unexpected("Failed to delete chat history: " + res.error());
+      R"({{"chat_id": {}, "remove_from_chat_list": true, "revoke": {}}})",
+      chat_id, revoke ? "true" : "false");
+  if (auto res = client_->send_request("deleteChatHistory", payload, 10.0);
+      !res) {
+    return fail(ExitCode::TdError,
+                "Failed to delete chat history: " + res.error());
   }
 
-  grm::log::info("Chat deleted successfully.");
+  emit_chat_mutation(options_, "chat.delete",
+                     std::format("Deleted chat {}", chat_id),
+                     std::move(details));
   return 0;
 }
 
@@ -413,33 +887,39 @@ App::cmd_chat_pin(const std::vector<std::string> &args) {
     return 0;
   }
 
-  if (args.empty()) {
-    print_subcommand_help("chat", "pin");
-    return std::unexpected("Usage: grm chat pin <chat_id>");
+  auto cid_res = parse_single_chat_id(args, "Usage: grm chat pin <chat_id>");
+  if (!cid_res) {
+    return fail(ExitCode::Usage, cid_res.error());
+  }
+  const int64_t chat_id = *cid_res;
+
+  std::vector<fmt::MutationField> details = {
+      {"chat_id", std::to_string(chat_id), true},
+      {"is_pinned", "true", true},
+  };
+  if (options_.dry_run) {
+    emit_chat_mutation(options_, "chat.pin",
+                       std::format("Would pin chat {}", chat_id),
+                       std::move(details));
+    return 0;
   }
 
-  auto cid_res = parse_int64(args[0]);
-  if (!cid_res)
-    return std::unexpected(cid_res.error());
-
-  if (auto res = ensure_authenticated(); !res)
+  if (auto res = ensure_authenticated(); !res) {
     return std::unexpected(res.error());
-  ensure_chat_loaded(*cid_res);
+  }
+  ensure_chat_loaded(chat_id);
 
   const std::string payload = std::format(
-      R"({{
-        "chat_list": {{"@type": "chatListMain"}},
-        "chat_id": {},
-        "is_pinned": true
-      }})",
-      *cid_res);
-
-  auto res = client_->send_request("toggleChatIsPinned", payload, 5.0);
-  if (!res) {
-    return std::unexpected("Failed to pin chat: " + res.error());
+      R"({{"chat_list": {{"@type": "chatListMain"}}, "chat_id": {}, "is_pinned": true}})",
+      chat_id);
+  if (auto res = client_->send_request("toggleChatIsPinned", payload, 5.0);
+      !res) {
+    return fail(ExitCode::TdError, "Failed to pin chat: " + res.error());
   }
 
-  grm::log::info("Chat " + std::to_string(*cid_res) + " pinned successfully.");
+  emit_chat_mutation(options_, "chat.pin",
+                     std::format("Pinned chat {}", chat_id),
+                     std::move(details));
   return 0;
 }
 
@@ -450,65 +930,362 @@ App::cmd_chat_unpin(const std::vector<std::string> &args) {
     return 0;
   }
 
-  if (args.empty()) {
-    print_subcommand_help("chat", "unpin");
-    return std::unexpected("Usage: grm chat unpin <chat_id>");
+  auto cid_res = parse_single_chat_id(args, "Usage: grm chat unpin <chat_id>");
+  if (!cid_res) {
+    return fail(ExitCode::Usage, cid_res.error());
+  }
+  const int64_t chat_id = *cid_res;
+
+  std::vector<fmt::MutationField> details = {
+      {"chat_id", std::to_string(chat_id), true},
+      {"is_pinned", "false", true},
+  };
+  if (options_.dry_run) {
+    emit_chat_mutation(options_, "chat.unpin",
+                       std::format("Would unpin chat {}", chat_id),
+                       std::move(details));
+    return 0;
   }
 
-  auto cid_res = parse_int64(args[0]);
-  if (!cid_res)
-    return std::unexpected(cid_res.error());
-
-  if (auto res = ensure_authenticated(); !res)
+  if (auto res = ensure_authenticated(); !res) {
     return std::unexpected(res.error());
-  ensure_chat_loaded(*cid_res);
+  }
+  ensure_chat_loaded(chat_id);
 
   const std::string payload = std::format(
-      R"({{
-        "chat_list": {{"@type": "chatListMain"}},
-        "chat_id": {},
-        "is_pinned": false
-      }})",
-      *cid_res);
-
-  auto res = client_->send_request("toggleChatIsPinned", payload, 5.0);
-  if (!res) {
-    return std::unexpected("Failed to unpin chat: " + res.error());
+      R"({{"chat_list": {{"@type": "chatListMain"}}, "chat_id": {}, "is_pinned": false}})",
+      chat_id);
+  if (auto res = client_->send_request("toggleChatIsPinned", payload, 5.0);
+      !res) {
+    return fail(ExitCode::TdError, "Failed to unpin chat: " + res.error());
   }
 
-  grm::log::info("Chat " + std::to_string(*cid_res) +
-                 " unpinned successfully.");
+  emit_chat_mutation(options_, "chat.unpin",
+                     std::format("Unpinned chat {}", chat_id),
+                     std::move(details));
   return 0;
 }
 
 std::expected<int, std::string>
-App::cmd_chat_leave(const std::vector<std::string> & /*args*/) {
-  return fail(ExitCode::Error, "chat leave is not implemented yet");
+App::cmd_chat_leave(const std::vector<std::string> &args) {
+  if (is_help_requested(args)) {
+    print_subcommand_help("chat", "leave");
+    return 0;
+  }
+
+  auto cid_res = parse_single_chat_id(args, "Usage: grm chat leave <chat_id>");
+  if (!cid_res) {
+    return fail(ExitCode::Usage, cid_res.error());
+  }
+  const int64_t chat_id = *cid_res;
+
+  std::vector<fmt::MutationField> details = {
+      {"chat_id", std::to_string(chat_id), true},
+  };
+  if (options_.dry_run) {
+    emit_chat_mutation(options_, "chat.leave",
+                       std::format("Would leave chat {}", chat_id),
+                       std::move(details));
+    return 0;
+  }
+
+  if (auto res = ensure_authenticated(); !res) {
+    return std::unexpected(res.error());
+  }
+  ensure_chat_loaded(chat_id);
+
+  if (auto res = client_->send_request(
+          "leaveChat", payloads::build_leave_chat_payload(chat_id), 10.0);
+      !res) {
+    return fail(ExitCode::TdError, "Failed to leave chat: " + res.error());
+  }
+
+  emit_chat_mutation(options_, "chat.leave",
+                     std::format("Left chat {}", chat_id), std::move(details));
+  return 0;
 }
 
 std::expected<int, std::string>
-App::cmd_chat_archive(const std::vector<std::string> & /*args*/) {
-  return fail(ExitCode::Error, "chat archive is not implemented yet");
+App::cmd_chat_archive(const std::vector<std::string> &args) {
+  if (is_help_requested(args)) {
+    print_subcommand_help("chat", "archive");
+    return 0;
+  }
+
+  auto cid_res =
+      parse_single_chat_id(args, "Usage: grm chat archive <chat_id>");
+  if (!cid_res) {
+    return fail(ExitCode::Usage, cid_res.error());
+  }
+  const int64_t chat_id = *cid_res;
+
+  std::vector<fmt::MutationField> details = {
+      {"chat_id", std::to_string(chat_id), true},
+      {"chat_list", "chatListArchive", false},
+  };
+  if (options_.dry_run) {
+    emit_chat_mutation(options_, "chat.archive",
+                       std::format("Would archive chat {}", chat_id),
+                       std::move(details));
+    return 0;
+  }
+
+  if (auto res = ensure_authenticated(); !res) {
+    return std::unexpected(res.error());
+  }
+  ensure_chat_loaded(chat_id);
+
+  if (auto res = client_->send_request(
+          "addChatToList",
+          payloads::build_add_chat_to_archive_payload(chat_id, true), 5.0);
+      !res) {
+    return fail(ExitCode::TdError, "Failed to archive chat: " + res.error());
+  }
+
+  emit_chat_mutation(options_, "chat.archive",
+                     std::format("Archived chat {}", chat_id),
+                     std::move(details));
+  return 0;
 }
 
 std::expected<int, std::string>
-App::cmd_chat_unarchive(const std::vector<std::string> & /*args*/) {
-  return fail(ExitCode::Error, "chat unarchive is not implemented yet");
+App::cmd_chat_unarchive(const std::vector<std::string> &args) {
+  if (is_help_requested(args)) {
+    print_subcommand_help("chat", "unarchive");
+    return 0;
+  }
+
+  auto cid_res =
+      parse_single_chat_id(args, "Usage: grm chat unarchive <chat_id>");
+  if (!cid_res) {
+    return fail(ExitCode::Usage, cid_res.error());
+  }
+  const int64_t chat_id = *cid_res;
+
+  std::vector<fmt::MutationField> details = {
+      {"chat_id", std::to_string(chat_id), true},
+      {"chat_list", "chatListMain", false},
+  };
+  if (options_.dry_run) {
+    emit_chat_mutation(options_, "chat.unarchive",
+                       std::format("Would unarchive chat {}", chat_id),
+                       std::move(details));
+    return 0;
+  }
+
+  if (auto res = ensure_authenticated(); !res) {
+    return std::unexpected(res.error());
+  }
+  ensure_chat_loaded(chat_id);
+
+  if (auto res = client_->send_request(
+          "addChatToList",
+          payloads::build_add_chat_to_archive_payload(chat_id, false), 5.0);
+      !res) {
+    return fail(ExitCode::TdError, "Failed to unarchive chat: " + res.error());
+  }
+
+  emit_chat_mutation(options_, "chat.unarchive",
+                     std::format("Unarchived chat {}", chat_id),
+                     std::move(details));
+  return 0;
 }
 
 std::expected<int, std::string>
-App::cmd_chat_mute(const std::vector<std::string> & /*args*/) {
-  return fail(ExitCode::Error, "chat mute is not implemented yet");
+App::cmd_chat_mute(const std::vector<std::string> &args) {
+  if (is_help_requested(args)) {
+    print_subcommand_help("chat", "mute");
+    return 0;
+  }
+
+  int32_t mute_for = std::numeric_limits<int32_t>::max();
+  bool has_duration = false;
+  bool end_of_options = false;
+  std::vector<std::string> positionals;
+
+  for (size_t i = 0; i < args.size(); ++i) {
+    const std::string &arg = args[i];
+    if (!end_of_options && arg == "--") {
+      end_of_options = true;
+    } else if (!end_of_options && (arg == "--for" || arg == "--duration")) {
+      if (i + 1 >= args.size()) {
+        return fail(ExitCode::Usage, "Missing value for " + arg);
+      }
+      auto dur = parse_mute_duration(args[++i]);
+      if (!dur) {
+        return fail(ExitCode::Usage, dur.error());
+      }
+      mute_for = *dur;
+      has_duration = true;
+    } else if (!end_of_options &&
+               (arg.starts_with("--for=") || arg.starts_with("--duration="))) {
+      const std::string_view val = arg.starts_with("--for=")
+                                       ? std::string_view(arg).substr(6)
+                                       : std::string_view(arg).substr(11);
+      auto dur = parse_mute_duration(val);
+      if (!dur) {
+        return fail(ExitCode::Usage, dur.error());
+      }
+      mute_for = *dur;
+      has_duration = true;
+    } else if (!end_of_options && arg.starts_with('-') &&
+               !parse_int64(arg).has_value()) {
+      return fail(ExitCode::Usage, "Unknown option: " + arg);
+    } else {
+      positionals.push_back(arg);
+    }
+  }
+
+  auto cid_res = parse_single_chat_id(
+      positionals, "Usage: grm chat mute <chat_id> [--for <duration>]");
+  if (!cid_res) {
+    return fail(ExitCode::Usage, cid_res.error());
+  }
+  const int64_t chat_id = *cid_res;
+
+  std::vector<fmt::MutationField> details = {
+      {"chat_id", std::to_string(chat_id), true},
+      {"mute_for", std::to_string(mute_for), true},
+      {"forever", has_duration ? "false" : "true", true},
+  };
+  if (options_.dry_run) {
+    emit_chat_mutation(options_, "chat.mute",
+                       std::format("Would mute chat {}", chat_id),
+                       std::move(details));
+    return 0;
+  }
+
+  if (auto res = ensure_authenticated(); !res) {
+    return std::unexpected(res.error());
+  }
+  ensure_chat_loaded(chat_id);
+
+  if (auto res = client_->send_request(
+          "setChatNotificationSettings",
+          payloads::build_set_chat_mute_payload(chat_id, mute_for), 5.0);
+      !res) {
+    return fail(ExitCode::TdError, "Failed to mute chat: " + res.error());
+  }
+
+  emit_chat_mutation(options_, "chat.mute",
+                     std::format("Muted chat {}", chat_id), std::move(details));
+  return 0;
 }
 
 std::expected<int, std::string>
-App::cmd_chat_unmute(const std::vector<std::string> & /*args*/) {
-  return fail(ExitCode::Error, "chat unmute is not implemented yet");
+App::cmd_chat_unmute(const std::vector<std::string> &args) {
+  if (is_help_requested(args)) {
+    print_subcommand_help("chat", "unmute");
+    return 0;
+  }
+
+  auto cid_res = parse_single_chat_id(args, "Usage: grm chat unmute <chat_id>");
+  if (!cid_res) {
+    return fail(ExitCode::Usage, cid_res.error());
+  }
+  const int64_t chat_id = *cid_res;
+
+  std::vector<fmt::MutationField> details = {
+      {"chat_id", std::to_string(chat_id), true},
+      {"mute_for", "0", true},
+  };
+  if (options_.dry_run) {
+    emit_chat_mutation(options_, "chat.unmute",
+                       std::format("Would unmute chat {}", chat_id),
+                       std::move(details));
+    return 0;
+  }
+
+  if (auto res = ensure_authenticated(); !res) {
+    return std::unexpected(res.error());
+  }
+  ensure_chat_loaded(chat_id);
+
+  if (auto res = client_->send_request(
+          "setChatNotificationSettings",
+          payloads::build_set_chat_mute_payload(chat_id, 0), 5.0);
+      !res) {
+    return fail(ExitCode::TdError, "Failed to unmute chat: " + res.error());
+  }
+
+  emit_chat_mutation(options_, "chat.unmute",
+                     std::format("Unmuted chat {}", chat_id),
+                     std::move(details));
+  return 0;
 }
 
 std::expected<int, std::string>
-App::cmd_chat_unread(const std::vector<std::string> & /*args*/) {
-  return fail(ExitCode::Error, "chat unread is not implemented yet");
+App::cmd_chat_unread(const std::vector<std::string> &args) {
+  if (is_help_requested(args)) {
+    print_subcommand_help("chat", "unread");
+    return 0;
+  }
+
+  bool saw_clear = false;
+  bool saw_unread = false;
+  bool end_of_options = false;
+  std::vector<std::string> positionals;
+
+  for (const auto &arg : args) {
+    if (!end_of_options && arg == "--") {
+      end_of_options = true;
+    } else if (!end_of_options && (arg == "--clear" || arg == "--read")) {
+      saw_clear = true;
+    } else if (!end_of_options && arg == "--unread") {
+      saw_unread = true;
+    } else if (!end_of_options && arg.starts_with('-') &&
+               !parse_int64(arg).has_value()) {
+      return fail(ExitCode::Usage, "Unknown option: " + arg);
+    } else {
+      positionals.push_back(arg);
+    }
+  }
+
+  if (saw_clear && saw_unread) {
+    return fail(ExitCode::Usage,
+                "Cannot specify both --clear/--read and --unread");
+  }
+
+  auto cid_res = parse_single_chat_id(
+      positionals,
+      "Usage: grm chat unread <chat_id> [--clear|--read|--unread]");
+  if (!cid_res) {
+    return fail(ExitCode::Usage, cid_res.error());
+  }
+  const int64_t chat_id = *cid_res;
+  const bool mark_as_unread = !saw_clear;
+
+  std::vector<fmt::MutationField> details = {
+      {"chat_id", std::to_string(chat_id), true},
+      {"is_marked_as_unread", mark_as_unread ? "true" : "false", true},
+  };
+  if (options_.dry_run) {
+    emit_chat_mutation(options_, "chat.unread",
+                       std::format("Would mark chat {} as {}", chat_id,
+                                   mark_as_unread ? "unread" : "read"),
+                       std::move(details));
+    return 0;
+  }
+
+  if (auto res = ensure_authenticated(); !res) {
+    return std::unexpected(res.error());
+  }
+  ensure_chat_loaded(chat_id);
+
+  if (auto res = client_->send_request(
+          "toggleChatIsMarkedAsUnread",
+          payloads::build_toggle_chat_unread_payload(chat_id, mark_as_unread),
+          5.0);
+      !res) {
+    return fail(ExitCode::TdError,
+                "Failed to update unread state: " + res.error());
+  }
+
+  emit_chat_mutation(options_, "chat.unread",
+                     std::format("Marked chat {} as {}", chat_id,
+                                 mark_as_unread ? "unread" : "read"),
+                     std::move(details));
+  return 0;
 }
 
 } // namespace grm

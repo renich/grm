@@ -1,7 +1,9 @@
+#include "grm/app.hpp"
 #include "grm/cmd_story.hpp"
 #include "grm/json_utils.hpp"
 #include <cstdlib>
 #include <iostream>
+#include <sstream>
 
 static void test_assert(bool cond, const char *msg, int line) {
   if (!cond) {
@@ -956,6 +958,111 @@ void test_story_validation_edge_cases() {
   std::cout << "[PASS] test_story_validation_edge_cases\n";
 }
 
+struct StoryCoutCapture {
+  std::ostringstream buf;
+  std::streambuf *orig{nullptr};
+  StoryCoutCapture() : orig(std::cout.rdbuf(buf.rdbuf())) {}
+  ~StoryCoutCapture() { std::cout.rdbuf(orig); }
+  StoryCoutCapture(const StoryCoutCapture &) = delete;
+  StoryCoutCapture &operator=(const StoryCoutCapture &) = delete;
+  StoryCoutCapture(StoryCoutCapture &&) = delete;
+  StoryCoutCapture &operator=(StoryCoutCapture &&) = delete;
+};
+
+static std::string run_story_dry_json(const std::vector<std::string> &args) {
+  grm::Config cfg;
+  grm::CliOptions opts;
+  opts.format = grm::fmt::OutputFormat::Json;
+  opts.dry_run = true;
+  grm::App app(cfg, opts);
+
+  StoryCoutCapture cap;
+  auto res = app.run(args);
+  TEST_ASSERT(res.has_value() && *res == 0);
+  TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Ok);
+  return cap.buf.str();
+}
+
+void test_story_parse_mode_and_dry_run() {
+  {
+    grm::Config cfg;
+    grm::App app(cfg);
+    auto r1 =
+        app.run({"story", "post", "--photo", "a.jpg", "--parse-mode", "rst"});
+    TEST_ASSERT(!r1.has_value());
+    TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);
+
+    auto r2 =
+        app.run({"story", "edit", "10", "--caption", "hi", "--parse-mode"});
+    TEST_ASSERT(!r2.has_value());
+    TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);
+  }
+  {
+    auto out = run_story_dry_json({
+        "story",
+        "post",
+        "--photo",
+        "clip.jpg",
+        "--caption",
+        "**hi**",
+        "--parse-mode",
+        "markdown",
+    });
+    auto j = grm::JsonValue::parse(out);
+    TEST_ASSERT(j.has_value());
+    TEST_ASSERT(j->get_string("status").value_or("") == "dry_run");
+    TEST_ASSERT(j->get_string("action").value_or("") == "story.post");
+    TEST_ASSERT(j->get_string("parse_mode").value_or("") == "markdown");
+  }
+  {
+    auto out = run_story_dry_json(
+        {"story", "edit", "-s", "42", "-c", "<b>new</b>", "--parse-mode=html"});
+    auto j = grm::JsonValue::parse(out);
+    TEST_ASSERT(j.has_value());
+    TEST_ASSERT(j->get_string("action").value_or("") == "story.edit");
+    TEST_ASSERT(j->get_string("parse_mode").value_or("") == "html");
+    TEST_ASSERT(j->get_int("story_id").value_or(0) == 42);
+  }
+  {
+    auto out = run_story_dry_json({"story", "delete", "42"});
+    auto j = grm::JsonValue::parse(out);
+    TEST_ASSERT(j.has_value());
+    TEST_ASSERT(j->get_string("action").value_or("") == "story.delete");
+  }
+  {
+    auto out = run_story_dry_json({"story", "pin", "42"});
+    auto j = grm::JsonValue::parse(out);
+    TEST_ASSERT(j.has_value());
+    TEST_ASSERT(j->get_string("action").value_or("") == "story.pin");
+  }
+  {
+    auto out = run_story_dry_json({"story", "unpin", "42"});
+    auto j = grm::JsonValue::parse(out);
+    TEST_ASSERT(j.has_value());
+    TEST_ASSERT(j->get_string("action").value_or("") == "story.unpin");
+  }
+  {
+    auto out = run_story_dry_json({"story", "react", "42", "-e", "🔥"});
+    auto j = grm::JsonValue::parse(out);
+    TEST_ASSERT(j.has_value());
+    TEST_ASSERT(j->get_string("action").value_or("") == "story.react");
+  }
+  {
+    auto out =
+        run_story_dry_json({"story", "privacy", "42", "--privacy", "contacts"});
+    auto j = grm::JsonValue::parse(out);
+    TEST_ASSERT(j.has_value());
+    TEST_ASSERT(j->get_string("action").value_or("") == "story.privacy");
+  }
+  {
+    auto out = run_story_dry_json({"story", "stealth"});
+    auto j = grm::JsonValue::parse(out);
+    TEST_ASSERT(j.has_value());
+    TEST_ASSERT(j->get_string("action").value_or("") == "story.stealth");
+  }
+  std::cout << "[PASS] test_story_parse_mode_and_dry_run\n";
+}
+
 int main() {
   test_period_parsing();
   test_story_post_arg_parsing();
@@ -969,6 +1076,7 @@ int main() {
   test_story_equals_flag_parsing();
   test_caption_sanitization_and_truncation();
   test_story_validation_edge_cases();
+  test_story_parse_mode_and_dry_run();
   std::cout << "All Story unit tests passed successfully!\n";
   return 0;
 }

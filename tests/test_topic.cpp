@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
+#include <sstream>
 
 static void test_assert(bool condition, const char *msg, int line) {
   if (!condition) {
@@ -44,6 +45,25 @@ void test_topic_ls_cli_validation() {
   auto r2 = app.run({"topic", "ls", "not_a_number"});
   TEST_ASSERT(!r2.has_value());
   TEST_ASSERT(r2.error().contains("Invalid"));
+  TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);
+
+  // Stage 2: --unread and --sort reach auth on valid chat ID
+  auto r3 = app.run({"topic", "ls", "-100123", "--unread", "--sort", "asc"});
+  TEST_ASSERT(!r3.has_value());
+  TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Auth);
+
+  // Stage 2: topic info & link validation
+  auto r4 = app.run({"topic", "info", "-100123"});
+  TEST_ASSERT(!r4.has_value());
+  TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);
+
+  auto r5 = app.run({"topic", "link", "-100123", "bad_tid"});
+  TEST_ASSERT(!r5.has_value());
+  TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);
+
+  auto r6 = app.run({"topic", "link", "-100123", "42"});
+  TEST_ASSERT(!r6.has_value());
+  TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Auth);
 
   std::cout << "[PASS] test_topic_ls_cli_validation\n";
 }
