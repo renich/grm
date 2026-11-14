@@ -119,7 +119,98 @@ void test_search_cli_validation() {
 
   auto r6 = app.run({"search", "users", "alice", "--unknown"});
   TEST_ASSERT(!r6.has_value());
+  TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);
   TEST_ASSERT(r6.error().contains("Unknown option"));
+
+  auto r7 = app.run({"search", "msgs", "foo", "--type", "bogus_filter"});
+  TEST_ASSERT(!r7.has_value());
+  TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);
+  TEST_ASSERT(r7.error().contains("Invalid message filter type"));
+
+  for (const auto *chat_only_type : {
+           "pinned",
+           "mention",
+           "unread_mention",
+           "unread_reaction",
+           "unread_poll_vote",
+           "failed_to_send",
+       }) {
+    auto r = app.run({"search", "msgs", "foo", "--type", chat_only_type});
+    TEST_ASSERT(!r.has_value());
+    TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);
+    TEST_ASSERT(r.error().contains("requires -c/--chat"));
+  }
+
+  auto r8 = app.run({"search", "msgs", "foo", "--topic", "42"});
+  TEST_ASSERT(!r8.has_value());
+  TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);
+  TEST_ASSERT(r8.error().contains("--topic requires -c/--chat"));
+
+  auto r9 = app.run({"search", "msgs", "foo", "--chat-list", "bogus"});
+  TEST_ASSERT(!r9.has_value());
+  TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);
+
+  auto r10 = app.run({"search", "msgs", "foo", "--chat-type", "bogus"});
+  TEST_ASSERT(!r10.has_value());
+  TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);
+
+  auto r11 = app.run(
+      {"search", "msgs", "foo", "-c", "-100123", "--chat-list", "main"});
+  TEST_ASSERT(!r11.has_value());
+  TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);
+
+  auto r12 = app.run({"search", "msgs", "foo", "--since", "bad-date"});
+  TEST_ASSERT(!r12.has_value());
+  TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);
+
+  auto r13 = app.run({
+      "search",
+      "msgs",
+      "foo",
+      "--since",
+      "2026-06-01",
+      "--until",
+      "2026-01-01",
+  });
+  TEST_ASSERT(!r13.has_value());
+  TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);
+
+  // Valid filter & scope combinations pass validation and reach auth check.
+  for (const auto &valid_args : std::vector<std::vector<std::string>>{
+           {
+               "search",
+               "msgs",
+               "foo",
+               "--type",
+               "voice_note",
+               "--since",
+               "1h",
+               "--until",
+               "now",
+               "--chat-list",
+               "main",
+               "--chat-type",
+               "group",
+           },
+           {
+               "search",
+               "msgs",
+               "--type",
+               "pinned",
+               "-c",
+               "-100123",
+               "--topic",
+               "5",
+           },
+           {"search", "files", "report", "--type", "voice"},
+           {"search", "files", "clip", "--type", "video_note"},
+           {"search", "files", "gif", "--type", "animation"},
+       }) {
+    auto res = app.run(valid_args);
+    TEST_ASSERT(!res.has_value());
+    TEST_ASSERT(res.error().contains("api_id") ||
+                res.error().contains("credentials"));
+  }
 
   std::cout << "[TEST PASS] test_search_cli_validation\n";
 }

@@ -6,6 +6,8 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <sstream>
+#include <vector>
 
 static void test_assert(bool condition, const char *msg, int line) {
   if (!condition) {
@@ -91,9 +93,116 @@ void test_file_cli_validation() {
 
   auto r5 = app.run({"file", "get", "-100123", "--unknown"});
   TEST_ASSERT(!r5.has_value());
+  TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);
   TEST_ASSERT(r5.error().contains("Unknown option"));
 
+  auto r6 = app.run({"file", "info"});
+  TEST_ASSERT(!r6.has_value());
+  TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);
+
+  auto r7 = app.run({"file", "info", "1", "2", "3"});
+  TEST_ASSERT(!r7.has_value());
+  TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);
+
+  auto r8 = app.run({"file", "info", "not_a_number"});
+  TEST_ASSERT(!r8.has_value());
+  TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);
+
+  auto r9 = app.run({"file", "upload", "-100123"});
+  TEST_ASSERT(!r9.has_value());
+  TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);
+
+  auto r10 = app.run(
+      {"file", "upload", "-100123", "--ttl", "10", "--once", "dummy.jpg"});
+  TEST_ASSERT(!r10.has_value());
+  TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);
+
+  auto r11 =
+      app.run({"file", "upload", "-100123", "--type", "invalid", "dummy.jpg"});
+  TEST_ASSERT(!r11.has_value());
+  TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);
+
   std::cout << "[PASS] test_file_cli_validation\n";
+}
+
+void test_file_dry_run_and_types() {
+  grm::Config cfg;
+  grm::CliOptions dry_json_opts;
+  dry_json_opts.dry_run = true;
+  dry_json_opts.format = grm::fmt::OutputFormat::Json;
+
+  {
+    grm::App app(cfg, dry_json_opts);
+    std::ostringstream cap;
+    std::streambuf *old = std::cout.rdbuf(cap.rdbuf());
+    auto res =
+        app.run({"file", "get", "-100123", "--type", "voice_note", "-n", "5"});
+    std::cout.rdbuf(old);
+    TEST_ASSERT(res.has_value());
+    TEST_ASSERT(*res == 0);
+    TEST_ASSERT(cap.str().contains("\"dry_run\":true"));
+  }
+
+  const std::filesystem::path f1 = "test_file_upload_1.jpg";
+  const std::filesystem::path f2 = "test_file_upload_2.mp4";
+  {
+    std::ofstream o1(f1);
+    o1 << "img";
+    std::ofstream o2(f2);
+    o2 << "vid";
+  }
+
+  {
+    grm::App app(cfg, dry_json_opts);
+    std::ostringstream cap;
+    std::streambuf *old = std::cout.rdbuf(cap.rdbuf());
+    auto res = app.run({
+        "file",
+        "upload",
+        "-100123",
+        "-T",
+        "photo",
+        "--spoiler",
+        "--ttl",
+        "10",
+        "--caption-above",
+        "-C",
+        "Cap",
+        f1.string(),
+    });
+    std::cout.rdbuf(old);
+    TEST_ASSERT(res.has_value());
+    TEST_ASSERT(*res == 0);
+    TEST_ASSERT(cap.str().contains("\"dry_run\":true"));
+
+    grm::App app_album(cfg, dry_json_opts);
+    std::ostringstream cap_album;
+    old = std::cout.rdbuf(cap_album.rdbuf());
+    auto album_res = app_album.run({
+        "file",
+        "upload",
+        "-100123",
+        "--silent",
+        "--protect",
+        f1.string(),
+        f2.string(),
+    });
+    std::cout.rdbuf(old);
+    TEST_ASSERT(album_res.has_value());
+    TEST_ASSERT(*album_res == 0);
+    TEST_ASSERT(cap_album.str().contains("\"dry_run\":true"));
+
+    grm::App app_missing(cfg, dry_json_opts);
+    auto missing_res =
+        app_missing.run({"file", "upload", "-100123", "no_such_file_xyz.bin"});
+    TEST_ASSERT(!missing_res.has_value());
+  }
+
+  std::error_code ec;
+  std::filesystem::remove(f1, ec);
+  std::filesystem::remove(f2, ec);
+
+  std::cout << "[PASS] test_file_dry_run_and_types\n";
 }
 
 int main() {
@@ -102,6 +211,7 @@ int main() {
   test_uploader_document_payload_generation();
   test_uploader_media_payload_generation();
   test_file_cli_validation();
+  test_file_dry_run_and_types();
   std::cout << "All Uploader tests passed successfully.\n";
   return 0;
 }

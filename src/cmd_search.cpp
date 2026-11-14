@@ -28,17 +28,42 @@ void App::print_search_help(fmt::OutputFormat format) {
   }
 }
 
+namespace {
+
+struct CommandError {
+  ExitCode code{ExitCode::Error};
+  std::string message;
+};
+
+struct SearchMessageFilterSpec {
+  std::string td_type;
+  bool chat_only{false};
+};
+
 struct SearchArgs {
   std::string query;
   int limit{20};
   int offset{0};
   int64_t chat_id{0};
+  int64_t topic_id{0};
   std::string type_filter{"doc"};
   bool type_explicit{false};
+  int64_t since_timestamp{0};
+  int64_t until_timestamp{0};
+  std::string chat_list;
+  std::string chat_type;
   bool verbose{false};
 };
 
-static std::string extract_user_username(const JsonValue &u) {
+std::string to_lower_ascii(std::string_view input) {
+  std::string out(input);
+  for (char &ch : out) {
+    ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+  }
+  return out;
+}
+
+std::string extract_user_username(const JsonValue &u) {
   if (auto usernames_obj = u.get_object("usernames")) {
     auto active = usernames_obj->get_array("active_usernames");
     if (!active.empty()) {
@@ -54,12 +79,220 @@ static std::string extract_user_username(const JsonValue &u) {
   return u.get_string("username").value_or("");
 }
 
-static bool is_valid_search_file_type(std::string_view type) {
-  return type == "doc" || type == "document" || type == "photo" ||
-         type == "image" || type == "video" || type == "audio" || type == "all";
+bool is_valid_search_file_type(std::string_view type) {
+  const std::string lower = to_lower_ascii(type);
+  return lower == "doc" || lower == "document" || lower == "photo" ||
+         lower == "image" || lower == "video" || lower == "audio" ||
+         lower == "voice" || lower == "video_note" || lower == "video-note" ||
+         lower == "animation" || lower == "gif" || lower == "all";
 }
 
-static std::expected<SearchArgs, std::string>
+std::expected<SearchMessageFilterSpec, CommandError>
+resolve_search_message_filter(std::string_view raw) {
+  const std::string lower = to_lower_ascii(raw);
+  if (lower == "all" || lower == "empty") {
+    return SearchMessageFilterSpec{"searchMessagesFilterEmpty", false};
+  }
+  if (lower == "doc" || lower == "document") {
+    return SearchMessageFilterSpec{"searchMessagesFilterDocument", false};
+  }
+  if (lower == "photo" || lower == "image") {
+    return SearchMessageFilterSpec{"searchMessagesFilterPhoto", false};
+  }
+  if (lower == "video") {
+    return SearchMessageFilterSpec{"searchMessagesFilterVideo", false};
+  }
+  if (lower == "audio") {
+    return SearchMessageFilterSpec{"searchMessagesFilterAudio", false};
+  }
+  if (lower == "voice" || lower == "voice_note" || lower == "voice-note") {
+    return SearchMessageFilterSpec{"searchMessagesFilterVoiceNote", false};
+  }
+  if (lower == "video_note" || lower == "video-note" || lower == "videonote") {
+    return SearchMessageFilterSpec{"searchMessagesFilterVideoNote", false};
+  }
+  if (lower == "animation" || lower == "gif") {
+    return SearchMessageFilterSpec{"searchMessagesFilterAnimation", false};
+  }
+  if (lower == "poll") {
+    return SearchMessageFilterSpec{"searchMessagesFilterPoll", false};
+  }
+  if (lower == "url") {
+    return SearchMessageFilterSpec{"searchMessagesFilterUrl", false};
+  }
+  if (lower == "chat_photo" || lower == "chat-photo") {
+    return SearchMessageFilterSpec{"searchMessagesFilterChatPhoto", false};
+  }
+  if (lower == "photo_and_video" || lower == "photo-and-video") {
+    return SearchMessageFilterSpec{"searchMessagesFilterPhotoAndVideo", false};
+  }
+  if (lower == "voice_and_video_note" || lower == "voice-and-video-note") {
+    return SearchMessageFilterSpec{
+        "searchMessagesFilterVoiceAndVideoNote",
+        false,
+    };
+  }
+  if (lower == "mention") {
+    return SearchMessageFilterSpec{"searchMessagesFilterMention", true};
+  }
+  if (lower == "unread_mention" || lower == "unread-mention") {
+    return SearchMessageFilterSpec{"searchMessagesFilterUnreadMention", true};
+  }
+  if (lower == "unread_reaction" || lower == "unread-reaction") {
+    return SearchMessageFilterSpec{"searchMessagesFilterUnreadReaction", true};
+  }
+  if (lower == "unread_poll_vote" || lower == "unread-poll-vote") {
+    return SearchMessageFilterSpec{"searchMessagesFilterUnreadPollVote", true};
+  }
+  if (lower == "failed" || lower == "failed_to_send" ||
+      lower == "failed-to-send") {
+    return SearchMessageFilterSpec{"searchMessagesFilterFailedToSend", true};
+  }
+  if (lower == "pinned") {
+    return SearchMessageFilterSpec{"searchMessagesFilterPinned", true};
+  }
+  return std::unexpected(CommandError{
+      ExitCode::Usage,
+      "Invalid message filter type '" + std::string(raw) +
+          "'. Valid: all, doc, photo, video, audio, voice, video_note, "
+          "animation, poll, url, photo_and_video, voice_and_video_note, "
+          "mention, unread_mention, unread_reaction, unread_poll_vote, "
+          "failed_to_send, pinned",
+  });
+}
+
+std::expected<std::string, CommandError>
+resolve_chat_list_type(std::string_view raw) {
+  const std::string lower = to_lower_ascii(raw);
+  if (lower == "main") {
+    return "chatListMain";
+  }
+  if (lower == "archive" || lower == "archived") {
+    return "chatListArchive";
+  }
+  return std::unexpected(CommandError{
+      ExitCode::Usage,
+      "Invalid chat list '" + std::string(raw) + "'. Valid: main, archive",
+  });
+}
+
+std::expected<std::string, CommandError>
+resolve_chat_type_filter(std::string_view raw) {
+  const std::string lower = to_lower_ascii(raw);
+  if (lower == "private" || lower == "dm") {
+    return "searchMessagesChatTypeFilterPrivate";
+  }
+  if (lower == "group") {
+    return "searchMessagesChatTypeFilterGroup";
+  }
+  if (lower == "channel") {
+    return "searchMessagesChatTypeFilterChannel";
+  }
+  if (lower == "community") {
+    return "searchMessagesChatTypeFilterCommunity";
+  }
+  return std::unexpected(CommandError{
+      ExitCode::Usage,
+      "Invalid chat type filter '" + std::string(raw) +
+          "'. Valid: private, group, channel, community",
+  });
+}
+
+int64_t extract_msg_topic_id(const JsonValue &msg) {
+  if (auto top = msg.get_object("topic_id")) {
+    return top->get_int("forum_topic_id")
+        .or_else([&] { return top->get_int("message_thread_id"); })
+        .or_else([&] { return top->get_int("direct_messages_chat_topic_id"); })
+        .or_else([&] { return top->get_int("saved_messages_topic_id"); })
+        .value_or(0);
+  }
+  return 0;
+}
+
+std::string extract_msg_attachment_type(const JsonValue &content,
+                                        std::string_view fallback) {
+  const std::string type_str = content.get_type().value_or("");
+  if (type_str == "messageDocument") {
+    if (auto doc_obj = content.get_object("document")) {
+      return doc_obj->get_string("file_name").value_or("Document");
+    }
+    return "document";
+  }
+  if (type_str == "messagePhoto") {
+    return "photo";
+  }
+  if (type_str == "messageVideo") {
+    return "video";
+  }
+  if (type_str == "messageAudio") {
+    return "audio";
+  }
+  if (type_str == "messageVoiceNote") {
+    return "voice";
+  }
+  if (type_str == "messageVideoNote") {
+    return "video_note";
+  }
+  if (type_str == "messageAnimation") {
+    return "animation";
+  }
+  if (type_str == "messageSticker") {
+    return "sticker";
+  }
+  if (type_str == "messagePoll") {
+    return "poll";
+  }
+  return std::string(fallback);
+}
+
+fmt::MessageItem
+build_search_message_item(const JsonValue &m, std::string sender,
+                          std::string_view fallback_attach = "") {
+  fmt::MessageItem item;
+  item.id = m.get_int("id").value_or(0);
+  item.chat_id = m.get_int("chat_id").value_or(0);
+  item.topic_id = extract_msg_topic_id(m);
+  item.date = m.get_int("date").value_or(0);
+  item.sender = std::move(sender);
+
+  if (auto content = m.get_object("content")) {
+    if (auto text_obj = content->get_object("text")) {
+      item.text = text_obj->get_string("text").value_or("");
+    } else if (auto caption_obj = content->get_object("caption")) {
+      item.text = caption_obj->get_string("text").value_or("");
+    }
+    const std::string attach =
+        extract_msg_attachment_type(*content, fallback_attach);
+    if (!attach.empty()) {
+      item.has_attachment = true;
+      item.attachment_type = attach;
+    }
+    if (item.text.empty() && !attach.empty()) {
+      item.text = "[" + attach + "]";
+    }
+  }
+  return item;
+}
+
+template <typename T>
+std::vector<T> slice_results(const std::vector<T> &items,
+                             const SearchArgs &sargs) {
+  std::vector<T> out;
+  if (sargs.offset >= 0 && items.size() > static_cast<size_t>(sargs.offset)) {
+    out.assign(items.begin() + sargs.offset, items.end());
+    if (sargs.limit >= 0 && out.size() > static_cast<size_t>(sargs.limit)) {
+      out.resize(static_cast<size_t>(sargs.limit));
+    }
+  }
+  return out;
+}
+
+bool is_verbose_mode(const CliOptions &opts, bool flag_verbose) {
+  return flag_verbose || opts.verbosity == log::VerbosityLevel::Verbose ||
+         opts.verbosity == log::VerbosityLevel::Debug;
+}
+
+std::expected<SearchArgs, std::string>
 parse_search_args(const std::vector<std::string> &args,
                   int default_limit = 20) {
   SearchArgs result;
@@ -67,7 +300,7 @@ parse_search_args(const std::vector<std::string> &args,
   bool end_of_options = false;
 
   for (size_t i = 0; i < args.size(); ++i) {
-    std::string_view arg(args[i]);
+    const std::string_view arg(args[i]);
 
     if (!end_of_options && arg == "--") {
       end_of_options = true;
@@ -83,7 +316,7 @@ parse_search_args(const std::vector<std::string> &args,
       result.limit = *parsed;
     } else if (!end_of_options &&
                (arg.starts_with("--limit=") || arg.starts_with("-n="))) {
-      std::string_view val = arg.substr(arg.find('=') + 1);
+      const std::string_view val = arg.substr(arg.find('=') + 1);
       auto parsed = parse_int32(val);
       if (!parsed || *parsed <= 0) {
         return std::unexpected("Invalid limit (must be > 0): " +
@@ -102,7 +335,7 @@ parse_search_args(const std::vector<std::string> &args,
       result.offset = *parsed;
     } else if (!end_of_options &&
                (arg.starts_with("--offset=") || arg.starts_with("-o="))) {
-      std::string_view val = arg.substr(arg.find('=') + 1);
+      const std::string_view val = arg.substr(arg.find('=') + 1);
       auto parsed = parse_int32(val);
       if (!parsed || *parsed < 0) {
         return std::unexpected("Invalid offset (must be >= 0): " +
@@ -120,12 +353,28 @@ parse_search_args(const std::vector<std::string> &args,
       }
       result.chat_id = *cid_res;
     } else if (!end_of_options && arg.starts_with("--chat=")) {
-      std::string_view val = arg.substr(7);
+      const std::string_view val = arg.substr(7);
       auto cid_res = parse_int64(val);
       if (!cid_res) {
         return std::unexpected("Invalid chat ID: " + std::string(val));
       }
       result.chat_id = *cid_res;
+    } else if (!end_of_options && arg == "--topic") {
+      if (i + 1 >= args.size()) {
+        return std::unexpected("Missing value for --topic");
+      }
+      auto tid_res = parse_int64(args[++i]);
+      if (!tid_res || *tid_res <= 0) {
+        return std::unexpected("Invalid topic ID: " + args[i]);
+      }
+      result.topic_id = *tid_res;
+    } else if (!end_of_options && arg.starts_with("--topic=")) {
+      const std::string_view val = arg.substr(8);
+      auto tid_res = parse_int64(val);
+      if (!tid_res || *tid_res <= 0) {
+        return std::unexpected("Invalid topic ID: " + std::string(val));
+      }
+      result.topic_id = *tid_res;
     } else if (!end_of_options && (arg == "-t" || arg == "--type")) {
       if (i + 1 >= args.size()) {
         return std::unexpected(
@@ -136,6 +385,68 @@ parse_search_args(const std::vector<std::string> &args,
     } else if (!end_of_options && arg.starts_with("--type=")) {
       result.type_filter = std::string(arg.substr(7));
       result.type_explicit = true;
+    } else if (!end_of_options && (arg == "-S" || arg == "--since")) {
+      if (i + 1 >= args.size()) {
+        return std::unexpected(
+            std::format("Missing value for {}", std::string(arg)));
+      }
+      auto ts = App::parse_since_timestamp(args[++i]);
+      if (!ts) {
+        return std::unexpected(ts.error());
+      }
+      result.since_timestamp = *ts;
+    } else if (!end_of_options && arg.starts_with("--since=")) {
+      auto ts = App::parse_since_timestamp(arg.substr(8));
+      if (!ts) {
+        return std::unexpected(ts.error());
+      }
+      result.since_timestamp = *ts;
+    } else if (!end_of_options && (arg == "-U" || arg == "--until")) {
+      if (i + 1 >= args.size()) {
+        return std::unexpected(
+            std::format("Missing value for {}", std::string(arg)));
+      }
+      auto ts = App::parse_since_timestamp(args[++i]);
+      if (!ts) {
+        return std::unexpected(ts.error());
+      }
+      result.until_timestamp = *ts;
+    } else if (!end_of_options && arg.starts_with("--until=")) {
+      auto ts = App::parse_since_timestamp(arg.substr(8));
+      if (!ts) {
+        return std::unexpected(ts.error());
+      }
+      result.until_timestamp = *ts;
+    } else if (!end_of_options && arg == "--chat-list") {
+      if (i + 1 >= args.size()) {
+        return std::unexpected("Missing value for --chat-list");
+      }
+      auto cl = resolve_chat_list_type(args[++i]);
+      if (!cl) {
+        return std::unexpected(cl.error().message);
+      }
+      result.chat_list = *cl;
+    } else if (!end_of_options && arg.starts_with("--chat-list=")) {
+      auto cl = resolve_chat_list_type(arg.substr(12));
+      if (!cl) {
+        return std::unexpected(cl.error().message);
+      }
+      result.chat_list = *cl;
+    } else if (!end_of_options && arg == "--chat-type") {
+      if (i + 1 >= args.size()) {
+        return std::unexpected("Missing value for --chat-type");
+      }
+      auto ct = resolve_chat_type_filter(args[++i]);
+      if (!ct) {
+        return std::unexpected(ct.error().message);
+      }
+      result.chat_type = *ct;
+    } else if (!end_of_options && arg.starts_with("--chat-type=")) {
+      auto ct = resolve_chat_type_filter(arg.substr(12));
+      if (!ct) {
+        return std::unexpected(ct.error().message);
+      }
+      result.chat_type = *ct;
     } else if (!end_of_options && (arg == "-v" || arg == "--verbose")) {
       result.verbose = true;
     } else if (!end_of_options && arg.starts_with('-') &&
@@ -150,6 +461,97 @@ parse_search_args(const std::vector<std::string> &args,
 
   return result;
 }
+
+struct SearchMessagesQuery {
+  std::string query;
+  int64_t chat_id{0};
+  int64_t topic_id{0};
+  int64_t from_message_id{0};
+  std::string next_offset;
+  std::string filter_td_type;
+  std::string chat_list_td_type;
+  std::string chat_type_td_type;
+  int64_t since_timestamp{0};
+  int64_t until_timestamp{0};
+  int limit{100};
+};
+
+struct SearchScopeValidation {
+  std::string chat_list_td_type;
+  std::string chat_type_td_type;
+};
+
+std::expected<SearchScopeValidation, CommandError>
+validate_search_scope(const SearchArgs &sargs) {
+  SearchScopeValidation out;
+  if (sargs.topic_id != 0 && sargs.chat_id == 0) {
+    return std::unexpected(
+        CommandError{ExitCode::Usage, "--topic requires -c/--chat"});
+  }
+  if (!sargs.chat_list.empty()) {
+    if (sargs.chat_id != 0) {
+      return std::unexpected(CommandError{
+          ExitCode::Usage,
+          "--chat-list cannot be combined with -c/--chat",
+      });
+    }
+    out.chat_list_td_type = sargs.chat_list;
+  }
+  if (!sargs.chat_type.empty()) {
+    if (sargs.chat_id != 0) {
+      return std::unexpected(CommandError{
+          ExitCode::Usage,
+          "--chat-type cannot be combined with -c/--chat",
+      });
+    }
+    out.chat_type_td_type = sargs.chat_type;
+  }
+  if (sargs.since_timestamp > 0 && sargs.until_timestamp > 0 &&
+      sargs.since_timestamp > sargs.until_timestamp) {
+    return std::unexpected(
+        CommandError{ExitCode::Usage, "--since cannot be later than --until"});
+  }
+  return out;
+}
+
+std::string build_search_msgs_request(const SearchMessagesQuery &q) {
+  std::string json = "{";
+  if (q.chat_id != 0) {
+    json += std::format(
+        R"("chat_id": {}, "query": "{}", "from_message_id": {}, "offset": 0, "limit": {})",
+        q.chat_id, escape_json_string(q.query), q.from_message_id, q.limit);
+    if (q.topic_id != 0) {
+      json += std::format(
+          R"(, "topic_id": {{"@type": "messageTopicForum", "forum_topic_id": {}}})",
+          q.topic_id);
+    }
+  } else {
+    json += std::format(R"("query": "{}", "offset": "{}", "limit": {})",
+                        escape_json_string(q.query),
+                        escape_json_string(q.next_offset), q.limit);
+    if (!q.chat_list_td_type.empty()) {
+      json += std::format(R"(, "chat_list": {{"@type": "{}"}})",
+                          q.chat_list_td_type);
+    }
+    if (!q.chat_type_td_type.empty()) {
+      json += std::format(R"(, "chat_type_filter": {{"@type": "{}"}})",
+                          q.chat_type_td_type);
+    }
+    if (q.since_timestamp > 0) {
+      json += std::format(R"(, "min_date": {})", q.since_timestamp);
+    }
+    if (q.until_timestamp > 0) {
+      json += std::format(R"(, "max_date": {})", q.until_timestamp);
+    }
+  }
+  if (!q.filter_td_type.empty()) {
+    json += std::format(R"(, "filter": {{"@type": "{}"}})", q.filter_td_type);
+  }
+  json += '}';
+  return json;
+}
+
+} // namespace
 
 std::expected<int, std::string>
 App::cmd_search(const std::vector<std::string> &args) {
@@ -195,7 +597,7 @@ App::cmd_search(const std::vector<std::string> &args) {
   // Universal multi-domain query
   auto sargs_res = parse_search_args(args, 10);
   if (!sargs_res) {
-    return std::unexpected(sargs_res.error());
+    return fail(ExitCode::Usage, sargs_res.error());
   }
   const SearchArgs &sargs = *sargs_res;
   if (sargs.query.empty()) {
@@ -362,7 +764,8 @@ App::cmd_search(const std::vector<std::string> &args) {
   }
 
   fmt::Formatter::print_search_summary(summary, options_.format,
-                                       options_.color_mode, std::cout, verbose);
+                                       options_.color_mode, std::cout, verbose,
+                                       options_.pretty, options_.fields);
   return 0;
 }
 
@@ -689,7 +1092,7 @@ App::cmd_search_chats(const std::vector<std::string> &args) {
 
   auto sargs_res = parse_search_args(args, 20);
   if (!sargs_res) {
-    return std::unexpected(sargs_res.error());
+    return fail(ExitCode::Usage, sargs_res.error());
   }
   const SearchArgs &sargs = *sargs_res;
   if (sargs.query.empty()) {
@@ -701,9 +1104,7 @@ App::cmd_search_chats(const std::vector<std::string> &args) {
     return std::unexpected(res.error());
   }
 
-  bool verbose =
-      sargs.verbose || (options_.verbosity == log::VerbosityLevel::Verbose ||
-                        options_.verbosity == log::VerbosityLevel::Debug);
+  const bool verbose = is_verbose_mode(options_, sargs.verbose);
   const size_t needed =
       static_cast<size_t>(sargs.offset) + static_cast<size_t>(sargs.limit);
   ResolvedChatItems res_items =
@@ -716,18 +1117,10 @@ App::cmd_search_chats(const std::vector<std::string> &args) {
   combined.insert(combined.end(), res_items.channels.begin(),
                   res_items.channels.end());
 
-  std::vector<fmt::ChatItem> sliced;
-  if (sargs.offset >= 0 &&
-      combined.size() > static_cast<size_t>(sargs.offset)) {
-    sliced = std::vector<fmt::ChatItem>(combined.begin() + sargs.offset,
-                                        combined.end());
-    if (sliced.size() > static_cast<size_t>(sargs.limit)) {
-      sliced.resize(static_cast<size_t>(sargs.limit));
-    }
-  }
-
+  auto sliced = slice_results(combined, sargs);
   fmt::Formatter::print_chats(sliced, options_.format, options_.color_mode,
-                              std::cout, verbose);
+                              std::cout, verbose, options_.pretty,
+                              options_.fields);
   return 0;
 }
 
@@ -740,7 +1133,7 @@ App::cmd_search_supergroups(const std::vector<std::string> &args) {
 
   auto sargs_res = parse_search_args(args, 20);
   if (!sargs_res) {
-    return std::unexpected(sargs_res.error());
+    return fail(ExitCode::Usage, sargs_res.error());
   }
   const SearchArgs &sargs = *sargs_res;
   if (sargs.query.empty()) {
@@ -752,9 +1145,7 @@ App::cmd_search_supergroups(const std::vector<std::string> &args) {
     return std::unexpected(res.error());
   }
 
-  bool verbose =
-      sargs.verbose || (options_.verbosity == log::VerbosityLevel::Verbose ||
-                        options_.verbosity == log::VerbosityLevel::Debug);
+  const bool verbose = is_verbose_mode(options_, sargs.verbose);
   const size_t needed =
       static_cast<size_t>(sargs.offset) + static_cast<size_t>(sargs.limit);
   ResolvedChatItems res_items =
@@ -765,18 +1156,10 @@ App::cmd_search_supergroups(const std::vector<std::string> &args) {
   supergroup_list.insert(supergroup_list.end(), res_items.channels.begin(),
                          res_items.channels.end());
 
-  std::vector<fmt::ChatItem> sliced;
-  if (sargs.offset >= 0 &&
-      supergroup_list.size() > static_cast<size_t>(sargs.offset)) {
-    sliced = std::vector<fmt::ChatItem>(supergroup_list.begin() + sargs.offset,
-                                        supergroup_list.end());
-    if (sliced.size() > static_cast<size_t>(sargs.limit)) {
-      sliced.resize(static_cast<size_t>(sargs.limit));
-    }
-  }
-
+  auto sliced = slice_results(supergroup_list, sargs);
   fmt::Formatter::print_chats(sliced, options_.format, options_.color_mode,
-                              std::cout, verbose);
+                              std::cout, verbose, options_.pretty,
+                              options_.fields);
   return 0;
 }
 
@@ -789,10 +1172,32 @@ App::cmd_search_msgs(const std::vector<std::string> &args) {
 
   auto sargs_res = parse_search_args(args, 20);
   if (!sargs_res) {
-    return std::unexpected(sargs_res.error());
+    return fail(ExitCode::Usage, sargs_res.error());
   }
   const SearchArgs &sargs = *sargs_res;
-  if (sargs.query.empty()) {
+
+  SearchMessageFilterSpec filter_spec;
+  if (sargs.type_explicit) {
+    auto resolved_filter = resolve_search_message_filter(sargs.type_filter);
+    if (!resolved_filter) {
+      return fail(resolved_filter.error().code,
+                  resolved_filter.error().message);
+    }
+    filter_spec = *resolved_filter;
+    if (filter_spec.chat_only && sargs.chat_id == 0) {
+      return fail(ExitCode::Usage,
+                  "Filter type '" + sargs.type_filter +
+                      "' requires -c/--chat (unsupported in global search)");
+    }
+  }
+
+  auto scope_res = validate_search_scope(sargs);
+  if (!scope_res) {
+    return fail(scope_res.error().code, scope_res.error().message);
+  }
+
+  if (sargs.query.empty() && !sargs.type_explicit &&
+      sargs.since_timestamp == 0 && sargs.until_timestamp == 0) {
     print_subcommand_help("search", "msgs");
     return 0;
   }
@@ -801,38 +1206,43 @@ App::cmd_search_msgs(const std::vector<std::string> &args) {
     return std::unexpected(res.error());
   }
 
-  const std::string &query = sargs.query;
   const int64_t chat_id = sargs.chat_id;
   if (chat_id != 0) {
     ensure_chat_loaded(chat_id);
   }
   const size_t target_needed =
       static_cast<size_t>(sargs.offset) + static_cast<size_t>(sargs.limit);
-  bool verbose =
-      sargs.verbose || (options_.verbosity == log::VerbosityLevel::Verbose ||
-                        options_.verbosity == log::VerbosityLevel::Debug);
+  const bool verbose = is_verbose_mode(options_, sargs.verbose);
 
   std::vector<fmt::MessageItem> all_messages;
   int64_t from_message_id = 0;
   std::string next_offset;
+  bool first_page = true;
 
   while (target_needed > 0 && all_messages.size() < target_needed) {
-    std::string req;
-    if (chat_id != 0) {
-      req = std::format(
-          R"({{"chat_id": {}, "query": "{}", "from_message_id": {}, "offset": 0, "limit": 100}})",
-          chat_id, escape_json_string(query), from_message_id);
-    } else {
-      req = std::format(R"({{"query": "{}", "offset": "{}", "limit": 100}})",
-                        escape_json_string(query),
-                        escape_json_string(next_offset));
-    }
+    SearchMessagesQuery q;
+    q.query = sargs.query;
+    q.chat_id = chat_id;
+    q.topic_id = sargs.topic_id;
+    q.from_message_id = from_message_id;
+    q.next_offset = next_offset;
+    q.filter_td_type = filter_spec.td_type;
+    q.chat_list_td_type = scope_res->chat_list_td_type;
+    q.chat_type_td_type = scope_res->chat_type_td_type;
+    q.since_timestamp = sargs.since_timestamp;
+    q.until_timestamp = sargs.until_timestamp;
+    q.limit = 100;
 
+    const std::string req = build_search_msgs_request(q);
     auto call = client_->send_request(
         chat_id != 0 ? "searchChatMessages" : "searchMessages", req, 5.0);
     if (!call) {
+      if (first_page) {
+        return fail(ExitCode::TdError, call.error());
+      }
       break;
     }
+    first_page = false;
 
     auto msgs_arr = call->get_array("messages");
     if (msgs_arr.empty()) {
@@ -840,29 +1250,28 @@ App::cmd_search_msgs(const std::vector<std::string> &args) {
     }
 
     const int64_t prev_from_id = from_message_id;
+    bool saw_in_or_above_since = (sargs.since_timestamp == 0);
     for (const auto &m : msgs_arr) {
-      fmt::MessageItem item;
-      item.id = m.get_int("id").value_or(0);
-      item.chat_id = m.get_int("chat_id").value_or(0);
-      item.date = m.get_int("date").value_or(0);
-      item.sender = resolve_sender_name(m);
-
-      if (auto content = m.get_object("content")) {
-        if (auto text_obj = content->get_object("text")) {
-          item.text = text_obj->get_string("text").value_or("");
-        } else if (auto caption_obj = content->get_object("caption")) {
-          item.text = caption_obj->get_string("text").value_or("");
-        }
-      }
-
-      all_messages.push_back(item);
+      auto item = build_search_message_item(m, resolve_sender_name(m));
       if (item.id != 0) {
         from_message_id = item.id;
       }
+      if (sargs.since_timestamp > 0 && item.date >= sargs.since_timestamp) {
+        saw_in_or_above_since = true;
+      }
+      if (chat_id != 0) {
+        if (sargs.since_timestamp > 0 && item.date < sargs.since_timestamp) {
+          continue;
+        }
+        if (sargs.until_timestamp > 0 && item.date > sargs.until_timestamp) {
+          continue;
+        }
+      }
+      all_messages.push_back(std::move(item));
     }
 
     if (chat_id != 0) {
-      if (from_message_id == prev_from_id) {
+      if (from_message_id == prev_from_id || !saw_in_or_above_since) {
         break;
       }
     } else {
@@ -873,19 +1282,10 @@ App::cmd_search_msgs(const std::vector<std::string> &args) {
     }
   }
 
-  std::vector<fmt::MessageItem> result_messages;
-  if (sargs.offset >= 0 &&
-      all_messages.size() > static_cast<size_t>(sargs.offset)) {
-    result_messages = std::vector<fmt::MessageItem>(
-        all_messages.begin() + sargs.offset, all_messages.end());
-    if (sargs.limit >= 0 &&
-        result_messages.size() > static_cast<size_t>(sargs.limit)) {
-      result_messages.resize(static_cast<size_t>(sargs.limit));
-    }
-  }
-
+  auto result_messages = slice_results(all_messages, sargs);
   fmt::Formatter::print_messages(result_messages, options_.format,
-                                 options_.color_mode, std::cout, verbose);
+                                 options_.color_mode, std::cout, verbose,
+                                 options_.pretty, options_.fields);
   return 0;
 }
 
@@ -898,7 +1298,7 @@ App::cmd_search_users(const std::vector<std::string> &args) {
 
   auto sargs_res = parse_search_args(args, 20);
   if (!sargs_res) {
-    return std::unexpected(sargs_res.error());
+    return fail(ExitCode::Usage, sargs_res.error());
   }
   const SearchArgs &sargs = *sargs_res;
   if (sargs.query.empty()) {
@@ -919,9 +1319,7 @@ App::cmd_search_users(const std::vector<std::string> &args) {
           : (target_needed * 2);
   const int td_user_limit =
       static_cast<int>(std::min<size_t>(double_needed, 100));
-  bool verbose =
-      sargs.verbose || (options_.verbosity == log::VerbosityLevel::Verbose ||
-                        options_.verbosity == log::VerbosityLevel::Debug);
+  const bool verbose = is_verbose_mode(options_, sargs.verbose);
 
   // 1. Warm TDLib chat cache
   auto _ = client_->send_request("loadChats", R"({"limit": 500})", 0.5);
@@ -1116,7 +1514,8 @@ App::cmd_search_users(const std::vector<std::string> &args) {
   }
 
   fmt::Formatter::print_users(users, options_.format, options_.color_mode,
-                              std::cout, verbose);
+                              std::cout, verbose, options_.pretty,
+                              options_.fields);
   return 0;
 }
 
@@ -1129,7 +1528,7 @@ App::cmd_search_channels(const std::vector<std::string> &args) {
 
   auto sargs_res = parse_search_args(args, 20);
   if (!sargs_res) {
-    return std::unexpected(sargs_res.error());
+    return fail(ExitCode::Usage, sargs_res.error());
   }
   const SearchArgs &sargs = *sargs_res;
   if (sargs.query.empty()) {
@@ -1141,27 +1540,17 @@ App::cmd_search_channels(const std::vector<std::string> &args) {
     return std::unexpected(res.error());
   }
 
-  bool verbose =
-      sargs.verbose || (options_.verbosity == log::VerbosityLevel::Verbose ||
-                        options_.verbosity == log::VerbosityLevel::Debug);
+  const bool verbose = is_verbose_mode(options_, sargs.verbose);
   const size_t needed =
       static_cast<size_t>(sargs.offset) + static_cast<size_t>(sargs.limit);
   ResolvedChatItems res_items =
       resolve_chat_candidates(client_.get(), sargs.query, needed,
                               [this](int64_t id) { ensure_chat_loaded(id); });
 
-  std::vector<fmt::ChatItem> sliced;
-  if (sargs.offset >= 0 &&
-      res_items.channels.size() > static_cast<size_t>(sargs.offset)) {
-    sliced = std::vector<fmt::ChatItem>(
-        res_items.channels.begin() + sargs.offset, res_items.channels.end());
-    if (sargs.limit >= 0 && sliced.size() > static_cast<size_t>(sargs.limit)) {
-      sliced.resize(static_cast<size_t>(sargs.limit));
-    }
-  }
-
+  auto sliced = slice_results(res_items.channels, sargs);
   fmt::Formatter::print_chats(sliced, options_.format, options_.color_mode,
-                              std::cout, verbose);
+                              std::cout, verbose, options_.pretty,
+                              options_.fields);
   return 0;
 }
 
@@ -1174,15 +1563,22 @@ App::cmd_search_files(const std::vector<std::string> &args) {
 
   auto sargs_res = parse_search_args(args, 20);
   if (!sargs_res) {
-    return std::unexpected(sargs_res.error());
+    return fail(ExitCode::Usage, sargs_res.error());
   }
   const SearchArgs &sargs = *sargs_res;
-  const std::string &type = sargs.type_filter;
+  const std::string type = to_lower_ascii(sargs.type_filter);
   if (!is_valid_search_file_type(type)) {
-    return std::unexpected(
-        "Invalid file type '" + type +
-        "': expected doc, document, photo, image, video, audio, or all");
+    return fail(ExitCode::Usage,
+                "Invalid file type '" + sargs.type_filter +
+                    "': expected doc, document, photo, image, video, audio, "
+                    "voice, video_note, animation, gif, or all");
   }
+
+  auto scope_res = validate_search_scope(sargs);
+  if (!scope_res) {
+    return fail(scope_res.error().code, scope_res.error().message);
+  }
+
   if (sargs.query.empty()) {
     print_subcommand_help("search", "files");
     return 0;
@@ -1192,12 +1588,13 @@ App::cmd_search_files(const std::vector<std::string> &args) {
     return std::unexpected(res.error());
   }
 
-  const std::string &query = sargs.query;
+  const int64_t chat_id = sargs.chat_id;
+  if (chat_id != 0) {
+    ensure_chat_loaded(chat_id);
+  }
   const size_t target_needed =
       static_cast<size_t>(sargs.offset) + static_cast<size_t>(sargs.limit);
-  bool verbose =
-      sargs.verbose || (options_.verbosity == log::VerbosityLevel::Verbose ||
-                        options_.verbosity == log::VerbosityLevel::Debug);
+  const bool verbose = is_verbose_mode(options_, sargs.verbose);
 
   std::vector<std::string> filter_types;
   if (type == "photo" || type == "image") {
@@ -1206,63 +1603,92 @@ App::cmd_search_files(const std::vector<std::string> &args) {
     filter_types = {"searchMessagesFilterVideo"};
   } else if (type == "audio") {
     filter_types = {"searchMessagesFilterAudio"};
+  } else if (type == "voice") {
+    filter_types = {"searchMessagesFilterVoiceNote"};
+  } else if (type == "video_note" || type == "video-note") {
+    filter_types = {"searchMessagesFilterVideoNote"};
+  } else if (type == "animation" || type == "gif") {
+    filter_types = {"searchMessagesFilterAnimation"};
   } else if (type == "all") {
     filter_types = {
-        "searchMessagesFilterDocument",
-        "searchMessagesFilterPhoto",
-        "searchMessagesFilterVideo",
-        "searchMessagesFilterAudio",
+        "searchMessagesFilterDocument",  "searchMessagesFilterPhoto",
+        "searchMessagesFilterVideo",     "searchMessagesFilterAudio",
+        "searchMessagesFilterVoiceNote", "searchMessagesFilterVideoNote",
+        "searchMessagesFilterAnimation",
     };
   } else {
     filter_types = {"searchMessagesFilterDocument"};
   }
 
   std::vector<fmt::MessageItem> all_files;
-  const std::string escaped_query = escape_json_string(query);
+  bool any_success = false;
+  std::string last_error;
 
   for (const auto &ft : filter_types) {
+    int64_t from_message_id = 0;
     std::string next_offset;
 
     while (target_needed > 0 && all_files.size() < target_needed) {
-      const std::string file_req = std::format(
-          R"({{"query": "{}", "filter": {{"@type": "{}"}}, "offset": "{}", "limit": 100}})",
-          escaped_query, ft, escape_json_string(next_offset));
-      auto file_res = client_->send_request("searchMessages", file_req, 5.0);
+      SearchMessagesQuery q;
+      q.query = sargs.query;
+      q.chat_id = chat_id;
+      q.topic_id = sargs.topic_id;
+      q.from_message_id = from_message_id;
+      q.next_offset = next_offset;
+      q.filter_td_type = ft;
+      q.chat_list_td_type = scope_res->chat_list_td_type;
+      q.chat_type_td_type = scope_res->chat_type_td_type;
+      q.since_timestamp = sargs.since_timestamp;
+      q.until_timestamp = sargs.until_timestamp;
+      q.limit = 100;
+
+      const std::string file_req = build_search_msgs_request(q);
+      auto file_res = client_->send_request(chat_id != 0 ? "searchChatMessages"
+                                                         : "searchMessages",
+                                            file_req, 5.0);
       if (!file_res) {
+        last_error = file_res.error();
         break;
       }
+      any_success = true;
 
       auto msgs_arr = file_res->get_array("messages");
       if (msgs_arr.empty()) {
         break;
       }
 
+      const int64_t prev_from_id = from_message_id;
+      bool saw_in_or_above_since = (sargs.since_timestamp == 0);
       for (const auto &m : msgs_arr) {
-        fmt::MessageItem item;
-        item.id = m.get_int("id").value_or(0);
-        item.chat_id = m.get_int("chat_id").value_or(0);
-        item.date = m.get_int("date").value_or(0);
-        item.sender = resolve_sender_name(m);
-        item.has_attachment = true;
-
-        if (auto content = m.get_object("content")) {
-          if (auto doc_obj = content->get_object("document")) {
-            item.attachment_type =
-                doc_obj->get_string("file_name").value_or("Document");
-          } else {
-            item.attachment_type = ft.substr(20);
+        auto item =
+            build_search_message_item(m, resolve_sender_name(m), ft.substr(20));
+        if (item.id != 0) {
+          from_message_id = item.id;
+        }
+        if (sargs.since_timestamp > 0 && item.date >= sargs.since_timestamp) {
+          saw_in_or_above_since = true;
+        }
+        if (chat_id != 0) {
+          if (sargs.since_timestamp > 0 && item.date < sargs.since_timestamp) {
+            continue;
           }
-          if (auto text_obj = content->get_object("caption")) {
-            item.text = text_obj->get_string("text").value_or("");
+          if (sargs.until_timestamp > 0 && item.date > sargs.until_timestamp) {
+            continue;
           }
         }
-
-        all_files.push_back(item);
+        item.has_attachment = true;
+        all_files.push_back(std::move(item));
       }
 
-      next_offset = file_res->get_string("next_offset").value_or("");
-      if (next_offset.empty()) {
-        break;
+      if (chat_id != 0) {
+        if (from_message_id == prev_from_id || !saw_in_or_above_since) {
+          break;
+        }
+      } else {
+        next_offset = file_res->get_string("next_offset").value_or("");
+        if (next_offset.empty()) {
+          break;
+        }
       }
     }
 
@@ -1271,19 +1697,14 @@ App::cmd_search_files(const std::vector<std::string> &args) {
     }
   }
 
-  std::vector<fmt::MessageItem> result_files;
-  if (sargs.offset >= 0 &&
-      all_files.size() > static_cast<size_t>(sargs.offset)) {
-    result_files = std::vector<fmt::MessageItem>(
-        all_files.begin() + sargs.offset, all_files.end());
-    if (sargs.limit >= 0 &&
-        result_files.size() > static_cast<size_t>(sargs.limit)) {
-      result_files.resize(static_cast<size_t>(sargs.limit));
-    }
+  if (!any_success && !last_error.empty()) {
+    return fail(ExitCode::TdError, last_error);
   }
 
+  auto result_files = slice_results(all_files, sargs);
   fmt::Formatter::print_messages(result_files, options_.format,
-                                 options_.color_mode, std::cout, verbose);
+                                 options_.color_mode, std::cout, verbose,
+                                 options_.pretty, options_.fields);
   return 0;
 }
 

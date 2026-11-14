@@ -2,8 +2,12 @@
 #include "grm/app.hpp"
 #include "grm/payloads.hpp"
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
+#include <sstream>
 #include <string>
+#include <vector>
 
 static void test_assert(bool condition, const char *msg, int line) {
   if (!condition) {
@@ -150,7 +154,265 @@ void test_msg_cli_validation() {
   TEST_ASSERT(r14.error().contains("api_id") ||
               r14.error().contains("credentials"));
 
+  auto r15 = app.run({"msg", "send", "-100123", "--parse-mode", "rst", "hi"});
+  TEST_ASSERT(!r15.has_value());
+  TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);
+  TEST_ASSERT(r15.error().contains("Invalid parse mode"));
+
+  auto r16 = app.run({"msg", "send", "-100123", "--schedule", "bogus", "hi"});
+  TEST_ASSERT(!r16.has_value());
+  TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);
+  TEST_ASSERT(r16.error().contains("Invalid schedule"));
+
+  auto r17 = app.run({"msg", "send", "-100123", "--type", "invalid", "hi"});
+  TEST_ASSERT(!r17.has_value());
+  TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);
+  TEST_ASSERT(r17.error().contains("Invalid media type"));
+
+  auto r18 = app.run({"msg", "send", "-100123", "--ttl", "10", "--once", "hi"});
+  TEST_ASSERT(!r18.has_value());
+  TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);
+
+  auto r19 = app.run({"msg", "react", "-100123", "bad_id", "thumbs_up"});
+  TEST_ASSERT(!r19.has_value());
+  TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);
+
+  auto r20 = app.run({"msg", "reactions", "-100123", "10", "--limit", "0"});
+  TEST_ASSERT(!r20.has_value());
+  TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);
+
+  auto r21 = app.run({"msg", "scheduled", "bad_chat"});
+  TEST_ASSERT(!r21.has_value());
+  TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);
+
+  auto r22 = app.run({"msg", "read", "-100123", "bad_msg"});
+  TEST_ASSERT(!r22.has_value());
+  TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);
+
+  auto r23 = app.run({"msg", "draft", "-100123", "--clear", "draft text"});
+  TEST_ASSERT(!r23.has_value());
+  TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);
+
+  auto r24 = app.run({"msg", "link", "-100123", "10", "--bogus"});
+  TEST_ASSERT(!r24.has_value());
+  TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);
+
+  auto r25 = app.run({"msg", "edit", "-100123", "10"});
+  TEST_ASSERT(!r25.has_value());
+  TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);
+
   std::cout << "[PASS] test_msg_cli_validation\n";
+}
+
+namespace {
+
+struct ScopedTempFile {
+  std::filesystem::path path;
+  explicit ScopedTempFile(std::filesystem::path temp_path,
+                          std::string_view content = "test\n")
+      : path(std::move(temp_path)) {
+    std::ofstream out(path, std::ios::binary);
+    out << content;
+  }
+  ~ScopedTempFile() {
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+  }
+  ScopedTempFile(const ScopedTempFile &) = delete;
+  ScopedTempFile &operator=(const ScopedTempFile &) = delete;
+  ScopedTempFile(ScopedTempFile &&) = delete;
+  ScopedTempFile &operator=(ScopedTempFile &&) = delete;
+};
+
+struct ScopedCinRedirect {
+  std::istringstream stream;
+  std::streambuf *old{nullptr};
+  explicit ScopedCinRedirect(std::string input)
+      : stream(std::move(input)), old(std::cin.rdbuf(stream.rdbuf())) {}
+  ~ScopedCinRedirect() { std::cin.rdbuf(old); }
+  ScopedCinRedirect(const ScopedCinRedirect &) = delete;
+  ScopedCinRedirect &operator=(const ScopedCinRedirect &) = delete;
+  ScopedCinRedirect(ScopedCinRedirect &&) = delete;
+  ScopedCinRedirect &operator=(ScopedCinRedirect &&) = delete;
+};
+
+struct ScopedCoutCapture {
+  std::ostringstream stream;
+  std::streambuf *old{nullptr};
+  ScopedCoutCapture() : old(std::cout.rdbuf(stream.rdbuf())) {}
+  ~ScopedCoutCapture() { std::cout.rdbuf(old); }
+  ScopedCoutCapture(const ScopedCoutCapture &) = delete;
+  ScopedCoutCapture &operator=(const ScopedCoutCapture &) = delete;
+  ScopedCoutCapture(ScopedCoutCapture &&) = delete;
+  ScopedCoutCapture &operator=(ScopedCoutCapture &&) = delete;
+};
+
+} // namespace
+
+void test_msg_dry_run_and_stdin() {
+  grm::Config cfg;
+  grm::CliOptions dry_json_opts;
+  dry_json_opts.dry_run = true;
+  dry_json_opts.format = grm::fmt::OutputFormat::Json;
+
+  {
+    grm::App app(cfg, dry_json_opts);
+    ScopedCoutCapture cap;
+    auto res = app.run({
+        "msg",
+        "send",
+        "-100123",
+        "--parse-mode",
+        "html",
+        "--schedule",
+        "when-online",
+        "--silent",
+        "--protect",
+        "<b>Hello</b>",
+    });
+    TEST_ASSERT(res.has_value());
+    TEST_ASSERT(*res == 0);
+    const std::string out = cap.stream.str();
+    TEST_ASSERT(out.contains("\"status\":\"dry_run\""));
+    TEST_ASSERT(out.contains("\"dry_run\":true"));
+    TEST_ASSERT(out.contains("\"action\":\"msg.send\""));
+  }
+
+  {
+    grm::App app(cfg, dry_json_opts);
+    ScopedCinRedirect cin_guard("Line from stdin");
+    ScopedCoutCapture cap;
+    auto res = app.run({"msg", "send", "-100123", "-"});
+    TEST_ASSERT(res.has_value());
+    TEST_ASSERT(*res == 0);
+    TEST_ASSERT(cap.stream.str().contains("\"dry_run\":true"));
+  }
+
+  {
+    ScopedTempFile photo("test_msg_crud_photo.jpg");
+    ScopedTempFile clip("test_msg_crud_clip.mp4");
+    grm::App app(cfg, dry_json_opts);
+    ScopedCoutCapture cap;
+    auto res = app.run({
+        "msg",
+        "send",
+        "-100123",
+        "-a",
+        photo.path.string(),
+        "-T",
+        "photo",
+        "--spoiler",
+        "--ttl",
+        "10",
+        "--caption-above",
+        "Secret caption",
+    });
+    TEST_ASSERT(res.has_value());
+    TEST_ASSERT(*res == 0);
+
+    grm::App app_album(cfg, dry_json_opts);
+    auto album_res = app_album.run({
+        "msg",
+        "send",
+        "-100123",
+        "-a",
+        photo.path.string(),
+        "-a",
+        clip.path.string(),
+        "-C",
+        "Album",
+    });
+    TEST_ASSERT(album_res.has_value());
+    TEST_ASSERT(*album_res == 0);
+
+    grm::App app_edit(cfg, dry_json_opts);
+    auto edit_res = app_edit.run({
+        "msg",
+        "edit",
+        "-100123",
+        "55",
+        "--media",
+        photo.path.string(),
+        "-T",
+        "photo",
+        "--caption",
+        "New cap",
+        "--parse-mode",
+        "markdownv2",
+        "--schedule",
+        "now",
+    });
+    TEST_ASSERT(edit_res.has_value());
+    TEST_ASSERT(*edit_res == 0);
+  }
+
+  for (const auto &cmd : std::vector<std::vector<std::string>>{
+           {"msg", "delete", "-100123", "42"},
+           {"msg", "pin", "-100123", "42", "--silent", "--only-for-self"},
+           {"msg", "unpin", "-100123", "--all"},
+           {
+               "msg",
+               "forward",
+               "--to",
+               "-100456",
+               "-100123",
+               "42",
+               "--silent",
+               "--schedule",
+               "2h",
+           },
+           {"msg", "react", "-100123", "42", "--remove", "thumbs_up"},
+           {"msg", "read", "-100123", "42"},
+           {"msg", "draft", "-100123", "hello"},
+           {"msg", "draft", "-100123", "--clear"},
+       }) {
+    grm::App app(cfg, dry_json_opts);
+    ScopedCoutCapture cap;
+    auto res = app.run(cmd);
+    TEST_ASSERT(res.has_value());
+    TEST_ASSERT(*res == 0);
+    TEST_ASSERT(cap.stream.str().contains("\"dry_run\":true"));
+  }
+
+  std::cout << "[PASS] test_msg_dry_run_and_stdin\n";
+}
+
+void test_msg_batch_ndjson() {
+  grm::Config cfg;
+  grm::CliOptions dry_json_opts;
+  dry_json_opts.dry_run = true;
+  dry_json_opts.format = grm::fmt::OutputFormat::Json;
+
+  {
+    grm::App app(cfg, dry_json_opts);
+    ScopedCinRedirect cin_guard(
+        "{\"chat_id\": -100123, \"text\": \"first\"}\n"
+        "{\"chat_id\": -100456, \"text\": \"second\", \"schedule\": \"1h\"}\n");
+    ScopedCoutCapture cap;
+    auto res = app.run({"msg", "send", "--batch"});
+    TEST_ASSERT(res.has_value());
+    TEST_ASSERT(*res == 0);
+    TEST_ASSERT(cap.stream.str().contains("\"line\":1"));
+    TEST_ASSERT(cap.stream.str().contains("\"line\":2"));
+    TEST_ASSERT(cap.stream.str().contains("\"ok\":true"));
+  }
+
+  {
+    grm::App app(cfg, dry_json_opts);
+    ScopedCinRedirect cin_guard(
+        "{\"chat_id\": -100123, \"text\": \"valid item\"}\n"
+        "{\"chat_id\": -100123}\n"
+        "not-valid-json\n");
+    ScopedCoutCapture cap;
+    auto res = app.run({"msg", "send", "--batch"});
+    TEST_ASSERT(!res.has_value());
+    TEST_ASSERT(app.last_exit_code() == grm::ExitCode::PartialBatch);
+    TEST_ASSERT(res.error().contains("1/3 succeeded, 2 failed"));
+    TEST_ASSERT(cap.stream.str().contains("\"ok\":true"));
+    TEST_ASSERT(cap.stream.str().contains("\"ok\":false"));
+  }
+
+  std::cout << "[PASS] test_msg_batch_ndjson\n";
 }
 
 int main() {
@@ -162,6 +424,8 @@ int main() {
   test_parse_markdown_payload();
   test_parse_since_timestamp();
   test_msg_cli_validation();
+  test_msg_dry_run_and_stdin();
+  test_msg_batch_ndjson();
   std::cout << "All Message CRUD unit tests passed successfully.\n";
   return 0;
 }
