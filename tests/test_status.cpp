@@ -289,11 +289,61 @@ void test_status_cli_and_dry_run() {
   std::cout << "[PASS] test_status_cli_and_dry_run\n";
 }
 
+static void test_status_payload_delegation() {
+  // User scope with explicit current_time + duration_seconds
+  grm::StatusSetOptions user_opts;
+  user_opts.custom_emoji_id = "5382890123456";
+  user_opts.duration_seconds = 3600;
+  auto j1 = grm::JsonValue::parse(
+      grm::build_set_emoji_status_json(user_opts, 1700000000));
+  TEST_ASSERT(j1.has_value());
+  TEST_ASSERT(!j1->get_int("chat_id").has_value());
+  auto es1 = j1->get_object("emoji_status");
+  if (!es1.has_value()) {
+    TEST_ASSERT(false);
+    return;
+  }
+  TEST_ASSERT(es1->get_int("expiration_date").value_or(0) == 1700003600);
+
+  // User scope with duration_seconds > 0 and current_time == 0 uses wall-clock
+  // fallback (> 0)
+  auto j2 =
+      grm::JsonValue::parse(grm::build_set_emoji_status_json(user_opts, 0));
+  TEST_ASSERT(j2.has_value());
+  auto es2 = j2->get_object("emoji_status");
+  if (!es2.has_value()) {
+    TEST_ASSERT(false);
+    return;
+  }
+  TEST_ASSERT(es2->get_int("expiration_date").value_or(0) > 3600);
+
+  // Chat scope vs user scope clear JSON
+  grm::StatusSetOptions chat_opts;
+  chat_opts.custom_emoji_id = "99887766";
+  chat_opts.chat_id = -1001234567;
+  auto j3 =
+      grm::JsonValue::parse(grm::build_set_emoji_status_json(chat_opts, 0));
+  TEST_ASSERT(j3.has_value());
+  TEST_ASSERT(j3->get_int("chat_id").value_or(0) == -1001234567);
+
+  auto j4 = grm::JsonValue::parse(grm::build_clear_emoji_status_json(0));
+  TEST_ASSERT(j4.has_value());
+  TEST_ASSERT(!j4->get_int("chat_id").has_value());
+
+  auto j5 =
+      grm::JsonValue::parse(grm::build_clear_emoji_status_json(-1001234567));
+  TEST_ASSERT(j5.has_value());
+  TEST_ASSERT(j5->get_int("chat_id").value_or(0) == -1001234567);
+
+  std::cout << "[PASS] test_status_payload_delegation\n";
+}
+
 int main() {
   test_duration_parsing();
   test_status_args_parsing();
   test_status_json_builders();
   test_status_cli_and_dry_run();
+  test_status_payload_delegation();
   std::cout << "All Emoji Status unit tests passed successfully!\n";
   return 0;
 }

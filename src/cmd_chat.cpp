@@ -6,26 +6,27 @@
 #include "grm/payloads.hpp"
 #include "grm/string_utils.hpp"
 #include <algorithm>
-#include <cctype>
 #include <format>
 #include <iostream>
 #include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
-#include <unistd.h>
 #include <vector>
 
 namespace grm {
 
 namespace {
 
-struct InfoField {
-  std::string key;
-  std::string label;
-  std::string value;
-  bool raw_json{false};
-};
+[[nodiscard]] fmt::RenderOptions make_render_options(const CliOptions &opts) {
+  return fmt::RenderOptions{
+      .format = opts.format,
+      .color_mode = opts.color_mode,
+      .verbose = (opts.verbosity >= log::VerbosityLevel::Verbose),
+      .pretty = opts.pretty,
+      .fields = opts.fields,
+  };
+}
 
 struct ParsedChatLsArgs {
   int32_t folder_id{-1};
@@ -43,120 +44,6 @@ struct ParsedChatCreateArgs {
   bool is_public{false};
   bool is_forum{false};
 };
-
-[[nodiscard]] std::string to_lower_ascii(std::string_view input) {
-  std::string out(input);
-  for (char &ch : out) {
-    ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-  }
-  return out;
-}
-
-[[nodiscard]] std::vector<InfoField>
-filter_info_fields(const std::vector<InfoField> &fields,
-                   const std::vector<std::string> &requested) {
-  if (requested.empty()) {
-    return fields;
-  }
-  std::vector<InfoField> filtered;
-  filtered.reserve(requested.size());
-  for (const auto &req : requested) {
-    const std::string req_lower = to_lower_ascii(req);
-    for (const auto &field : fields) {
-      if (to_lower_ascii(field.key) == req_lower) {
-        filtered.push_back(field);
-        break;
-      }
-    }
-  }
-  return filtered;
-}
-
-void print_info_record(const std::vector<InfoField> &all_fields,
-                       const CliOptions &opts, std::ostream &out) {
-  const auto fields = filter_info_fields(all_fields, opts.fields);
-  const fmt::OutputFormat resolved =
-      fmt::resolve_format(opts.format, isatty(STDOUT_FILENO) == 1);
-
-  if (resolved == fmt::OutputFormat::Json ||
-      resolved == fmt::OutputFormat::JsonL) {
-    const bool pretty = opts.pretty && resolved == fmt::OutputFormat::Json;
-    out << '{';
-    for (size_t i = 0; i < fields.size(); ++i) {
-      if (i > 0) {
-        out << ',';
-      }
-      if (pretty) {
-        out << "\n  ";
-      }
-      out << '"' << escape_json_string(fields[i].key) << "\":";
-      if (pretty) {
-        out << ' ';
-      }
-      if (fields[i].raw_json) {
-        out << fields[i].value;
-      } else {
-        out << '"' << escape_json_string(fields[i].value) << '"';
-      }
-    }
-    if (pretty && !fields.empty()) {
-      out << '\n';
-    }
-    out << "}\n";
-    return;
-  }
-
-  if (resolved == fmt::OutputFormat::Csv) {
-    for (size_t i = 0; i < fields.size(); ++i) {
-      if (i > 0) {
-        out << ',';
-      }
-      out << fmt::escape_csv_cell(fields[i].key);
-    }
-    out << '\n';
-    for (size_t i = 0; i < fields.size(); ++i) {
-      if (i > 0) {
-        out << ',';
-      }
-      out << fmt::escape_csv_cell(fields[i].value);
-    }
-    out << '\n';
-    return;
-  }
-
-  if (resolved == fmt::OutputFormat::Markdown) {
-    out << "| Field | Value |\n| --- | --- |\n";
-    for (const auto &f : fields) {
-      out << "| " << fmt::escape_markdown_table_cell(f.label) << " | "
-          << fmt::escape_markdown_table_cell(f.value) << " |\n";
-    }
-    return;
-  }
-
-  if (resolved == fmt::OutputFormat::Plain) {
-    for (const auto &f : fields) {
-      out << f.key << '=' << f.value << '\n';
-    }
-    return;
-  }
-
-  for (const auto &f : fields) {
-    out << f.label << ": " << f.value << '\n';
-  }
-}
-
-void emit_chat_mutation(const CliOptions &opts, std::string_view action,
-                        std::string message,
-                        std::vector<fmt::MutationField> details) {
-  fmt::MutationResult result;
-  result.status = opts.dry_run ? "dry_run" : "success";
-  result.action = std::string(action);
-  result.message = std::move(message);
-  result.details = std::move(details);
-  result.dry_run = opts.dry_run;
-  fmt::Formatter::print_mutation_result(result, opts.format, opts.color_mode,
-                                        std::cout, opts.pretty, opts.fields);
-}
 
 [[nodiscard]] std::expected<ParsedChatLsArgs, std::string>
 parse_chat_ls_args(const std::vector<std::string> &args) {
@@ -339,38 +226,21 @@ parse_mute_duration(std::string_view val) {
   return *parsed;
 }
 
-[[nodiscard]] std::string build_chat_list_object(bool archived, bool has_folder,
-                                                 int32_t folder_id) {
-  if (has_folder) {
+[[nodiscard]] std::string
+build_chat_list_object(const ParsedChatLsArgs &parsed) {
+  if (parsed.has_folder) {
     return std::format(R"({{"@type": "chatListFolder", "chat_folder_id": {}}})",
-                       folder_id);
+                       parsed.folder_id);
   }
-  if (archived) {
+  if (parsed.archived) {
     return R"({"@type": "chatListArchive"})";
   }
   return R"({"@type": "chatListMain"})";
 }
 
-} // namespace
-
-std::expected<int, std::string>
-App::cmd_chat_ls(const std::vector<std::string> &args) {
-  if (is_help_requested(args)) {
-    print_subcommand_help("chat", "ls");
-    return 0;
-  }
-
-  auto parsed_res = parse_chat_ls_args(args);
-  if (!parsed_res) {
-    return fail(ExitCode::Usage, parsed_res.error());
-  }
-  const auto &parsed = *parsed_res;
+[[nodiscard]] std::expected<std::vector<int64_t>, std::string>
+fetch_chat_ids_for_list(TdClient &client, const ParsedChatLsArgs &parsed) {
   const auto &opts = parsed.list_opts;
-
-  if (auto res = ensure_authenticated(); !res) {
-    return std::unexpected(res.error());
-  }
-
   std::string chat_query;
   if (!parsed.has_folder && !parsed.archived && opts.has_filter &&
       opts.filter_patterns.size() == 1) {
@@ -381,8 +251,7 @@ App::cmd_chat_ls(const std::vector<std::string> &args) {
   if (!chat_query.empty()) {
     const std::string search_req = std::format(
         R"({{"query": "{}", "limit": 100}})", escape_json_string(chat_query));
-    if (auto search_res =
-            client_->send_request("searchChats", search_req, 5.0)) {
+    if (auto search_res = client.send_request("searchChats", search_req, 5.0)) {
       for (const auto &val : search_res->get_array("chat_ids")) {
         if (auto cid = val.as_int64()) {
           target_chat_ids.push_back(*cid);
@@ -392,19 +261,17 @@ App::cmd_chat_ls(const std::vector<std::string> &args) {
   }
 
   if (target_chat_ids.empty()) {
-    const std::string chat_list_json = build_chat_list_object(
-        parsed.archived, parsed.has_folder, parsed.folder_id);
+    const std::string chat_list_json = build_chat_list_object(parsed);
     const std::string list_req =
         std::format(R"({{"chat_list": {}, "limit": 100}})", chat_list_json);
-    if (auto load_res = client_->send_request("loadChats", list_req, 5.0);
+    if (auto load_res = client.send_request("loadChats", list_req, 5.0);
         !load_res) {
       grm::log::debug("loadChats: " + load_res.error());
     }
 
-    auto chats_res = client_->send_request("getChats", list_req, 10.0);
+    auto chats_res = client.send_request("getChats", list_req, 10.0);
     if (!chats_res) {
-      return fail(ExitCode::TdError,
-                  "Failed to get chats: " + chats_res.error());
+      return std::unexpected("Failed to get chats: " + chats_res.error());
     }
     for (const auto &id_val : chats_res->get_array("chat_ids")) {
       if (auto cid = id_val.as_int64()) {
@@ -413,16 +280,22 @@ App::cmd_chat_ls(const std::vector<std::string> &args) {
     }
   }
 
+  return target_chat_ids;
+}
+
+[[nodiscard]] std::vector<fmt::ChatItem>
+collect_chat_items(TdClient &client, const std::vector<int64_t> &chat_ids,
+                   const ListOptions &opts) {
   std::vector<fmt::ChatItem> items;
-  items.reserve(target_chat_ids.size());
+  items.reserve(chat_ids.size());
 
   const bool defer_limit = opts.sort_explicit || opts.reverse_order;
-  for (const int64_t cid : target_chat_ids) {
+  for (const int64_t cid : chat_ids) {
     if (!defer_limit && items.size() >= static_cast<size_t>(opts.limit)) {
       break;
     }
     const std::string chat_req = std::format(R"({{"chat_id": {}}})", cid);
-    auto chat_info = client_->send_request("getChat", chat_req, 3.0);
+    auto chat_info = client.send_request("getChat", chat_req, 3.0);
     if (!chat_info) {
       continue;
     }
@@ -460,7 +333,11 @@ App::cmd_chat_ls(const std::vector<std::string> &args) {
         .last_message_date = last_date,
     });
   }
+  return items;
+}
 
+void sort_and_limit_chats(std::vector<fmt::ChatItem> &items,
+                          const ListOptions &opts) {
   if (opts.sort_explicit) {
     std::ranges::stable_sort(
         items, [&](const fmt::ChatItem &a, const fmt::ChatItem &b) {
@@ -476,6 +353,209 @@ App::cmd_chat_ls(const std::vector<std::string> &args) {
   if (items.size() > static_cast<size_t>(opts.limit)) {
     items.resize(static_cast<size_t>(opts.limit));
   }
+}
+
+[[nodiscard]] std::expected<void, std::string>
+create_chat_and_assign_username(TdClient &client,
+                                const ParsedChatCreateArgs &parsed,
+                                std::vector<fmt::MutationField> &details) {
+  std::string method = "createNewBasicGroupChat";
+  std::string payload;
+  if (parsed.kind == "channel") {
+    method = "createNewSupergroupChat";
+    payload = payloads::build_create_channel_payload(parsed.title,
+                                                     parsed.description);
+  } else if (parsed.is_forum || parsed.is_public ||
+             !parsed.description.empty()) {
+    method = "createNewSupergroupChat";
+    payload = payloads::build_create_supergroup_payload({
+        .title = parsed.title,
+        .is_forum = parsed.is_forum,
+        .is_channel = false,
+        .description = parsed.description,
+    });
+  } else {
+    payload = payloads::build_create_group_payload(parsed.title);
+  }
+
+  auto res = client.send_request(method, payload, 10.0);
+  if (!res) {
+    return std::unexpected("Failed to create " + parsed.kind + ": " +
+                           res.error());
+  }
+
+  const int64_t chat_id = res->get_int("id").value_or(0);
+  if (chat_id != 0) {
+    details.insert(details.begin(), {"chat_id", std::to_string(chat_id), true});
+  }
+
+  if (!parsed.is_public) {
+    return {};
+  }
+
+  int64_t supergroup_id = 0;
+  if (auto type_obj = res->get_object("type")) {
+    supergroup_id = type_obj->get_int("supergroup_id").value_or(0);
+  }
+  if (supergroup_id <= 0) {
+    return std::unexpected(
+        "Created chat does not expose a supergroup_id for --public");
+  }
+  const std::string uname_payload =
+      payloads::build_set_supergroup_username_payload(supergroup_id,
+                                                      parsed.public_username);
+  auto uname_res =
+      client.send_request("setSupergroupUsername", uname_payload, 10.0);
+  if (!uname_res) {
+    return std::unexpected("Chat created but failed to assign username @" +
+                           parsed.public_username + ": " + uname_res.error());
+  }
+  return {};
+}
+
+struct ChatGroupRefs {
+  int64_t basic_group_id{0};
+  int64_t supergroup_id{0};
+};
+
+struct GroupFullDetails {
+  std::string description;
+  std::string invite_link;
+  int64_t member_count{0};
+  bool has_member_count{false};
+  int64_t slow_mode_delay{0};
+  int64_t linked_chat_id{0};
+};
+
+[[nodiscard]] GroupFullDetails
+fetch_group_full_details(TdClient &client, const ChatGroupRefs &refs) {
+  GroupFullDetails out;
+  if (refs.basic_group_id > 0) {
+    if (auto full = client.send_request(
+            "getBasicGroupFullInfo",
+            payloads::build_get_basic_group_full_info_payload(
+                refs.basic_group_id),
+            5.0)) {
+      out.description = full->get_string("description").value_or("");
+      out.member_count =
+          static_cast<int64_t>(full->get_array("members").size());
+      out.has_member_count = true;
+      if (auto link_obj = full->get_object("invite_link")) {
+        out.invite_link = link_obj->get_string("invite_link").value_or("");
+      }
+    }
+  } else if (refs.supergroup_id > 0) {
+    if (auto full = client.send_request(
+            "getSupergroupFullInfo",
+            payloads::build_get_supergroup_full_info_payload(
+                refs.supergroup_id),
+            5.0)) {
+      out.description = full->get_string("description").value_or("");
+      out.member_count = full->get_int("member_count").value_or(0);
+      out.has_member_count = true;
+      out.slow_mode_delay = full->get_int("slow_mode_delay").value_or(0);
+      out.linked_chat_id = full->get_int("linked_chat_id").value_or(0);
+      if (auto link_obj = full->get_object("invite_link")) {
+        out.invite_link = link_obj->get_string("invite_link").value_or("");
+      }
+    }
+  }
+  return out;
+}
+
+[[nodiscard]] std::vector<fmt::InfoField>
+build_chat_info_fields(int64_t chat_id, const JsonValue &chat_res,
+                       std::string_view type_name, bool is_channel,
+                       const GroupFullDetails &full) {
+  std::vector<fmt::InfoField> fields = {
+      {"id", "ID", std::to_string(chat_id), true},
+      {"title", "Title", chat_res.get_string("title").value_or(""), false},
+      {"type", "Type", std::string(type_name), false},
+      {"is_channel", "Is Channel", is_channel ? "true" : "false", true},
+      {
+          "unread_count",
+          "Unread Count",
+          std::to_string(chat_res.get_int("unread_count").value_or(0)),
+          true,
+      },
+      {
+          "is_marked_as_unread",
+          "Marked Unread",
+          chat_res.get_bool("is_marked_as_unread").value_or(false) ? "true"
+                                                                   : "false",
+          true,
+      },
+      {
+          "view_as_topics",
+          "Forum / View as Topics",
+          chat_res.get_bool("view_as_topics").value_or(false) ? "true"
+                                                              : "false",
+          true,
+      },
+      {
+          "has_protected_content",
+          "Protected Content",
+          chat_res.get_bool("has_protected_content").value_or(false) ? "true"
+                                                                     : "false",
+          true,
+      },
+  };
+  if (full.has_member_count) {
+    fields.push_back(
+        {"member_count", "Members", std::to_string(full.member_count), true});
+  }
+  if (!full.description.empty()) {
+    fields.push_back({"description", "Description", full.description, false});
+  }
+  if (!full.invite_link.empty()) {
+    fields.push_back({"invite_link", "Invite Link", full.invite_link, false});
+  }
+  if (full.slow_mode_delay > 0) {
+    fields.push_back({
+        "slow_mode_delay",
+        "Slow Mode (s)",
+        std::to_string(full.slow_mode_delay),
+        true,
+    });
+  }
+  if (full.linked_chat_id != 0) {
+    fields.push_back({
+        "linked_chat_id",
+        "Linked Chat ID",
+        std::to_string(full.linked_chat_id),
+        true,
+    });
+  }
+  return fields;
+}
+
+} // namespace
+
+std::expected<int, std::string>
+App::cmd_chat_ls(const std::vector<std::string> &args) {
+  if (is_help_requested(args)) {
+    print_subcommand_help("chat", "ls");
+    return 0;
+  }
+
+  auto parsed_res = parse_chat_ls_args(args);
+  if (!parsed_res) {
+    return fail(ExitCode::Usage, parsed_res.error());
+  }
+  const auto &parsed = *parsed_res;
+  const auto &opts = parsed.list_opts;
+
+  if (auto res = ensure_authenticated(); !res) {
+    return std::unexpected(res.error());
+  }
+
+  auto chat_ids_res = fetch_chat_ids_for_list(*client_, parsed);
+  if (!chat_ids_res) {
+    return fail(ExitCode::TdError, chat_ids_res.error());
+  }
+
+  auto items = collect_chat_items(*client_, *chat_ids_res, opts);
+  sort_and_limit_chats(items, opts);
 
   fmt::Formatter::render(items, "chat.ls", options_.format, options_.color_mode,
                          std::cout,
@@ -509,11 +589,18 @@ App::cmd_chat_create(const std::vector<std::string> &args) {
     details.push_back({"description", parsed.description, false});
   }
 
+  const fmt::RenderOptions render_opts = make_render_options(options_);
   if (options_.dry_run) {
-    emit_chat_mutation(
-        options_, "chat.create",
-        std::format("Would create {} '{}'", parsed.kind, parsed.title),
-        std::move(details));
+    fmt::Formatter::print_mutation_result(
+        fmt::MutationResult{
+            .status = "dry_run",
+            .action = "chat.create",
+            .message =
+                std::format("Would create {} '{}'", parsed.kind, parsed.title),
+            .details = std::move(details),
+            .dry_run = true,
+        },
+        render_opts, std::cout);
     return 0;
   }
 
@@ -521,60 +608,20 @@ App::cmd_chat_create(const std::vector<std::string> &args) {
     return std::unexpected(res.error());
   }
 
-  std::string method = "createNewBasicGroupChat";
-  std::string payload;
-  if (parsed.kind == "channel") {
-    method = "createNewSupergroupChat";
-    payload = payloads::build_create_channel_payload(parsed.title,
-                                                     parsed.description);
-  } else if (parsed.is_forum || parsed.is_public ||
-             !parsed.description.empty()) {
-    method = "createNewSupergroupChat";
-    payload = payloads::build_create_supergroup_payload({
-        .title = parsed.title,
-        .is_forum = parsed.is_forum,
-        .is_channel = false,
-        .description = parsed.description,
-    });
-  } else {
-    payload = payloads::build_create_group_payload(parsed.title);
+  if (auto res = create_chat_and_assign_username(*client_, parsed, details);
+      !res) {
+    return fail(ExitCode::TdError, res.error());
   }
 
-  auto res = client_->send_request(method, payload, 10.0);
-  if (!res) {
-    return fail(ExitCode::TdError,
-                "Failed to create " + parsed.kind + ": " + res.error());
-  }
-
-  const int64_t chat_id = res->get_int("id").value_or(0);
-  if (chat_id != 0) {
-    details.insert(details.begin(), {"chat_id", std::to_string(chat_id), true});
-  }
-
-  if (parsed.is_public) {
-    int64_t supergroup_id = 0;
-    if (auto type_obj = res->get_object("type")) {
-      supergroup_id = type_obj->get_int("supergroup_id").value_or(0);
-    }
-    if (supergroup_id <= 0) {
-      return fail(ExitCode::TdError,
-                  "Created chat does not expose a supergroup_id for --public");
-    }
-    const std::string uname_payload =
-        payloads::build_set_supergroup_username_payload(supergroup_id,
-                                                        parsed.public_username);
-    auto uname_res =
-        client_->send_request("setSupergroupUsername", uname_payload, 10.0);
-    if (!uname_res) {
-      return fail(ExitCode::TdError,
-                  "Chat created but failed to assign username @" +
-                      parsed.public_username + ": " + uname_res.error());
-    }
-  }
-
-  emit_chat_mutation(options_, "chat.create",
-                     std::format("Created {} '{}'", parsed.kind, parsed.title),
-                     std::move(details));
+  fmt::Formatter::print_mutation_result(
+      fmt::MutationResult{
+          .status = "success",
+          .action = "chat.create",
+          .message = std::format("Created {} '{}'", parsed.kind, parsed.title),
+          .details = std::move(details),
+          .dry_run = false,
+      },
+      render_opts, std::cout);
   return 0;
 }
 
@@ -604,112 +651,21 @@ App::cmd_chat_info(const std::vector<std::string> &args) {
   }
 
   std::string type_name = "unknown";
-  int64_t basic_group_id = 0;
-  int64_t supergroup_id = 0;
+  ChatGroupRefs refs;
   bool is_channel = false;
   if (auto type_obj = chat_res->get_object("type")) {
     type_name = type_obj->get_type().value_or("unknown");
-    basic_group_id = type_obj->get_int("basic_group_id").value_or(0);
-    supergroup_id = type_obj->get_int("supergroup_id").value_or(0);
+    refs.basic_group_id = type_obj->get_int("basic_group_id").value_or(0);
+    refs.supergroup_id = type_obj->get_int("supergroup_id").value_or(0);
     is_channel = type_obj->get_bool("is_channel").value_or(false);
   }
 
-  std::string description;
-  std::string invite_link;
-  int64_t member_count = 0;
-  bool has_member_count = false;
-  int64_t slow_mode_delay = 0;
-  int64_t linked_chat_id = 0;
+  const GroupFullDetails full = fetch_group_full_details(*client_, refs);
+  const auto fields =
+      build_chat_info_fields(chat_id, *chat_res, type_name, is_channel, full);
 
-  if (basic_group_id > 0) {
-    if (auto full = client_->send_request(
-            "getBasicGroupFullInfo",
-            payloads::build_get_basic_group_full_info_payload(basic_group_id),
-            5.0)) {
-      description = full->get_string("description").value_or("");
-      member_count = static_cast<int64_t>(full->get_array("members").size());
-      has_member_count = true;
-      if (auto link_obj = full->get_object("invite_link")) {
-        invite_link = link_obj->get_string("invite_link").value_or("");
-      }
-    }
-  } else if (supergroup_id > 0) {
-    if (auto full = client_->send_request(
-            "getSupergroupFullInfo",
-            payloads::build_get_supergroup_full_info_payload(supergroup_id),
-            5.0)) {
-      description = full->get_string("description").value_or("");
-      member_count = full->get_int("member_count").value_or(0);
-      has_member_count = true;
-      slow_mode_delay = full->get_int("slow_mode_delay").value_or(0);
-      linked_chat_id = full->get_int("linked_chat_id").value_or(0);
-      if (auto link_obj = full->get_object("invite_link")) {
-        invite_link = link_obj->get_string("invite_link").value_or("");
-      }
-    }
-  }
-
-  std::vector<InfoField> fields = {
-      {"id", "ID", std::to_string(chat_id), true},
-      {"title", "Title", chat_res->get_string("title").value_or(""), false},
-      {"type", "Type", type_name, false},
-      {"is_channel", "Is Channel", is_channel ? "true" : "false", true},
-      {
-          "unread_count",
-          "Unread Count",
-          std::to_string(chat_res->get_int("unread_count").value_or(0)),
-          true,
-      },
-      {
-          "is_marked_as_unread",
-          "Marked Unread",
-          chat_res->get_bool("is_marked_as_unread").value_or(false) ? "true"
-                                                                    : "false",
-          true,
-      },
-      {
-          "view_as_topics",
-          "Forum / View as Topics",
-          chat_res->get_bool("view_as_topics").value_or(false) ? "true"
-                                                               : "false",
-          true,
-      },
-      {
-          "has_protected_content",
-          "Protected Content",
-          chat_res->get_bool("has_protected_content").value_or(false) ? "true"
-                                                                      : "false",
-          true,
-      },
-  };
-  if (has_member_count) {
-    fields.push_back(
-        {"member_count", "Members", std::to_string(member_count), true});
-  }
-  if (!description.empty()) {
-    fields.push_back({"description", "Description", description, false});
-  }
-  if (!invite_link.empty()) {
-    fields.push_back({"invite_link", "Invite Link", invite_link, false});
-  }
-  if (slow_mode_delay > 0) {
-    fields.push_back({
-        "slow_mode_delay",
-        "Slow Mode (s)",
-        std::to_string(slow_mode_delay),
-        true,
-    });
-  }
-  if (linked_chat_id != 0) {
-    fields.push_back({
-        "linked_chat_id",
-        "Linked Chat ID",
-        std::to_string(linked_chat_id),
-        true,
-    });
-  }
-
-  print_info_record(fields, options_, std::cout);
+  fmt::Formatter::print_key_value(fields, make_render_options(options_),
+                                  std::cout);
   return 0;
 }
 
@@ -743,9 +699,15 @@ App::cmd_chat_set_title(const std::vector<std::string> &args) {
       {"title", title, false},
   };
   if (options_.dry_run) {
-    emit_chat_mutation(options_, "chat.set_title",
-                       std::format("Would set title of chat {}", chat_id),
-                       std::move(details));
+    fmt::Formatter::print_mutation_result(
+        fmt::MutationResult{
+            .status = "dry_run",
+            .action = "chat.set_title",
+            .message = std::format("Would set title of chat {}", chat_id),
+            .details = std::move(details),
+            .dry_run = true,
+        },
+        make_render_options(options_), std::cout);
     return 0;
   }
 
@@ -760,9 +722,15 @@ App::cmd_chat_set_title(const std::vector<std::string> &args) {
     return fail(ExitCode::TdError, "Failed to set chat title: " + res.error());
   }
 
-  emit_chat_mutation(options_, "chat.set_title",
-                     std::format("Updated title for chat {}", chat_id),
-                     std::move(details));
+  fmt::Formatter::print_mutation_result(
+      fmt::MutationResult{
+          .status = "success",
+          .action = "chat.set_title",
+          .message = std::format("Updated title for chat {}", chat_id),
+          .details = std::move(details),
+          .dry_run = false,
+      },
+      make_render_options(options_), std::cout);
   return 0;
 }
 
@@ -792,10 +760,17 @@ App::cmd_chat_set_desc(const std::vector<std::string> &args) {
       {"chat_id", std::to_string(chat_id), true},
       {"description", desc, false},
   };
+  const fmt::RenderOptions render_opts = make_render_options(options_);
   if (options_.dry_run) {
-    emit_chat_mutation(options_, "chat.set_desc",
-                       std::format("Would set description of chat {}", chat_id),
-                       std::move(details));
+    fmt::Formatter::print_mutation_result(
+        fmt::MutationResult{
+            .status = "dry_run",
+            .action = "chat.set_desc",
+            .message = std::format("Would set description of chat {}", chat_id),
+            .details = std::move(details),
+            .dry_run = true,
+        },
+        render_opts, std::cout);
     return 0;
   }
 
@@ -813,9 +788,15 @@ App::cmd_chat_set_desc(const std::vector<std::string> &args) {
                 "Failed to set chat description: " + res.error());
   }
 
-  emit_chat_mutation(options_, "chat.set_desc",
-                     std::format("Updated description for chat {}", chat_id),
-                     std::move(details));
+  fmt::Formatter::print_mutation_result(
+      fmt::MutationResult{
+          .status = "success",
+          .action = "chat.set_desc",
+          .message = std::format("Updated description for chat {}", chat_id),
+          .details = std::move(details),
+          .dry_run = false,
+      },
+      render_opts, std::cout);
   return 0;
 }
 
@@ -853,10 +834,17 @@ App::cmd_chat_delete(const std::vector<std::string> &args) {
       {"chat_id", std::to_string(chat_id), true},
       {"revoke", revoke ? "true" : "false", true},
   };
+  const fmt::RenderOptions render_opts = make_render_options(options_);
   if (options_.dry_run) {
-    emit_chat_mutation(options_, "chat.delete",
-                       std::format("Would delete chat {}", chat_id),
-                       std::move(details));
+    fmt::Formatter::print_mutation_result(
+        fmt::MutationResult{
+            .status = "dry_run",
+            .action = "chat.delete",
+            .message = std::format("Would delete chat {}", chat_id),
+            .details = std::move(details),
+            .dry_run = true,
+        },
+        render_opts, std::cout);
     return 0;
   }
 
@@ -874,9 +862,15 @@ App::cmd_chat_delete(const std::vector<std::string> &args) {
                 "Failed to delete chat history: " + res.error());
   }
 
-  emit_chat_mutation(options_, "chat.delete",
-                     std::format("Deleted chat {}", chat_id),
-                     std::move(details));
+  fmt::Formatter::print_mutation_result(
+      fmt::MutationResult{
+          .status = "success",
+          .action = "chat.delete",
+          .message = std::format("Deleted chat {}", chat_id),
+          .details = std::move(details),
+          .dry_run = false,
+      },
+      render_opts, std::cout);
   return 0;
 }
 
@@ -897,10 +891,17 @@ App::cmd_chat_pin(const std::vector<std::string> &args) {
       {"chat_id", std::to_string(chat_id), true},
       {"is_pinned", "true", true},
   };
+  const fmt::RenderOptions render_opts = make_render_options(options_);
   if (options_.dry_run) {
-    emit_chat_mutation(options_, "chat.pin",
-                       std::format("Would pin chat {}", chat_id),
-                       std::move(details));
+    fmt::Formatter::print_mutation_result(
+        fmt::MutationResult{
+            .status = "dry_run",
+            .action = "chat.pin",
+            .message = std::format("Would pin chat {}", chat_id),
+            .details = std::move(details),
+            .dry_run = true,
+        },
+        render_opts, std::cout);
     return 0;
   }
 
@@ -917,9 +918,15 @@ App::cmd_chat_pin(const std::vector<std::string> &args) {
     return fail(ExitCode::TdError, "Failed to pin chat: " + res.error());
   }
 
-  emit_chat_mutation(options_, "chat.pin",
-                     std::format("Pinned chat {}", chat_id),
-                     std::move(details));
+  fmt::Formatter::print_mutation_result(
+      fmt::MutationResult{
+          .status = "success",
+          .action = "chat.pin",
+          .message = std::format("Pinned chat {}", chat_id),
+          .details = std::move(details),
+          .dry_run = false,
+      },
+      render_opts, std::cout);
   return 0;
 }
 
@@ -940,10 +947,17 @@ App::cmd_chat_unpin(const std::vector<std::string> &args) {
       {"chat_id", std::to_string(chat_id), true},
       {"is_pinned", "false", true},
   };
+  const fmt::RenderOptions render_opts = make_render_options(options_);
   if (options_.dry_run) {
-    emit_chat_mutation(options_, "chat.unpin",
-                       std::format("Would unpin chat {}", chat_id),
-                       std::move(details));
+    fmt::Formatter::print_mutation_result(
+        fmt::MutationResult{
+            .status = "dry_run",
+            .action = "chat.unpin",
+            .message = std::format("Would unpin chat {}", chat_id),
+            .details = std::move(details),
+            .dry_run = true,
+        },
+        render_opts, std::cout);
     return 0;
   }
 
@@ -960,9 +974,15 @@ App::cmd_chat_unpin(const std::vector<std::string> &args) {
     return fail(ExitCode::TdError, "Failed to unpin chat: " + res.error());
   }
 
-  emit_chat_mutation(options_, "chat.unpin",
-                     std::format("Unpinned chat {}", chat_id),
-                     std::move(details));
+  fmt::Formatter::print_mutation_result(
+      fmt::MutationResult{
+          .status = "success",
+          .action = "chat.unpin",
+          .message = std::format("Unpinned chat {}", chat_id),
+          .details = std::move(details),
+          .dry_run = false,
+      },
+      render_opts, std::cout);
   return 0;
 }
 
@@ -982,10 +1002,17 @@ App::cmd_chat_leave(const std::vector<std::string> &args) {
   std::vector<fmt::MutationField> details = {
       {"chat_id", std::to_string(chat_id), true},
   };
+  const fmt::RenderOptions render_opts = make_render_options(options_);
   if (options_.dry_run) {
-    emit_chat_mutation(options_, "chat.leave",
-                       std::format("Would leave chat {}", chat_id),
-                       std::move(details));
+    fmt::Formatter::print_mutation_result(
+        fmt::MutationResult{
+            .status = "dry_run",
+            .action = "chat.leave",
+            .message = std::format("Would leave chat {}", chat_id),
+            .details = std::move(details),
+            .dry_run = true,
+        },
+        render_opts, std::cout);
     return 0;
   }
 
@@ -1000,8 +1027,15 @@ App::cmd_chat_leave(const std::vector<std::string> &args) {
     return fail(ExitCode::TdError, "Failed to leave chat: " + res.error());
   }
 
-  emit_chat_mutation(options_, "chat.leave",
-                     std::format("Left chat {}", chat_id), std::move(details));
+  fmt::Formatter::print_mutation_result(
+      fmt::MutationResult{
+          .status = "success",
+          .action = "chat.leave",
+          .message = std::format("Left chat {}", chat_id),
+          .details = std::move(details),
+          .dry_run = false,
+      },
+      render_opts, std::cout);
   return 0;
 }
 
@@ -1023,10 +1057,17 @@ App::cmd_chat_archive(const std::vector<std::string> &args) {
       {"chat_id", std::to_string(chat_id), true},
       {"chat_list", "chatListArchive", false},
   };
+  const fmt::RenderOptions render_opts = make_render_options(options_);
   if (options_.dry_run) {
-    emit_chat_mutation(options_, "chat.archive",
-                       std::format("Would archive chat {}", chat_id),
-                       std::move(details));
+    fmt::Formatter::print_mutation_result(
+        fmt::MutationResult{
+            .status = "dry_run",
+            .action = "chat.archive",
+            .message = std::format("Would archive chat {}", chat_id),
+            .details = std::move(details),
+            .dry_run = true,
+        },
+        render_opts, std::cout);
     return 0;
   }
 
@@ -1042,9 +1083,15 @@ App::cmd_chat_archive(const std::vector<std::string> &args) {
     return fail(ExitCode::TdError, "Failed to archive chat: " + res.error());
   }
 
-  emit_chat_mutation(options_, "chat.archive",
-                     std::format("Archived chat {}", chat_id),
-                     std::move(details));
+  fmt::Formatter::print_mutation_result(
+      fmt::MutationResult{
+          .status = "success",
+          .action = "chat.archive",
+          .message = std::format("Archived chat {}", chat_id),
+          .details = std::move(details),
+          .dry_run = false,
+      },
+      render_opts, std::cout);
   return 0;
 }
 
@@ -1066,10 +1113,17 @@ App::cmd_chat_unarchive(const std::vector<std::string> &args) {
       {"chat_id", std::to_string(chat_id), true},
       {"chat_list", "chatListMain", false},
   };
+  const fmt::RenderOptions render_opts = make_render_options(options_);
   if (options_.dry_run) {
-    emit_chat_mutation(options_, "chat.unarchive",
-                       std::format("Would unarchive chat {}", chat_id),
-                       std::move(details));
+    fmt::Formatter::print_mutation_result(
+        fmt::MutationResult{
+            .status = "dry_run",
+            .action = "chat.unarchive",
+            .message = std::format("Would unarchive chat {}", chat_id),
+            .details = std::move(details),
+            .dry_run = true,
+        },
+        render_opts, std::cout);
     return 0;
   }
 
@@ -1085,9 +1139,15 @@ App::cmd_chat_unarchive(const std::vector<std::string> &args) {
     return fail(ExitCode::TdError, "Failed to unarchive chat: " + res.error());
   }
 
-  emit_chat_mutation(options_, "chat.unarchive",
-                     std::format("Unarchived chat {}", chat_id),
-                     std::move(details));
+  fmt::Formatter::print_mutation_result(
+      fmt::MutationResult{
+          .status = "success",
+          .action = "chat.unarchive",
+          .message = std::format("Unarchived chat {}", chat_id),
+          .details = std::move(details),
+          .dry_run = false,
+      },
+      render_opts, std::cout);
   return 0;
 }
 
@@ -1148,10 +1208,17 @@ App::cmd_chat_mute(const std::vector<std::string> &args) {
       {"mute_for", std::to_string(mute_for), true},
       {"forever", has_duration ? "false" : "true", true},
   };
+  const fmt::RenderOptions render_opts = make_render_options(options_);
   if (options_.dry_run) {
-    emit_chat_mutation(options_, "chat.mute",
-                       std::format("Would mute chat {}", chat_id),
-                       std::move(details));
+    fmt::Formatter::print_mutation_result(
+        fmt::MutationResult{
+            .status = "dry_run",
+            .action = "chat.mute",
+            .message = std::format("Would mute chat {}", chat_id),
+            .details = std::move(details),
+            .dry_run = true,
+        },
+        render_opts, std::cout);
     return 0;
   }
 
@@ -1167,8 +1234,15 @@ App::cmd_chat_mute(const std::vector<std::string> &args) {
     return fail(ExitCode::TdError, "Failed to mute chat: " + res.error());
   }
 
-  emit_chat_mutation(options_, "chat.mute",
-                     std::format("Muted chat {}", chat_id), std::move(details));
+  fmt::Formatter::print_mutation_result(
+      fmt::MutationResult{
+          .status = "success",
+          .action = "chat.mute",
+          .message = std::format("Muted chat {}", chat_id),
+          .details = std::move(details),
+          .dry_run = false,
+      },
+      render_opts, std::cout);
   return 0;
 }
 
@@ -1189,10 +1263,17 @@ App::cmd_chat_unmute(const std::vector<std::string> &args) {
       {"chat_id", std::to_string(chat_id), true},
       {"mute_for", "0", true},
   };
+  const fmt::RenderOptions render_opts = make_render_options(options_);
   if (options_.dry_run) {
-    emit_chat_mutation(options_, "chat.unmute",
-                       std::format("Would unmute chat {}", chat_id),
-                       std::move(details));
+    fmt::Formatter::print_mutation_result(
+        fmt::MutationResult{
+            .status = "dry_run",
+            .action = "chat.unmute",
+            .message = std::format("Would unmute chat {}", chat_id),
+            .details = std::move(details),
+            .dry_run = true,
+        },
+        render_opts, std::cout);
     return 0;
   }
 
@@ -1208,9 +1289,15 @@ App::cmd_chat_unmute(const std::vector<std::string> &args) {
     return fail(ExitCode::TdError, "Failed to unmute chat: " + res.error());
   }
 
-  emit_chat_mutation(options_, "chat.unmute",
-                     std::format("Unmuted chat {}", chat_id),
-                     std::move(details));
+  fmt::Formatter::print_mutation_result(
+      fmt::MutationResult{
+          .status = "success",
+          .action = "chat.unmute",
+          .message = std::format("Unmuted chat {}", chat_id),
+          .details = std::move(details),
+          .dry_run = false,
+      },
+      render_opts, std::cout);
   return 0;
 }
 
@@ -1259,11 +1346,18 @@ App::cmd_chat_unread(const std::vector<std::string> &args) {
       {"chat_id", std::to_string(chat_id), true},
       {"is_marked_as_unread", mark_as_unread ? "true" : "false", true},
   };
+  const fmt::RenderOptions render_opts = make_render_options(options_);
   if (options_.dry_run) {
-    emit_chat_mutation(options_, "chat.unread",
-                       std::format("Would mark chat {} as {}", chat_id,
+    fmt::Formatter::print_mutation_result(
+        fmt::MutationResult{
+            .status = "dry_run",
+            .action = "chat.unread",
+            .message = std::format("Would mark chat {} as {}", chat_id,
                                    mark_as_unread ? "unread" : "read"),
-                       std::move(details));
+            .details = std::move(details),
+            .dry_run = true,
+        },
+        render_opts, std::cout);
     return 0;
   }
 
@@ -1281,10 +1375,16 @@ App::cmd_chat_unread(const std::vector<std::string> &args) {
                 "Failed to update unread state: " + res.error());
   }
 
-  emit_chat_mutation(options_, "chat.unread",
-                     std::format("Marked chat {} as {}", chat_id,
+  fmt::Formatter::print_mutation_result(
+      fmt::MutationResult{
+          .status = "success",
+          .action = "chat.unread",
+          .message = std::format("Marked chat {} as {}", chat_id,
                                  mark_as_unread ? "unread" : "read"),
-                     std::move(details));
+          .details = std::move(details),
+          .dry_run = false,
+      },
+      render_opts, std::cout);
   return 0;
 }
 

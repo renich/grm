@@ -7,13 +7,12 @@
 #include "grm/string_utils.hpp"
 #include <algorithm>
 #include <array>
-#include <cctype>
 #include <charconv>
 #include <format>
 #include <iostream>
+#include <limits>
 #include <string>
 #include <string_view>
-#include <unistd.h>
 #include <vector>
 
 namespace grm {
@@ -31,125 +30,14 @@ constexpr std::array<int32_t, 6> kAllowedTopicIconColors = {
     0xFB6F5F, // Red
 };
 
-struct InfoField {
-  std::string key;
-  std::string label;
-  std::string value;
-  bool raw_json{false};
-};
-
-[[nodiscard]] std::string to_lower_ascii(std::string_view input) {
-  std::string out(input);
-  for (char &ch : out) {
-    ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-  }
-  return out;
-}
-
-[[nodiscard]] std::vector<InfoField>
-filter_info_fields(const std::vector<InfoField> &fields,
-                   const std::vector<std::string> &requested) {
-  if (requested.empty()) {
-    return fields;
-  }
-  std::vector<InfoField> filtered;
-  filtered.reserve(requested.size());
-  for (const auto &req : requested) {
-    const std::string req_lower = to_lower_ascii(req);
-    for (const auto &field : fields) {
-      if (to_lower_ascii(field.key) == req_lower) {
-        filtered.push_back(field);
-        break;
-      }
-    }
-  }
-  return filtered;
-}
-
-void print_info_record(const std::vector<InfoField> &all_fields,
-                       const CliOptions &opts, std::ostream &out) {
-  const auto fields = filter_info_fields(all_fields, opts.fields);
-  const fmt::OutputFormat resolved =
-      fmt::resolve_format(opts.format, isatty(STDOUT_FILENO) == 1);
-
-  if (resolved == fmt::OutputFormat::Json ||
-      resolved == fmt::OutputFormat::JsonL) {
-    const bool pretty = opts.pretty && resolved == fmt::OutputFormat::Json;
-    out << '{';
-    for (size_t i = 0; i < fields.size(); ++i) {
-      if (i > 0) {
-        out << ',';
-      }
-      if (pretty) {
-        out << "\n  ";
-      }
-      out << '"' << escape_json_string(fields[i].key) << "\":";
-      if (pretty) {
-        out << ' ';
-      }
-      if (fields[i].raw_json) {
-        out << fields[i].value;
-      } else {
-        out << '"' << escape_json_string(fields[i].value) << '"';
-      }
-    }
-    if (pretty && !fields.empty()) {
-      out << '\n';
-    }
-    out << "}\n";
-    return;
-  }
-
-  if (resolved == fmt::OutputFormat::Csv) {
-    for (size_t i = 0; i < fields.size(); ++i) {
-      if (i > 0) {
-        out << ',';
-      }
-      out << fmt::escape_csv_cell(fields[i].key);
-    }
-    out << '\n';
-    for (size_t i = 0; i < fields.size(); ++i) {
-      if (i > 0) {
-        out << ',';
-      }
-      out << fmt::escape_csv_cell(fields[i].value);
-    }
-    out << '\n';
-    return;
-  }
-
-  if (resolved == fmt::OutputFormat::Markdown) {
-    out << "| Field | Value |\n| --- | --- |\n";
-    for (const auto &f : fields) {
-      out << "| " << fmt::escape_markdown_table_cell(f.label) << " | "
-          << fmt::escape_markdown_table_cell(f.value) << " |\n";
-    }
-    return;
-  }
-
-  if (resolved == fmt::OutputFormat::Plain) {
-    for (const auto &f : fields) {
-      out << f.key << '=' << f.value << '\n';
-    }
-    return;
-  }
-
-  for (const auto &f : fields) {
-    out << f.label << ": " << f.value << '\n';
-  }
-}
-
-void emit_topic_mutation(const CliOptions &opts, std::string_view action,
-                         std::string message,
-                         std::vector<fmt::MutationField> details) {
-  fmt::MutationResult result;
-  result.status = opts.dry_run ? "dry_run" : "success";
-  result.action = std::string(action);
-  result.message = std::move(message);
-  result.details = std::move(details);
-  result.dry_run = opts.dry_run;
-  fmt::Formatter::print_mutation_result(result, opts.format, opts.color_mode,
-                                        std::cout, opts.pretty, opts.fields);
+[[nodiscard]] fmt::RenderOptions make_render_options(const CliOptions &opts) {
+  return {
+      .format = opts.format,
+      .color_mode = opts.color_mode,
+      .verbose = (opts.verbosity >= log::VerbosityLevel::Verbose),
+      .pretty = opts.pretty,
+      .fields = opts.fields,
+  };
 }
 
 [[nodiscard]] std::expected<int32_t, std::string>
@@ -213,6 +101,127 @@ parse_chat_and_topic_ids(const std::vector<std::string> &args,
   return TopicIds{.chat_id = *cid_res, .topic_id = *tid_res};
 }
 
+struct TopicCursor {
+  int32_t date{0};
+  int64_t message_id{0};
+  int32_t topic_id{0};
+};
+
+// Parse one TDLib forumTopic JSON object and apply ListOptions filters.
+std::optional<fmt::TopicItem> parse_topic_item(const JsonValue &t,
+                                               const ListOptions &opts) {
+  log::debug("Topic JSON: " + t.to_string());
+
+  int64_t topic_id = t.get_int("forum_topic_id").value_or(0);
+  std::string name;
+  int64_t custom_emoji_id = 0;
+  int32_t icon_color = 0;
+
+  if (auto info = t.get_object("info")) {
+    if (auto fid = info->get_int("forum_topic_id")) {
+      topic_id = *fid;
+    }
+    name = info->get_string("name").value_or("");
+    if (auto icon = info->get_object("icon")) {
+      custom_emoji_id = icon->get_int("custom_emoji_id").value_or(0);
+      if (auto col = icon->get_int("color")) {
+        icon_color = static_cast<int32_t>(*col);
+      }
+    }
+  }
+  if (name.empty()) {
+    name = t.get_string("name").value_or("General");
+  }
+
+  const int64_t total_messages = t.get_int("total_message_count").value_or(0);
+  const int64_t unread_count = t.get_int("unread_count").value_or(0);
+  int64_t last_message_date = 0;
+  if (auto last_msg = t.get_object("last_message")) {
+    last_message_date = last_msg->get_int("date").value_or(0);
+  }
+
+  if (opts.unread_only && unread_count <= 0) {
+    return std::nullopt;
+  }
+  if ((opts.since_timestamp > 0 || opts.until_timestamp > 0) &&
+      !opts.matches_time_range(last_message_date)) {
+    return std::nullopt;
+  }
+  if (!opts.matches_filter_multi({name, std::to_string(topic_id)})) {
+    return std::nullopt;
+  }
+
+  return fmt::TopicItem{
+      .id = topic_id,
+      .name = name,
+      .message_count = total_messages,
+      .custom_emoji_id = custom_emoji_id,
+      .icon_color = icon_color,
+      .last_message_date = last_message_date,
+  };
+}
+
+// Paginate getForumTopics until target_limit is satisfied or cursor stalls.
+std::expected<std::vector<fmt::TopicItem>, std::string>
+collect_forum_topics(TdClient &client, int64_t chat_id,
+                     const ListOptions &opts) {
+  std::vector<fmt::TopicItem> items;
+  TopicCursor cursor;
+  const auto target_limit = static_cast<size_t>(opts.limit);
+  const bool defer_limit = opts.sort_explicit || opts.reverse_order;
+
+  while (defer_limit || items.size() < target_limit) {
+    const std::string payload = std::format(
+        R"({{
+        "chat_id": {},
+        "query": "",
+        "offset_date": {},
+        "offset_message_id": {},
+        "offset_forum_topic_id": {},
+        "limit": 100
+      }})",
+        chat_id, cursor.date, cursor.message_id, cursor.topic_id);
+
+    auto res = client.send_request("getForumTopics", payload, 10.0);
+    if (!res) {
+      if (items.empty()) {
+        return std::unexpected("Failed to get forum topics: " + res.error());
+      }
+      break;
+    }
+
+    auto topics = res->get_array("topics");
+    if (topics.empty()) {
+      break;
+    }
+
+    for (const auto &t : topics) {
+      if (!defer_limit && items.size() >= target_limit) {
+        break;
+      }
+      if (auto parsed = parse_topic_item(t, opts)) {
+        items.push_back(std::move(*parsed));
+      }
+    }
+
+    const TopicCursor next{
+        .date =
+            static_cast<int32_t>(res->get_int("next_offset_date").value_or(0)),
+        .message_id = res->get_int("next_offset_message_id").value_or(0),
+        .topic_id = static_cast<int32_t>(
+            res->get_int("next_offset_forum_topic_id").value_or(0)),
+    };
+    if ((next.date == 0 && next.message_id == 0 && next.topic_id == 0) ||
+        (next.date == cursor.date && next.message_id == cursor.message_id &&
+         next.topic_id == cursor.topic_id)) {
+      break;
+    }
+    cursor = next;
+  }
+
+  return items;
+}
+
 } // namespace
 
 std::expected<int, std::string>
@@ -252,112 +261,13 @@ App::cmd_topic_ls(const std::vector<std::string> &args) {
   if (auto res = ensure_authenticated(); !res) {
     return std::unexpected(res.error());
   }
-
   ensure_chat_loaded(chat_id);
 
-  std::vector<fmt::TopicItem> items;
-  int32_t offset_date = 0;
-  int64_t offset_message_id = 0;
-  int32_t offset_forum_topic_id = 0;
-  const auto target_limit = static_cast<size_t>(opts.limit);
-  const bool defer_limit = opts.sort_explicit || opts.reverse_order;
-
-  while (defer_limit || items.size() < target_limit) {
-    const std::string payload = std::format(
-        R"({{
-        "chat_id": {},
-        "query": "",
-        "offset_date": {},
-        "offset_message_id": {},
-        "offset_forum_topic_id": {},
-        "limit": 100
-      }})",
-        chat_id, offset_date, offset_message_id, offset_forum_topic_id);
-
-    auto res = client_->send_request("getForumTopics", payload, 10.0);
-    if (!res) {
-      if (items.empty()) {
-        return fail(ExitCode::TdError,
-                    "Failed to get forum topics: " + res.error());
-      }
-      break;
-    }
-
-    auto topics = res->get_array("topics");
-    if (topics.empty()) {
-      break;
-    }
-
-    for (const auto &t : topics) {
-      if (!defer_limit && items.size() >= target_limit) {
-        break;
-      }
-      log::debug("Topic JSON: " + t.to_string());
-
-      int64_t topic_id = t.get_int("forum_topic_id").value_or(0);
-      std::string name;
-      int64_t custom_emoji_id = 0;
-      int32_t icon_color = 0;
-
-      if (auto info = t.get_object("info")) {
-        if (auto fid = info->get_int("forum_topic_id")) {
-          topic_id = *fid;
-        }
-        name = info->get_string("name").value_or("");
-        if (auto icon = info->get_object("icon")) {
-          custom_emoji_id = icon->get_int("custom_emoji_id").value_or(0);
-          if (auto col = icon->get_int("color")) {
-            icon_color = static_cast<int32_t>(*col);
-          }
-        }
-      }
-      if (name.empty()) {
-        name = t.get_string("name").value_or("General");
-      }
-
-      const int64_t total_messages =
-          t.get_int("total_message_count").value_or(0);
-      const int64_t unread_count = t.get_int("unread_count").value_or(0);
-      int64_t last_message_date = 0;
-      if (auto last_msg = t.get_object("last_message")) {
-        last_message_date = last_msg->get_int("date").value_or(0);
-      }
-
-      if (opts.unread_only && unread_count <= 0) {
-        continue;
-      }
-      if ((opts.since_timestamp > 0 || opts.until_timestamp > 0) &&
-          !opts.matches_time_range(last_message_date)) {
-        continue;
-      }
-      if (!opts.matches_filter_multi({name, std::to_string(topic_id)})) {
-        continue;
-      }
-
-      items.push_back(fmt::TopicItem{
-          .id = topic_id,
-          .name = name,
-          .message_count = total_messages,
-          .custom_emoji_id = custom_emoji_id,
-          .icon_color = icon_color,
-          .last_message_date = last_message_date,
-      });
-    }
-
-    const int32_t next_date =
-        static_cast<int32_t>(res->get_int("next_offset_date").value_or(0));
-    const int64_t next_msg = res->get_int("next_offset_message_id").value_or(0);
-    const int32_t next_tid = static_cast<int32_t>(
-        res->get_int("next_offset_forum_topic_id").value_or(0));
-    if ((next_date == 0 && next_msg == 0 && next_tid == 0) ||
-        (next_date == offset_date && next_msg == offset_message_id &&
-         next_tid == offset_forum_topic_id)) {
-      break;
-    }
-    offset_date = next_date;
-    offset_message_id = next_msg;
-    offset_forum_topic_id = next_tid;
+  auto collected = collect_forum_topics(*client_, chat_id, opts);
+  if (!collected) {
+    return fail(ExitCode::TdError, collected.error());
   }
+  auto items = std::move(*collected);
 
   if (opts.sort_explicit) {
     std::ranges::stable_sort(
@@ -371,6 +281,7 @@ App::cmd_topic_ls(const std::vector<std::string> &args) {
     std::ranges::reverse(items);
   }
 
+  const auto target_limit = static_cast<size_t>(opts.limit);
   if (items.size() > target_limit) {
     items.resize(target_limit);
   }
@@ -468,10 +379,16 @@ App::cmd_topic_create(const std::vector<std::string> &args) {
   };
 
   if (options_.dry_run) {
-    emit_topic_mutation(
-        options_, "topic.create",
-        std::format("Would create forum topic '{}' in chat {}", name, chat_id),
-        std::move(details));
+    fmt::Formatter::print_mutation_result(
+        fmt::MutationResult{
+            .status = "dry_run",
+            .action = "topic.create",
+            .message = std::format("Would create forum topic '{}' in chat {}",
+                                   name, chat_id),
+            .details = std::move(details),
+            .dry_run = true,
+        },
+        make_render_options(options_), std::cout);
     return 0;
   }
 
@@ -490,10 +407,16 @@ App::cmd_topic_create(const std::vector<std::string> &args) {
   if (auto fid = res->get_int("forum_topic_id")) {
     details.push_back({"forum_topic_id", std::to_string(*fid), true});
   }
-  emit_topic_mutation(
-      options_, "topic.create",
-      std::format("Created forum topic '{}' in chat {}", name, chat_id),
-      std::move(details));
+  fmt::Formatter::print_mutation_result(
+      fmt::MutationResult{
+          .status = "success",
+          .action = "topic.create",
+          .message =
+              std::format("Created forum topic '{}' in chat {}", name, chat_id),
+          .details = std::move(details),
+          .dry_run = false,
+      },
+      make_render_options(options_), std::cout);
   return 0;
 }
 
@@ -545,7 +468,7 @@ App::cmd_topic_info(const std::vector<std::string> &args) {
     }
   }
 
-  std::vector<InfoField> fields = {
+  std::vector<fmt::InfoField> fields = {
       {"chat_id", "Chat ID", std::to_string(ids_res->chat_id), true},
       {"forum_topic_id", "Topic ID", std::to_string(ids_res->topic_id), true},
       {"name", "Name", name, false},
@@ -581,7 +504,8 @@ App::cmd_topic_info(const std::vector<std::string> &args) {
       },
   };
 
-  print_info_record(fields, options_, std::cout);
+  fmt::Formatter::print_key_value(fields, make_render_options(options_),
+                                  std::cout);
   return 0;
 }
 
@@ -681,11 +605,18 @@ App::cmd_topic_edit(const std::vector<std::string> &args) {
       {"icon_custom_emoji_id", std::to_string(icon_emoji_id), true},
   };
 
+  const fmt::RenderOptions render_opts = make_render_options(options_);
   if (options_.dry_run) {
-    emit_topic_mutation(
-        options_, "topic.edit",
-        std::format("Would edit forum topic {} in chat {}", *tid_res, *cid_res),
-        std::move(details));
+    fmt::Formatter::print_mutation_result(
+        fmt::MutationResult{
+            .status = "dry_run",
+            .action = "topic.edit",
+            .message = std::format("Would edit forum topic {} in chat {}",
+                                   *tid_res, *cid_res),
+            .details = std::move(details),
+            .dry_run = true,
+        },
+        render_opts, std::cout);
     return 0;
   }
 
@@ -694,20 +625,22 @@ App::cmd_topic_edit(const std::vector<std::string> &args) {
   }
   ensure_chat_loaded(*cid_res);
 
-  // Build TDLib 1.8.70 editForumTopic directly without obsolete
-  // message_thread_id.
-  const std::string payload = std::format(
-      R"({{"chat_id": {}, "forum_topic_id": {}, "name": "{}", "edit_icon_custom_emoji": {}, "icon_custom_emoji_id": {}}})",
-      *cid_res, *tid_res, escape_json_string(new_name),
-      has_icon ? "true" : "false", icon_emoji_id);
+  const std::string payload = payloads::build_edit_topic_payload(
+      *cid_res, *tid_res, new_name, has_icon, icon_emoji_id);
   if (auto res = client_->send_request("editForumTopic", payload, 10.0); !res) {
     return fail(ExitCode::TdError, "Failed to edit topic: " + res.error());
   }
 
-  emit_topic_mutation(
-      options_, "topic.edit",
-      std::format("Updated forum topic {} in chat {}", *tid_res, *cid_res),
-      std::move(details));
+  fmt::Formatter::print_mutation_result(
+      fmt::MutationResult{
+          .status = "success",
+          .action = "topic.edit",
+          .message = std::format("Updated forum topic {} in chat {}", *tid_res,
+                                 *cid_res),
+          .details = std::move(details),
+          .dry_run = false,
+      },
+      render_opts, std::cout);
   return 0;
 }
 
@@ -729,14 +662,21 @@ App::cmd_topic_toggle_close(const std::vector<std::string> &args, bool close) {
       {"forum_topic_id", std::to_string(ids_res->topic_id), true},
       {"is_closed", close ? "true" : "false", true},
   };
-  const std::string_view action = close ? "topic.close" : "topic.reopen";
+  const std::string action = close ? "topic.close" : "topic.reopen";
+  const fmt::RenderOptions render_opts = make_render_options(options_);
 
   if (options_.dry_run) {
-    emit_topic_mutation(options_, action,
-                        std::format("Would {} topic {} in chat {}",
-                                    close ? "close" : "reopen",
-                                    ids_res->topic_id, ids_res->chat_id),
-                        std::move(details));
+    fmt::Formatter::print_mutation_result(
+        fmt::MutationResult{
+            .status = "dry_run",
+            .action = action,
+            .message = std::format("Would {} topic {} in chat {}",
+                                   close ? "close" : "reopen",
+                                   ids_res->topic_id, ids_res->chat_id),
+            .details = std::move(details),
+            .dry_run = true,
+        },
+        render_opts, std::cout);
     return 0;
   }
 
@@ -745,9 +685,8 @@ App::cmd_topic_toggle_close(const std::vector<std::string> &args, bool close) {
   }
   ensure_chat_loaded(ids_res->chat_id);
 
-  const std::string payload = std::format(
-      R"({{"chat_id": {}, "forum_topic_id": {}, "is_closed": {}}})",
-      ids_res->chat_id, ids_res->topic_id, close ? "true" : "false");
+  const std::string payload = payloads::build_toggle_topic_close_payload(
+      ids_res->chat_id, ids_res->topic_id, close);
   if (auto res =
           client_->send_request("toggleForumTopicIsClosed", payload, 10.0);
       !res) {
@@ -755,11 +694,17 @@ App::cmd_topic_toggle_close(const std::vector<std::string> &args, bool close) {
                 "Failed to toggle topic closed state: " + res.error());
   }
 
-  emit_topic_mutation(options_, action,
-                      std::format("{} topic {} in chat {}",
-                                  close ? "Closed" : "Reopened",
-                                  ids_res->topic_id, ids_res->chat_id),
-                      std::move(details));
+  fmt::Formatter::print_mutation_result(
+      fmt::MutationResult{
+          .status = "success",
+          .action = action,
+          .message = std::format("{} topic {} in chat {}",
+                                 close ? "Closed" : "Reopened",
+                                 ids_res->topic_id, ids_res->chat_id),
+          .details = std::move(details),
+          .dry_run = false,
+      },
+      render_opts, std::cout);
   return 0;
 }
 
@@ -781,14 +726,21 @@ App::cmd_topic_toggle_pin(const std::vector<std::string> &args, bool pin) {
       {"forum_topic_id", std::to_string(ids_res->topic_id), true},
       {"is_pinned", pin ? "true" : "false", true},
   };
-  const std::string_view action = pin ? "topic.pin" : "topic.unpin";
+  const std::string action = pin ? "topic.pin" : "topic.unpin";
+  const fmt::RenderOptions render_opts = make_render_options(options_);
 
   if (options_.dry_run) {
-    emit_topic_mutation(options_, action,
-                        std::format("Would {} topic {} in chat {}",
-                                    pin ? "pin" : "unpin", ids_res->topic_id,
-                                    ids_res->chat_id),
-                        std::move(details));
+    fmt::Formatter::print_mutation_result(
+        fmt::MutationResult{
+            .status = "dry_run",
+            .action = action,
+            .message = std::format("Would {} topic {} in chat {}",
+                                   pin ? "pin" : "unpin", ids_res->topic_id,
+                                   ids_res->chat_id),
+            .details = std::move(details),
+            .dry_run = true,
+        },
+        render_opts, std::cout);
     return 0;
   }
 
@@ -807,11 +759,17 @@ App::cmd_topic_toggle_pin(const std::vector<std::string> &args, bool pin) {
                 "Failed to toggle topic pinned state: " + res.error());
   }
 
-  emit_topic_mutation(options_, action,
-                      std::format("{} topic {} in chat {}",
-                                  pin ? "Pinned" : "Unpinned",
-                                  ids_res->topic_id, ids_res->chat_id),
-                      std::move(details));
+  fmt::Formatter::print_mutation_result(
+      fmt::MutationResult{
+          .status = "success",
+          .action = action,
+          .message =
+              std::format("{} topic {} in chat {}", pin ? "Pinned" : "Unpinned",
+                          ids_res->topic_id, ids_res->chat_id),
+          .details = std::move(details),
+          .dry_run = false,
+      },
+      render_opts, std::cout);
   return 0;
 }
 
@@ -832,12 +790,19 @@ App::cmd_topic_delete(const std::vector<std::string> &args) {
       {"chat_id", std::to_string(ids_res->chat_id), true},
       {"forum_topic_id", std::to_string(ids_res->topic_id), true},
   };
+  const fmt::RenderOptions render_opts = make_render_options(options_);
 
   if (options_.dry_run) {
-    emit_topic_mutation(options_, "topic.delete",
-                        std::format("Would delete topic {} in chat {}",
-                                    ids_res->topic_id, ids_res->chat_id),
-                        std::move(details));
+    fmt::Formatter::print_mutation_result(
+        fmt::MutationResult{
+            .status = "dry_run",
+            .action = "topic.delete",
+            .message = std::format("Would delete topic {} in chat {}",
+                                   ids_res->topic_id, ids_res->chat_id),
+            .details = std::move(details),
+            .dry_run = true,
+        },
+        render_opts, std::cout);
     return 0;
   }
 
@@ -847,17 +812,22 @@ App::cmd_topic_delete(const std::vector<std::string> &args) {
   ensure_chat_loaded(ids_res->chat_id);
 
   const std::string payload =
-      std::format(R"({{"chat_id": {}, "forum_topic_id": {}}})",
-                  ids_res->chat_id, ids_res->topic_id);
+      payloads::build_delete_topic_payload(ids_res->chat_id, ids_res->topic_id);
   if (auto res = client_->send_request("deleteForumTopic", payload, 10.0);
       !res) {
     return fail(ExitCode::TdError, "Failed to delete topic: " + res.error());
   }
 
-  emit_topic_mutation(options_, "topic.delete",
-                      std::format("Deleted topic {} in chat {}",
-                                  ids_res->topic_id, ids_res->chat_id),
-                      std::move(details));
+  fmt::Formatter::print_mutation_result(
+      fmt::MutationResult{
+          .status = "success",
+          .action = "topic.delete",
+          .message = std::format("Deleted topic {} in chat {}",
+                                 ids_res->topic_id, ids_res->chat_id),
+          .details = std::move(details),
+          .dry_run = false,
+      },
+      render_opts, std::cout);
   return 0;
 }
 
@@ -873,6 +843,10 @@ App::cmd_topic_link(const std::vector<std::string> &args) {
   if (!ids_res) {
     return fail(ExitCode::Usage, ids_res.error());
   }
+  if (ids_res->topic_id > std::numeric_limits<int32_t>::max()) {
+    return fail(ExitCode::Usage, "Topic ID out of int32 range: " +
+                                     std::to_string(ids_res->topic_id));
+  }
 
   if (auto res = ensure_authenticated(); !res) {
     return std::unexpected(res.error());
@@ -886,7 +860,7 @@ App::cmd_topic_link(const std::vector<std::string> &args) {
     return fail(ExitCode::TdError, "Failed to get topic link: " + res.error());
   }
 
-  const std::vector<InfoField> fields = {
+  const std::vector<fmt::InfoField> fields = {
       {"chat_id", "Chat ID", std::to_string(ids_res->chat_id), true},
       {"forum_topic_id", "Topic ID", std::to_string(ids_res->topic_id), true},
       {"link", "Link", res->get_string("link").value_or(""), false},
@@ -897,7 +871,8 @@ App::cmd_topic_link(const std::vector<std::string> &args) {
           true,
       },
   };
-  print_info_record(fields, options_, std::cout);
+  fmt::Formatter::print_key_value(fields, make_render_options(options_),
+                                  std::cout);
   return 0;
 }
 

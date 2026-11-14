@@ -1063,6 +1063,77 @@ void test_story_parse_mode_and_dry_run() {
   std::cout << "[PASS] test_story_parse_mode_and_dry_run\n";
 }
 
+static void test_story_shared_helpers_and_payloads() {
+  // Active stories JSON builder
+  auto active_j =
+      grm::JsonValue::parse(grm::build_get_chat_active_stories_json(-10012345));
+  TEST_ASSERT(active_j.has_value());
+  TEST_ASSERT(active_j->get_string("@type").value_or("") ==
+              "getChatActiveStories");
+  TEST_ASSERT(active_j->get_int("chat_id").value_or(0) == -10012345);
+
+  // Privacy settings payload delegation
+  for (const auto &pair : std::vector<std::pair<std::string, std::string>>{
+           {"contacts", "storyPrivacySettingsContacts"},
+           {"close_friends", "storyPrivacySettingsCloseFriends"},
+           {"everyone", "storyPrivacySettingsEveryone"},
+       }) {
+    auto pj = grm::JsonValue::parse(
+        grm::build_set_story_privacy_settings_json(77, pair.first));
+    TEST_ASSERT(pj.has_value());
+    TEST_ASSERT(pj->get_string("@type").value_or("") ==
+                "setStoryPrivacySettings");
+    TEST_ASSERT(pj->get_int("story_id").value_or(0) == 77);
+    auto priv = pj->get_object("privacy_settings");
+    if (!priv.has_value()) {
+      TEST_ASSERT(false);
+      return;
+    }
+    TEST_ASSERT(priv->get_string("@type").value_or("") == pair.second);
+  }
+
+  // Case-insensitive extension detection via assign_story_media_from_file
+  {
+    grm::StoryPostOptions opts;
+    std::string err;
+    TEST_ASSERT(
+        grm::parse_story_post_args({"--file", "/tmp/clip.MP4"}, opts, err));
+    TEST_ASSERT(opts.video_path == "/tmp/clip.MP4");
+    TEST_ASSERT(opts.photo_path.empty());
+  }
+  {
+    grm::StoryPostOptions opts;
+    std::string err;
+    TEST_ASSERT(
+        grm::parse_story_post_args({"--file=/tmp/clip.MOV"}, opts, err));
+    TEST_ASSERT(opts.video_path == "/tmp/clip.MOV");
+    TEST_ASSERT(opts.photo_path.empty());
+  }
+  {
+    grm::StoryPostOptions opts;
+    std::string err;
+    TEST_ASSERT(grm::parse_story_post_args({"--file=/tmp/pic.PNG"}, opts, err));
+    TEST_ASSERT(opts.photo_path == "/tmp/pic.PNG");
+    TEST_ASSERT(opts.video_path.empty());
+  }
+
+  // Shared StoryTargetIdArgs parity between parse_story_delete_args and
+  // parse_story_info_args
+  {
+    grm::StoryDeleteOptions del_opts;
+    grm::StoryInfoOptions info_opts;
+    std::string err1;
+    std::string err2;
+    TEST_ASSERT(
+        grm::parse_story_delete_args({"-C", "-10099", "42"}, del_opts, err1));
+    TEST_ASSERT(
+        grm::parse_story_info_args({"--chat=-10099", "42"}, info_opts, err2));
+    TEST_ASSERT(del_opts.chat_id == -10099 && del_opts.story_id == 42);
+    TEST_ASSERT(info_opts.chat_id == -10099 && info_opts.story_id == 42);
+  }
+  std::cout << "[PASS] test_story_shared_helpers_and_payloads\n";
+}
+
 int main() {
   test_period_parsing();
   test_story_post_arg_parsing();
@@ -1077,6 +1148,7 @@ int main() {
   test_caption_sanitization_and_truncation();
   test_story_validation_edge_cases();
   test_story_parse_mode_and_dry_run();
+  test_story_shared_helpers_and_payloads();
   std::cout << "All Story unit tests passed successfully!\n";
   return 0;
 }

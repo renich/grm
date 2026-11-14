@@ -248,6 +248,40 @@ void test_chat_dry_run_mutations() {
   std::cout << "[PASS] test_chat_dry_run_mutations\n";
 }
 
+static void test_chat_info_cli_validation() {
+  grm::Config cfg;
+  grm::CliOptions opts;
+  opts.dry_run = false;
+  grm::App app(cfg, opts);
+
+  {
+    auto r = app.run({"chat", "info"});
+    TEST_ASSERT(!r.has_value());
+    TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);
+  }
+  {
+    auto r = app.run({"chat", "info", "-100123", "extra"});
+    TEST_ASSERT(!r.has_value());
+    TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);
+  }
+  {
+    auto r = app.run({"chat", "info", "-100123", "--unknown"});
+    TEST_ASSERT(!r.has_value());
+    TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);
+  }
+  {
+    auto r = app.run({"chat", "info", "-100123"});
+    TEST_ASSERT(!r.has_value());
+    TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Auth);
+  }
+  {
+    auto r = app.run({"chat", "ls", "--folder", "not_a_number"});
+    TEST_ASSERT(!r.has_value());
+    TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);
+  }
+  std::cout << "[PASS] test_chat_info_cli_validation\n";
+}
+
 int main() {
   std::cout << "Running Chat CRUD unit tests...\n";
   test_create_group_payload();
@@ -257,6 +291,7 @@ int main() {
   test_unpin_chat_message_payload();
   test_chat_cli_validation();
   test_chat_dry_run_mutations();
+  test_chat_info_cli_validation();
   std::cout << "All Chat CRUD unit tests passed successfully.\n";
   return 0;
 }

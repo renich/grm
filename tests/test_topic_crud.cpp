@@ -177,6 +177,32 @@ void test_topic_dry_run_mutations() {
   std::cout << "[PASS] test_topic_dry_run_mutations\n";
 }
 
+void test_topic_link_payload_and_bounds() {
+  std::string payload =
+      grm::payloads::build_get_forum_topic_link_payload(-100123, 2147483647);
+  auto pj = grm::JsonValue::parse(payload);
+  TEST_ASSERT(pj.has_value());
+  TEST_ASSERT(pj->get_string("@type").value_or("") == "getForumTopicLink");
+  TEST_ASSERT(pj->get_int("chat_id").value_or(0) == -100123);
+  TEST_ASSERT(pj->get_int("forum_topic_id").value_or(0) == 2147483647);
+
+  grm::Config cfg;
+  grm::CliOptions opts;
+  opts.dry_run = false;
+  grm::App app(cfg, opts);
+
+  auto r_max = app.run({"topic", "link", "-100123", "2147483647"});
+  TEST_ASSERT(!r_max.has_value());
+  TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Auth);
+
+  auto r_over = app.run({"topic", "link", "-100123", "2147483648"});
+  TEST_ASSERT(!r_over.has_value());
+  TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);
+  TEST_ASSERT(r_over.error().contains("out of int32 range"));
+
+  std::cout << "[PASS] test_topic_link_payload_and_bounds\n";
+}
+
 int main() {
   std::cout << "Running Topic CRUD unit tests...\n";
   test_create_topic_payload();
@@ -185,6 +211,7 @@ int main() {
   test_delete_topic_payload();
   test_topic_crud_cli_validation();
   test_topic_dry_run_mutations();
+  test_topic_link_payload_and_bounds();
   std::cout << "All Topic CRUD unit tests passed successfully.\n";
   return 0;
 }

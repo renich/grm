@@ -68,6 +68,25 @@ void test_topic_ls_cli_validation() {
   TEST_ASSERT(!r6.has_value());
   TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Auth);
 
+  // int32_t bounds validation for topic link (max int32 succeeds validation ->
+  // Auth, > int32_max -> Usage)
+  auto r7 = app.run({"topic", "link", "-100123", "2147483647"});
+  TEST_ASSERT(!r7.has_value());
+  TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Auth);
+
+  auto r8 = app.run({"topic", "link", "-100123", "2147483648"});
+  TEST_ASSERT(!r8.has_value());
+  TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);
+  TEST_ASSERT(r8.error().contains("out of int32 range"));
+
+  auto r9 = app.run({"topic", "link", "-100123", "5000000000"});
+  TEST_ASSERT(!r9.has_value());
+  TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);
+
+  auto r10 = app.run({"topic", "info", "-100123", "42", "extra"});
+  TEST_ASSERT(!r10.has_value());
+  TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);
+
   std::cout << "[PASS] test_topic_ls_cli_validation\n";
 }
 

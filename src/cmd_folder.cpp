@@ -6,7 +6,6 @@
 #include "grm/string_utils.hpp"
 #include <algorithm>
 #include <array>
-#include <cctype>
 #include <chrono>
 #include <cstdint>
 #include <format>
@@ -16,19 +15,21 @@
 #include <string>
 #include <string_view>
 #include <thread>
-#include <unistd.h>
 #include <vector>
 
 namespace grm {
 
 namespace {
 
-struct InfoField {
-  std::string key;
-  std::string label;
-  std::string value;
-  bool raw_json{false};
-};
+[[nodiscard]] fmt::RenderOptions make_render_options(const CliOptions &opts) {
+  return fmt::RenderOptions{
+      .format = opts.format,
+      .color_mode = opts.color_mode,
+      .verbose = (opts.verbosity >= log::VerbosityLevel::Verbose),
+      .pretty = opts.pretty,
+      .fields = opts.fields,
+  };
+}
 
 struct FolderFilterFlags {
   std::optional<bool> include_groups;
@@ -79,253 +80,6 @@ struct FolderInviteOptions {
   std::vector<int64_t> chat_ids;
 };
 
-[[nodiscard]] std::string to_lower_ascii(std::string_view input) {
-  std::string out(input);
-  for (char &ch : out) {
-    ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-  }
-  return out;
-}
-
-[[nodiscard]] std::vector<InfoField>
-filter_info_fields(const std::vector<InfoField> &fields,
-                   const std::vector<std::string> &requested) {
-  if (requested.empty()) {
-    return fields;
-  }
-  std::vector<InfoField> filtered;
-  filtered.reserve(requested.size());
-  for (const auto &req : requested) {
-    const std::string req_lower = to_lower_ascii(req);
-    for (const auto &field : fields) {
-      if (to_lower_ascii(field.key) == req_lower) {
-        filtered.push_back(field);
-        break;
-      }
-    }
-  }
-  return filtered;
-}
-
-void print_info_record(const std::vector<InfoField> &all_fields,
-                       const CliOptions &opts, std::ostream &out) {
-  const auto fields = filter_info_fields(all_fields, opts.fields);
-  const fmt::OutputFormat resolved =
-      fmt::resolve_format(opts.format, isatty(STDOUT_FILENO) == 1);
-
-  if (resolved == fmt::OutputFormat::Json ||
-      resolved == fmt::OutputFormat::JsonL) {
-    const bool pretty = opts.pretty && resolved == fmt::OutputFormat::Json;
-    out << '{';
-    for (size_t i = 0; i < fields.size(); ++i) {
-      if (i > 0) {
-        out << ',';
-      }
-      if (pretty) {
-        out << "\n  ";
-      }
-      out << '"' << escape_json_string(fields[i].key) << "\":";
-      if (pretty) {
-        out << ' ';
-      }
-      if (fields[i].raw_json) {
-        out << fields[i].value;
-      } else {
-        out << '"' << escape_json_string(fields[i].value) << '"';
-      }
-    }
-    if (pretty && !fields.empty()) {
-      out << '\n';
-    }
-    out << "}\n";
-    return;
-  }
-
-  if (resolved == fmt::OutputFormat::Csv) {
-    for (size_t i = 0; i < fields.size(); ++i) {
-      if (i > 0) {
-        out << ',';
-      }
-      out << fmt::escape_csv_cell(fields[i].key);
-    }
-    out << '\n';
-    for (size_t i = 0; i < fields.size(); ++i) {
-      if (i > 0) {
-        out << ',';
-      }
-      out << fmt::escape_csv_cell(fields[i].value);
-    }
-    out << '\n';
-    return;
-  }
-
-  if (resolved == fmt::OutputFormat::Markdown) {
-    out << "| Field | Value |\n| --- | --- |\n";
-    for (const auto &f : fields) {
-      out << "| " << fmt::escape_markdown_table_cell(f.label) << " | "
-          << fmt::escape_markdown_table_cell(f.value) << " |\n";
-    }
-    return;
-  }
-
-  if (resolved == fmt::OutputFormat::Plain) {
-    for (const auto &f : fields) {
-      out << f.key << '=' << f.value << '\n';
-    }
-    return;
-  }
-
-  for (const auto &f : fields) {
-    out << f.label << ": " << f.value << '\n';
-  }
-}
-
-void print_table_rows(const std::vector<std::vector<InfoField>> &rows,
-                      const CliOptions &opts, std::ostream &out) {
-  const fmt::OutputFormat resolved =
-      fmt::resolve_format(opts.format, isatty(STDOUT_FILENO) == 1);
-
-  if (resolved == fmt::OutputFormat::Json) {
-    out << '[';
-    for (size_t r = 0; r < rows.size(); ++r) {
-      if (r > 0) {
-        out << ',';
-      }
-      if (opts.pretty) {
-        out << "\n  ";
-      }
-      const auto fields = filter_info_fields(rows[r], opts.fields);
-      out << '{';
-      for (size_t c = 0; c < fields.size(); ++c) {
-        if (c > 0) {
-          out << ',';
-        }
-        out << '"' << escape_json_string(fields[c].key) << "\":";
-        if (fields[c].raw_json) {
-          out << fields[c].value;
-        } else {
-          out << '"' << escape_json_string(fields[c].value) << '"';
-        }
-      }
-      out << '}';
-    }
-    if (opts.pretty && !rows.empty()) {
-      out << '\n';
-    }
-    out << "]\n";
-    return;
-  }
-
-  if (resolved == fmt::OutputFormat::JsonL) {
-    for (const auto &row : rows) {
-      const auto fields = filter_info_fields(row, opts.fields);
-      out << '{';
-      for (size_t c = 0; c < fields.size(); ++c) {
-        if (c > 0) {
-          out << ',';
-        }
-        out << '"' << escape_json_string(fields[c].key) << "\":";
-        if (fields[c].raw_json) {
-          out << fields[c].value;
-        } else {
-          out << '"' << escape_json_string(fields[c].value) << '"';
-        }
-      }
-      out << "}\n";
-    }
-    return;
-  }
-
-  if (rows.empty()) {
-    if (resolved == fmt::OutputFormat::Plain ||
-        resolved == fmt::OutputFormat::Csv) {
-      return;
-    }
-    out << "No invite links found.\n";
-    return;
-  }
-
-  const auto header = filter_info_fields(rows.front(), opts.fields);
-  if (resolved == fmt::OutputFormat::Csv) {
-    for (size_t c = 0; c < header.size(); ++c) {
-      if (c > 0) {
-        out << ',';
-      }
-      out << fmt::escape_csv_cell(header[c].key);
-    }
-    out << '\n';
-    for (const auto &row : rows) {
-      const auto fields = filter_info_fields(row, opts.fields);
-      for (size_t c = 0; c < fields.size(); ++c) {
-        if (c > 0) {
-          out << ',';
-        }
-        out << fmt::escape_csv_cell(fields[c].value);
-      }
-      out << '\n';
-    }
-    return;
-  }
-
-  if (resolved == fmt::OutputFormat::Markdown) {
-    out << '|';
-    for (const auto &col : header) {
-      out << ' ' << fmt::escape_markdown_table_cell(col.label) << " |";
-    }
-    out << "\n|";
-    for (size_t c = 0; c < header.size(); ++c) {
-      out << " --- |";
-    }
-    out << '\n';
-    for (const auto &row : rows) {
-      const auto fields = filter_info_fields(row, opts.fields);
-      out << '|';
-      for (const auto &col : fields) {
-        out << ' ' << fmt::escape_markdown_table_cell(col.value) << " |";
-      }
-      out << '\n';
-    }
-    return;
-  }
-
-  if (resolved == fmt::OutputFormat::Plain) {
-    for (const auto &row : rows) {
-      const auto fields = filter_info_fields(row, opts.fields);
-      for (size_t c = 0; c < fields.size(); ++c) {
-        if (c > 0) {
-          out << '\t';
-        }
-        out << fields[c].value;
-      }
-      out << '\n';
-    }
-    return;
-  }
-
-  for (size_t r = 0; r < rows.size(); ++r) {
-    if (r > 0) {
-      out << "---\n";
-    }
-    const auto fields = filter_info_fields(rows[r], opts.fields);
-    for (const auto &col : fields) {
-      out << col.label << ": " << col.value << '\n';
-    }
-  }
-}
-
-void emit_folder_mutation(const CliOptions &opts, std::string_view action,
-                          std::string message,
-                          std::vector<fmt::MutationField> details) {
-  fmt::MutationResult result;
-  result.status = opts.dry_run ? "dry_run" : "success";
-  result.action = std::string(action);
-  result.message = std::move(message);
-  result.details = std::move(details);
-  result.dry_run = opts.dry_run;
-  fmt::Formatter::print_mutation_result(result, opts.format, opts.color_mode,
-                                        std::cout, opts.pretty, opts.fields);
-}
-
 [[nodiscard]] std::string extract_folder_title(const JsonValue &item) {
   if (auto name_obj = item.get_object("name")) {
     if (auto text_obj = name_obj->get_object("text")) {
@@ -341,18 +95,6 @@ void push_unique_id(std::vector<int64_t> &vec, int64_t id) {
   if (std::ranges::find(vec, id) == vec.end()) {
     vec.push_back(id);
   }
-}
-
-[[nodiscard]] std::string join_ids_json(const std::vector<int64_t> &ids) {
-  std::string out = "[";
-  for (size_t i = 0; i < ids.size(); ++i) {
-    if (i > 0) {
-      out += ',';
-    }
-    out += std::to_string(ids[i]);
-  }
-  out += ']';
-  return out;
 }
 
 [[nodiscard]] std::string join_ids_csv(const std::vector<int64_t> &ids) {
@@ -391,11 +133,12 @@ append_csv_ids(std::string_view raw, std::vector<int64_t> &out) {
 
 [[nodiscard]] std::expected<bool, std::string>
 parse_bool_value(std::string_view raw) {
-  const std::string lower = to_lower_ascii(raw);
-  if (lower == "true" || lower == "1" || lower == "yes") {
+  if (str::iequals_ascii(raw, "true") || raw == "1" ||
+      str::iequals_ascii(raw, "yes")) {
     return true;
   }
-  if (lower == "false" || lower == "0" || lower == "no") {
+  if (str::iequals_ascii(raw, "false") || raw == "0" ||
+      str::iequals_ascii(raw, "no")) {
     return false;
   }
   return std::unexpected("Invalid boolean value: '" + std::string(raw) +
@@ -615,28 +358,109 @@ parse_folder_create_args(const std::vector<std::string> &args) {
   return opts;
 }
 
+struct EditArgCursor {
+  const std::vector<std::string> *args{nullptr};
+  size_t index{0};
+};
+
+// Parse single-chat mutation flags such as --add-chat, --remove-chat,
+// --pin-chat.
+[[nodiscard]] std::expected<bool, std::string>
+try_parse_edit_chat_id_flag(EditArgCursor &cursor, FolderEditOptions &opts) {
+  struct ChatIdFlagMapping {
+    std::string_view long_name;
+    std::string_view short_name;
+    std::vector<int64_t> FolderEditOptions::*target;
+  };
+  static constexpr auto kChatIdFlags = std::to_array<ChatIdFlagMapping>({
+      {"--add-chat", "-a", &FolderEditOptions::add_chats},
+      {"--remove-chat", "-r", &FolderEditOptions::remove_chats},
+      {"--pin-chat", "-P", &FolderEditOptions::pin_chats},
+      {"--unpin-chat", "-U", &FolderEditOptions::unpin_chats},
+      {"--add-excluded-chat", "", &FolderEditOptions::add_excluded_chats},
+      {"--remove-excluded-chat", "", &FolderEditOptions::remove_excluded_chats},
+  });
+
+  const auto &args = *cursor.args;
+  const std::string_view arg(args[cursor.index]);
+  for (const auto &m : kChatIdFlags) {
+    std::string_view raw_val;
+    if (arg == m.long_name || (!m.short_name.empty() && arg == m.short_name)) {
+      if (cursor.index + 1 >= args.size()) {
+        return std::unexpected(
+            std::format("Missing value for {}", std::string(arg)));
+      }
+      raw_val = args[++cursor.index];
+    } else if (arg.starts_with(m.long_name) &&
+               arg.size() > m.long_name.size() &&
+               arg[m.long_name.size()] == '=') {
+      raw_val = arg.substr(m.long_name.size() + 1);
+    } else {
+      continue;
+    }
+
+    auto cid = parse_int64(raw_val);
+    if (!cid) {
+      return std::unexpected("Invalid chat ID: " + std::string(raw_val));
+    }
+    push_unique_id(opts.*m.target, *cid);
+    return true;
+  }
+  return false;
+}
+
+// Parse CSV chat-list replacement flags such as --include-chats,
+// --pinned-chats.
+[[nodiscard]] std::expected<bool, std::string>
+try_parse_edit_csv_flag(EditArgCursor &cursor, FolderEditOptions &opts) {
+  struct CsvFlagMapping {
+    std::string_view long_name;
+    std::string_view short_name;
+    std::optional<std::vector<int64_t>> FolderEditOptions::*target;
+  };
+  static constexpr auto kCsvFlags = std::to_array<CsvFlagMapping>({
+      {"--include-chats", "-i", &FolderEditOptions::replace_included_ids},
+      {"--pinned-chats", "-p", &FolderEditOptions::replace_pinned_ids},
+      {"--exclude-chats", "-e", &FolderEditOptions::replace_excluded_ids},
+  });
+
+  const auto &args = *cursor.args;
+  const std::string_view arg(args[cursor.index]);
+  for (const auto &m : kCsvFlags) {
+    std::string_view raw_val;
+    if (arg == m.long_name || (!m.short_name.empty() && arg == m.short_name)) {
+      if (cursor.index + 1 >= args.size()) {
+        return std::unexpected(
+            std::format("Missing value for {}", std::string(arg)));
+      }
+      raw_val = args[++cursor.index];
+    } else if (arg.starts_with(m.long_name) &&
+               arg.size() > m.long_name.size() &&
+               arg[m.long_name.size()] == '=') {
+      raw_val = arg.substr(m.long_name.size() + 1);
+    } else {
+      continue;
+    }
+
+    std::vector<int64_t> ids;
+    if (auto r = append_csv_ids(raw_val, ids); !r) {
+      return std::unexpected(r.error());
+    }
+    opts.*m.target = std::move(ids);
+    return true;
+  }
+  return false;
+}
+
 [[nodiscard]] std::expected<FolderEditOptions, std::string>
 parse_folder_edit_args(const std::vector<std::string> &args) {
   FolderEditOptions opts;
   bool fid_set = false;
   bool end_of_options = false;
+  EditArgCursor cursor{.args = &args, .index = 0};
 
-  auto parse_value_id =
-      [&](std::string_view opt,
-          size_t &idx) -> std::expected<int64_t, std::string> {
-    if (idx + 1 >= args.size()) {
-      return std::unexpected(
-          std::format("Missing value for {}", std::string(opt)));
-    }
-    auto cid = parse_int64(args[++idx]);
-    if (!cid) {
-      return std::unexpected("Invalid chat ID: " + args[idx]);
-    }
-    return *cid;
-  };
-
-  for (size_t i = 0; i < args.size(); ++i) {
-    const std::string_view arg(args[i]);
+  for (; cursor.index < args.size(); ++cursor.index) {
+    const std::string_view arg(args[cursor.index]);
     if (!end_of_options && arg == "--") {
       end_of_options = true;
       continue;
@@ -651,27 +475,43 @@ parse_folder_edit_args(const std::vector<std::string> &args) {
         return std::unexpected(filter_err);
       }
 
+      auto id_flag = try_parse_edit_chat_id_flag(cursor, opts);
+      if (!id_flag) {
+        return std::unexpected(id_flag.error());
+      }
+      if (*id_flag) {
+        continue;
+      }
+
+      auto csv_flag = try_parse_edit_csv_flag(cursor, opts);
+      if (!csv_flag) {
+        return std::unexpected(csv_flag.error());
+      }
+      if (*csv_flag) {
+        continue;
+      }
+
       if (arg == "-t" || arg == "--title") {
-        if (i + 1 >= args.size()) {
+        if (cursor.index + 1 >= args.size()) {
           return std::unexpected(
               std::format("Missing value for {}", std::string(arg)));
         }
-        opts.title = args[++i];
+        opts.title = args[++cursor.index];
       } else if (arg.starts_with("--title=")) {
         opts.title = std::string(arg.substr(8));
       } else if (arg == "--icon") {
-        if (i + 1 >= args.size()) {
+        if (cursor.index + 1 >= args.size()) {
           return std::unexpected("Missing value for --icon");
         }
-        opts.icon = args[++i];
+        opts.icon = args[++cursor.index];
       } else if (arg.starts_with("--icon=")) {
         opts.icon = std::string(arg.substr(7));
       } else if (arg == "--color" || arg == "--color-id") {
-        if (i + 1 >= args.size()) {
+        if (cursor.index + 1 >= args.size()) {
           return std::unexpected(
               std::format("Missing value for {}", std::string(arg)));
         }
-        auto c = parse_folder_color_id(args[++i]);
+        auto c = parse_folder_color_id(args[++cursor.index]);
         if (!c) {
           return std::unexpected(c.error());
         }
@@ -698,132 +538,6 @@ parse_folder_edit_args(const std::vector<std::string> &args) {
           return std::unexpected(b.error());
         }
         opts.is_shareable = *b;
-      } else if (arg == "-a" || arg == "--add-chat") {
-        auto cid = parse_value_id(arg, i);
-        if (!cid) {
-          return std::unexpected(cid.error());
-        }
-        push_unique_id(opts.add_chats, *cid);
-      } else if (arg.starts_with("--add-chat=")) {
-        auto cid = parse_int64(arg.substr(11));
-        if (!cid) {
-          return std::unexpected("Invalid chat ID: " +
-                                 std::string(arg.substr(11)));
-        }
-        push_unique_id(opts.add_chats, *cid);
-      } else if (arg == "-r" || arg == "--remove-chat") {
-        auto cid = parse_value_id(arg, i);
-        if (!cid) {
-          return std::unexpected(cid.error());
-        }
-        push_unique_id(opts.remove_chats, *cid);
-      } else if (arg.starts_with("--remove-chat=")) {
-        auto cid = parse_int64(arg.substr(14));
-        if (!cid) {
-          return std::unexpected("Invalid chat ID: " +
-                                 std::string(arg.substr(14)));
-        }
-        push_unique_id(opts.remove_chats, *cid);
-      } else if (arg == "-P" || arg == "--pin-chat") {
-        auto cid = parse_value_id(arg, i);
-        if (!cid) {
-          return std::unexpected(cid.error());
-        }
-        push_unique_id(opts.pin_chats, *cid);
-      } else if (arg.starts_with("--pin-chat=")) {
-        auto cid = parse_int64(arg.substr(11));
-        if (!cid) {
-          return std::unexpected("Invalid chat ID: " +
-                                 std::string(arg.substr(11)));
-        }
-        push_unique_id(opts.pin_chats, *cid);
-      } else if (arg == "-U" || arg == "--unpin-chat") {
-        auto cid = parse_value_id(arg, i);
-        if (!cid) {
-          return std::unexpected(cid.error());
-        }
-        push_unique_id(opts.unpin_chats, *cid);
-      } else if (arg.starts_with("--unpin-chat=")) {
-        auto cid = parse_int64(arg.substr(13));
-        if (!cid) {
-          return std::unexpected("Invalid chat ID: " +
-                                 std::string(arg.substr(13)));
-        }
-        push_unique_id(opts.unpin_chats, *cid);
-      } else if (arg == "--add-excluded-chat") {
-        auto cid = parse_value_id(arg, i);
-        if (!cid) {
-          return std::unexpected(cid.error());
-        }
-        push_unique_id(opts.add_excluded_chats, *cid);
-      } else if (arg.starts_with("--add-excluded-chat=")) {
-        auto cid = parse_int64(arg.substr(20));
-        if (!cid) {
-          return std::unexpected("Invalid chat ID: " +
-                                 std::string(arg.substr(20)));
-        }
-        push_unique_id(opts.add_excluded_chats, *cid);
-      } else if (arg == "--remove-excluded-chat") {
-        auto cid = parse_value_id(arg, i);
-        if (!cid) {
-          return std::unexpected(cid.error());
-        }
-        push_unique_id(opts.remove_excluded_chats, *cid);
-      } else if (arg.starts_with("--remove-excluded-chat=")) {
-        auto cid = parse_int64(arg.substr(23));
-        if (!cid) {
-          return std::unexpected("Invalid chat ID: " +
-                                 std::string(arg.substr(23)));
-        }
-        push_unique_id(opts.remove_excluded_chats, *cid);
-      } else if (arg == "-i" || arg == "--include-chats") {
-        if (i + 1 >= args.size()) {
-          return std::unexpected(
-              std::format("Missing value for {}", std::string(arg)));
-        }
-        std::vector<int64_t> ids;
-        if (auto r = append_csv_ids(args[++i], ids); !r) {
-          return std::unexpected(r.error());
-        }
-        opts.replace_included_ids = std::move(ids);
-      } else if (arg.starts_with("--include-chats=")) {
-        std::vector<int64_t> ids;
-        if (auto r = append_csv_ids(arg.substr(16), ids); !r) {
-          return std::unexpected(r.error());
-        }
-        opts.replace_included_ids = std::move(ids);
-      } else if (arg == "-p" || arg == "--pinned-chats") {
-        if (i + 1 >= args.size()) {
-          return std::unexpected(
-              std::format("Missing value for {}", std::string(arg)));
-        }
-        std::vector<int64_t> ids;
-        if (auto r = append_csv_ids(args[++i], ids); !r) {
-          return std::unexpected(r.error());
-        }
-        opts.replace_pinned_ids = std::move(ids);
-      } else if (arg.starts_with("--pinned-chats=")) {
-        std::vector<int64_t> ids;
-        if (auto r = append_csv_ids(arg.substr(15), ids); !r) {
-          return std::unexpected(r.error());
-        }
-        opts.replace_pinned_ids = std::move(ids);
-      } else if (arg == "-e" || arg == "--exclude-chats") {
-        if (i + 1 >= args.size()) {
-          return std::unexpected(
-              std::format("Missing value for {}", std::string(arg)));
-        }
-        std::vector<int64_t> ids;
-        if (auto r = append_csv_ids(args[++i], ids); !r) {
-          return std::unexpected(r.error());
-        }
-        opts.replace_excluded_ids = std::move(ids);
-      } else if (arg.starts_with("--exclude-chats=")) {
-        std::vector<int64_t> ids;
-        if (auto r = append_csv_ids(arg.substr(16), ids); !r) {
-          return std::unexpected(r.error());
-        }
-        opts.replace_excluded_ids = std::move(ids);
       } else {
         return std::unexpected("Unknown option: " + std::string(arg));
       }
@@ -840,7 +554,8 @@ parse_folder_edit_args(const std::vector<std::string> &args) {
       opts.folder_id = *fid_res;
       fid_set = true;
     } else {
-      return std::unexpected("Unexpected extra argument: " + args[i]);
+      return std::unexpected("Unexpected extra argument: " +
+                             args[cursor.index]);
     }
   }
 
@@ -966,6 +681,236 @@ parse_folder_invite_args(const std::vector<std::string> &args) {
     return std::unexpected("Unexpected extra argument: " + extras[0]);
   }
   return opts;
+}
+
+[[nodiscard]] std::vector<fmt::InfoField>
+build_folder_info_fields(int32_t fid, const fmt::ChatFolderSummary &summary,
+                         bool is_shareable) {
+  return {
+      {"id", "ID", std::to_string(fid), true},
+      {"title", "Title", summary.title, false},
+      {"icon", "Icon", summary.icon, false},
+      {"color_id", "Color ID", std::to_string(summary.color_id), true},
+      {"is_shareable", "Shareable", is_shareable ? "true" : "false", true},
+      {
+          "include_groups",
+          "Include Groups",
+          summary.include_groups ? "true" : "false",
+          true,
+      },
+      {
+          "include_channels",
+          "Include Channels",
+          summary.include_channels ? "true" : "false",
+          true,
+      },
+      {
+          "include_bots",
+          "Include Bots",
+          summary.include_bots ? "true" : "false",
+          true,
+      },
+      {
+          "include_contacts",
+          "Include Contacts",
+          summary.include_contacts ? "true" : "false",
+          true,
+      },
+      {
+          "include_non_contacts",
+          "Include Non-Contacts",
+          summary.include_non_contacts ? "true" : "false",
+          true,
+      },
+      {
+          "exclude_muted",
+          "Exclude Muted",
+          summary.exclude_muted ? "true" : "false",
+          true,
+      },
+      {
+          "exclude_read",
+          "Exclude Read",
+          summary.exclude_read ? "true" : "false",
+          true,
+      },
+      {
+          "exclude_archived",
+          "Exclude Archived",
+          summary.exclude_archived ? "true" : "false",
+          true,
+      },
+      {
+          "pinned_chat_ids",
+          "Pinned Chats",
+          join_ids_csv(summary.pinned_chat_ids),
+          false,
+      },
+      {
+          "included_chat_ids",
+          "Included Chats",
+          join_ids_csv(summary.included_chat_ids),
+          false,
+      },
+      {
+          "excluded_chat_ids",
+          "Excluded Chats",
+          join_ids_csv(summary.excluded_chat_ids),
+          false,
+      },
+  };
+}
+
+struct MergedFolderEdit {
+  std::string title;
+  int32_t color_id{-1};
+  bool is_shareable{false};
+  std::string payload;
+};
+
+[[nodiscard]] std::vector<int64_t>
+merge_folder_id_list(const std::optional<std::vector<int64_t>> &replacement,
+                     const JsonValue &curr_res, const std::string &array_key) {
+  if (replacement) {
+    return *replacement;
+  }
+  std::vector<int64_t> ids;
+  for (const auto &val : curr_res.get_array(array_key)) {
+    if (auto id = val.as_int64()) {
+      push_unique_id(ids, *id);
+    }
+  }
+  return ids;
+}
+
+// Merge CLI edits onto existing TDLib chatFolder state and serialize via
+// payloads.
+[[nodiscard]] MergedFolderEdit
+build_merged_folder_edit(const FolderEditOptions &opts,
+                         const JsonValue &curr_res) {
+  std::string title =
+      opts.title.has_value() ? *opts.title : extract_folder_title(curr_res);
+  if (title.empty()) {
+    title = "Folder " + std::to_string(opts.folder_id);
+  }
+
+  std::string icon_json = "null";
+  if (opts.icon) {
+    icon_json = std::format(R"({{"@type": "chatFolderIcon", "name": "{}"}})",
+                            escape_json_string(*opts.icon));
+  } else if (auto icon_obj = curr_res.get_object("icon");
+             icon_obj && !icon_obj->is_null()) {
+    icon_json = icon_obj->to_string();
+  }
+
+  std::string name_json;
+  bool animate_custom_emoji = true;
+  if (auto name_obj = curr_res.get_object("name");
+      name_obj && !name_obj->is_null()) {
+    animate_custom_emoji =
+        name_obj->get_bool("animate_custom_emoji").value_or(true);
+    if (!opts.title.has_value()) {
+      name_json = name_obj->to_string();
+    }
+  }
+
+  std::vector<int64_t> included_ids = merge_folder_id_list(
+      opts.replace_included_ids, curr_res, "included_chat_ids");
+  std::vector<int64_t> pinned_ids = merge_folder_id_list(
+      opts.replace_pinned_ids, curr_res, "pinned_chat_ids");
+  std::vector<int64_t> excluded_ids = merge_folder_id_list(
+      opts.replace_excluded_ids, curr_res, "excluded_chat_ids");
+
+  for (int64_t cid : opts.add_chats) {
+    push_unique_id(included_ids, cid);
+  }
+  for (int64_t cid : opts.remove_chats) {
+    std::erase(included_ids, cid);
+    std::erase(pinned_ids, cid);
+  }
+  for (int64_t cid : opts.pin_chats) {
+    push_unique_id(pinned_ids, cid);
+  }
+  for (int64_t cid : opts.unpin_chats) {
+    std::erase(pinned_ids, cid);
+  }
+  for (int64_t cid : opts.add_excluded_chats) {
+    push_unique_id(excluded_ids, cid);
+  }
+  for (int64_t cid : opts.remove_excluded_chats) {
+    std::erase(excluded_ids, cid);
+  }
+
+  const int32_t color_id =
+      opts.color_id.has_value()
+          ? *opts.color_id
+          : static_cast<int32_t>(curr_res.get_int("color_id").value_or(-1));
+  const bool is_shareable = opts.is_shareable.value_or(
+      curr_res.get_bool("is_shareable").value_or(false));
+
+  const payloads::ChatFolderPayloadOptions payload_opts{
+      .title = title,
+      .icon = "",
+      .color_id = color_id,
+      .is_shareable = is_shareable,
+      .animate_custom_emoji = animate_custom_emoji,
+      .name_json_override = name_json,
+      .icon_json_override = icon_json,
+      .pinned_chat_ids = std::move(pinned_ids),
+      .included_chat_ids = std::move(included_ids),
+      .excluded_chat_ids = std::move(excluded_ids),
+      .exclude_muted = opts.filters.exclude_muted.value_or(
+          curr_res.get_bool("exclude_muted").value_or(false)),
+      .exclude_read = opts.filters.exclude_read.value_or(
+          curr_res.get_bool("exclude_read").value_or(false)),
+      .exclude_archived = opts.filters.exclude_archived.value_or(
+          curr_res.get_bool("exclude_archived").value_or(false)),
+      .include_contacts = opts.filters.include_contacts.value_or(
+          curr_res.get_bool("include_contacts").value_or(false)),
+      .include_non_contacts = opts.filters.include_non_contacts.value_or(
+          curr_res.get_bool("include_non_contacts").value_or(false)),
+      .include_bots = opts.filters.include_bots.value_or(
+          curr_res.get_bool("include_bots").value_or(false)),
+      .include_groups = opts.filters.include_groups.value_or(
+          curr_res.get_bool("include_groups").value_or(false)),
+      .include_channels = opts.filters.include_channels.value_or(
+          curr_res.get_bool("include_channels").value_or(false)),
+  };
+
+  // Serialize before backing strings (title, name_json, icon_json) leave scope.
+  std::string payload =
+      payloads::build_edit_chat_folder_payload(opts.folder_id, payload_opts);
+
+  return MergedFolderEdit{
+      .title = std::move(title),
+      .color_id = color_id,
+      .is_shareable = is_shareable,
+      .payload = std::move(payload),
+  };
+}
+
+[[nodiscard]] std::vector<std::vector<fmt::InfoField>>
+build_folder_invite_rows(const JsonValue &res) {
+  std::vector<std::vector<fmt::InfoField>> rows;
+  for (const auto &item : res.get_array("invite_links")) {
+    std::vector<int64_t> cids;
+    for (const auto &id_val : item.get_array("chat_ids")) {
+      if (auto cid = id_val.as_int64()) {
+        cids.push_back(*cid);
+      }
+    }
+    rows.push_back({
+        {"name", "Name", item.get_string("name").value_or(""), false},
+        {
+            "invite_link",
+            "Invite Link",
+            item.get_string("invite_link").value_or(""),
+            false,
+        },
+        {"chat_ids", "Chat IDs", join_ids_csv(cids), false},
+    });
+  }
+  return rows;
 }
 
 } // namespace
@@ -1120,82 +1065,10 @@ App::cmd_folder_info(const std::vector<std::string> &args) {
   const fmt::ChatFolderSummary summary =
       extract_folder_summary(fid, *res, &(*res));
   const bool is_shareable = res->get_bool("is_shareable").value_or(false);
+  const auto fields = build_folder_info_fields(fid, summary, is_shareable);
 
-  std::vector<InfoField> fields = {
-      {"id", "ID", std::to_string(fid), true},
-      {"title", "Title", summary.title, false},
-      {"icon", "Icon", summary.icon, false},
-      {"color_id", "Color ID", std::to_string(summary.color_id), true},
-      {"is_shareable", "Shareable", is_shareable ? "true" : "false", true},
-      {
-          "include_groups",
-          "Include Groups",
-          summary.include_groups ? "true" : "false",
-          true,
-      },
-      {
-          "include_channels",
-          "Include Channels",
-          summary.include_channels ? "true" : "false",
-          true,
-      },
-      {
-          "include_bots",
-          "Include Bots",
-          summary.include_bots ? "true" : "false",
-          true,
-      },
-      {
-          "include_contacts",
-          "Include Contacts",
-          summary.include_contacts ? "true" : "false",
-          true,
-      },
-      {
-          "include_non_contacts",
-          "Include Non-Contacts",
-          summary.include_non_contacts ? "true" : "false",
-          true,
-      },
-      {
-          "exclude_muted",
-          "Exclude Muted",
-          summary.exclude_muted ? "true" : "false",
-          true,
-      },
-      {
-          "exclude_read",
-          "Exclude Read",
-          summary.exclude_read ? "true" : "false",
-          true,
-      },
-      {
-          "exclude_archived",
-          "Exclude Archived",
-          summary.exclude_archived ? "true" : "false",
-          true,
-      },
-      {
-          "pinned_chat_ids",
-          "Pinned Chats",
-          join_ids_csv(summary.pinned_chat_ids),
-          false,
-      },
-      {
-          "included_chat_ids",
-          "Included Chats",
-          join_ids_csv(summary.included_chat_ids),
-          false,
-      },
-      {
-          "excluded_chat_ids",
-          "Excluded Chats",
-          join_ids_csv(summary.excluded_chat_ids),
-          false,
-      },
-  };
-
-  print_info_record(fields, options_, std::cout);
+  fmt::Formatter::print_key_value(fields, make_render_options(options_),
+                                  std::cout);
   return 0;
 }
 
@@ -1218,12 +1091,18 @@ App::cmd_folder_create(const std::vector<std::string> &args) {
       {"color_id", std::to_string(opts.color_id), true},
       {"is_shareable", opts.is_shareable ? "true" : "false", true},
   };
+  const fmt::RenderOptions render_opts = make_render_options(options_);
 
   if (options_.dry_run) {
-    emit_folder_mutation(
-        options_, "folder.create",
-        std::format("Would create chat folder '{}'", opts.title),
-        std::move(details));
+    fmt::Formatter::print_mutation_result(
+        fmt::MutationResult{
+            .status = "dry_run",
+            .action = "folder.create",
+            .message = std::format("Would create chat folder '{}'", opts.title),
+            .details = std::move(details),
+            .dry_run = true,
+        },
+        render_opts, std::cout);
     return 0;
   }
 
@@ -1231,44 +1110,26 @@ App::cmd_folder_create(const std::vector<std::string> &args) {
     return std::unexpected(res.error());
   }
 
-  const std::string escaped_title = escape_json_string(opts.title);
-  const std::string escaped_icon = escape_json_string(opts.icon);
-  const std::string payload = std::format(
-      R"({{
-    "folder": {{
-      "@type": "chatFolder",
-      "name": {{
-        "@type": "chatFolderName",
-        "text": {{"@type": "formattedText", "text": "{}", "entities": []}},
-        "animate_custom_emoji": true
-      }},
-      "icon": {{"@type": "chatFolderIcon", "name": "{}"}},
-      "color_id": {},
-      "is_shareable": {},
-      "pinned_chat_ids": {},
-      "included_chat_ids": {},
-      "excluded_chat_ids": {},
-      "exclude_muted": {},
-      "exclude_read": {},
-      "exclude_archived": {},
-      "include_contacts": {},
-      "include_non_contacts": {},
-      "include_bots": {},
-      "include_groups": {},
-      "include_channels": {}
-    }}
-  }})",
-      escaped_title, escaped_icon, opts.color_id,
-      opts.is_shareable ? "true" : "false", join_ids_json(opts.pinned_ids),
-      join_ids_json(opts.included_ids), join_ids_json(opts.excluded_ids),
-      opts.filters.exclude_muted.value_or(false) ? "true" : "false",
-      opts.filters.exclude_read.value_or(false) ? "true" : "false",
-      opts.filters.exclude_archived.value_or(false) ? "true" : "false",
-      opts.filters.include_contacts.value_or(false) ? "true" : "false",
-      opts.filters.include_non_contacts.value_or(false) ? "true" : "false",
-      opts.filters.include_bots.value_or(false) ? "true" : "false",
-      opts.filters.include_groups.value_or(false) ? "true" : "false",
-      opts.filters.include_channels.value_or(false) ? "true" : "false");
+  const std::string payload = payloads::build_create_chat_folder_payload({
+      .title = opts.title,
+      .icon = opts.icon,
+      .color_id = opts.color_id,
+      .is_shareable = opts.is_shareable,
+      .animate_custom_emoji = true,
+      .name_json_override = "",
+      .icon_json_override = "",
+      .pinned_chat_ids = opts.pinned_ids,
+      .included_chat_ids = opts.included_ids,
+      .excluded_chat_ids = opts.excluded_ids,
+      .exclude_muted = opts.filters.exclude_muted.value_or(false),
+      .exclude_read = opts.filters.exclude_read.value_or(false),
+      .exclude_archived = opts.filters.exclude_archived.value_or(false),
+      .include_contacts = opts.filters.include_contacts.value_or(false),
+      .include_non_contacts = opts.filters.include_non_contacts.value_or(false),
+      .include_bots = opts.filters.include_bots.value_or(false),
+      .include_groups = opts.filters.include_groups.value_or(false),
+      .include_channels = opts.filters.include_channels.value_or(false),
+  });
 
   auto res = client_->send_request("createChatFolder", payload, 10.0);
   if (!res) {
@@ -1278,10 +1139,16 @@ App::cmd_folder_create(const std::vector<std::string> &args) {
 
   const auto new_id = static_cast<int32_t>(res->get_int("id").value_or(0));
   details.insert(details.begin(), {"id", std::to_string(new_id), true});
-  emit_folder_mutation(
-      options_, "folder.create",
-      std::format("Created chat folder '{}' (ID: {})", opts.title, new_id),
-      std::move(details));
+  fmt::Formatter::print_mutation_result(
+      fmt::MutationResult{
+          .status = "success",
+          .action = "folder.create",
+          .message = std::format("Created chat folder '{}' (ID: {})",
+                                 opts.title, new_id),
+          .details = std::move(details),
+          .dry_run = false,
+      },
+      render_opts, std::cout);
   return 0;
 }
 
@@ -1297,6 +1164,7 @@ App::cmd_folder_edit(const std::vector<std::string> &args) {
     return fail(ExitCode::Usage, opts_res.error());
   }
   const auto &opts = *opts_res;
+  const fmt::RenderOptions render_opts = make_render_options(options_);
 
   if (options_.dry_run) {
     std::vector<fmt::MutationField> details = {
@@ -1315,10 +1183,16 @@ App::cmd_folder_edit(const std::vector<std::string> &args) {
       details.push_back(
           {"is_shareable", *opts.is_shareable ? "true" : "false", true});
     }
-    emit_folder_mutation(
-        options_, "folder.edit",
-        std::format("Would update chat folder {}", opts.folder_id),
-        std::move(details));
+    fmt::Formatter::print_mutation_result(
+        fmt::MutationResult{
+            .status = "dry_run",
+            .action = "folder.edit",
+            .message =
+                std::format("Would update chat folder {}", opts.folder_id),
+            .details = std::move(details),
+            .dry_run = true,
+        },
+        render_opts, std::cout);
     return 0;
   }
 
@@ -1335,156 +1209,30 @@ App::cmd_folder_edit(const std::vector<std::string> &args) {
                             curr_res.error()));
   }
 
-  std::string title =
-      opts.title.has_value() ? *opts.title : extract_folder_title(*curr_res);
-  if (title.empty()) {
-    title = "Folder " + std::to_string(opts.folder_id);
-  }
-  const bool inc_groups = opts.filters.include_groups.value_or(
-      curr_res->get_bool("include_groups").value_or(false));
-  const bool inc_channels = opts.filters.include_channels.value_or(
-      curr_res->get_bool("include_channels").value_or(false));
-  const bool inc_bots = opts.filters.include_bots.value_or(
-      curr_res->get_bool("include_bots").value_or(false));
-  const bool inc_contacts = opts.filters.include_contacts.value_or(
-      curr_res->get_bool("include_contacts").value_or(false));
-  const bool inc_non_contacts = opts.filters.include_non_contacts.value_or(
-      curr_res->get_bool("include_non_contacts").value_or(false));
-  const bool exc_muted = opts.filters.exclude_muted.value_or(
-      curr_res->get_bool("exclude_muted").value_or(false));
-  const bool exc_read = opts.filters.exclude_read.value_or(
-      curr_res->get_bool("exclude_read").value_or(false));
-  const bool exc_archived = opts.filters.exclude_archived.value_or(
-      curr_res->get_bool("exclude_archived").value_or(false));
-  const int64_t color_id = opts.color_id.has_value()
-                               ? *opts.color_id
-                               : curr_res->get_int("color_id").value_or(-1);
-  const bool is_shareable = opts.is_shareable.value_or(
-      curr_res->get_bool("is_shareable").value_or(false));
-
-  std::string icon_json = "null";
-  if (opts.icon) {
-    icon_json = std::format(R"({{"@type": "chatFolderIcon", "name": "{}"}})",
-                            escape_json_string(*opts.icon));
-  } else if (auto icon_obj = curr_res->get_object("icon");
-             icon_obj && !icon_obj->is_null()) {
-    icon_json = icon_obj->to_string();
-  }
-
-  std::string name_json;
-  if (!opts.title.has_value()) {
-    if (auto name_obj = curr_res->get_object("name");
-        name_obj && !name_obj->is_null()) {
-      name_json = name_obj->to_string();
-    }
-  }
-  const std::string escaped_title = escape_json_string(title);
-  if (name_json.empty()) {
-    bool animate = true;
-    if (auto name_obj = curr_res->get_object("name")) {
-      animate = name_obj->get_bool("animate_custom_emoji").value_or(true);
-    }
-    name_json = std::format(
-        R"({{"@type": "chatFolderName", "text": {{"@type": "formattedText", "text": "{}", "entities": []}}, "animate_custom_emoji": {}}})",
-        escaped_title, animate ? "true" : "false");
-  }
-
-  std::vector<int64_t> included_ids;
-  std::vector<int64_t> pinned_ids;
-  std::vector<int64_t> excluded_ids;
-
-  if (opts.replace_included_ids) {
-    included_ids = *opts.replace_included_ids;
-  } else {
-    for (const auto &val : curr_res->get_array("included_chat_ids")) {
-      if (auto id = val.as_int64()) {
-        push_unique_id(included_ids, *id);
-      }
-    }
-  }
-  if (opts.replace_pinned_ids) {
-    pinned_ids = *opts.replace_pinned_ids;
-  } else {
-    for (const auto &val : curr_res->get_array("pinned_chat_ids")) {
-      if (auto id = val.as_int64()) {
-        push_unique_id(pinned_ids, *id);
-      }
-    }
-  }
-  if (opts.replace_excluded_ids) {
-    excluded_ids = *opts.replace_excluded_ids;
-  } else {
-    for (const auto &val : curr_res->get_array("excluded_chat_ids")) {
-      if (auto id = val.as_int64()) {
-        push_unique_id(excluded_ids, *id);
-      }
-    }
-  }
-
-  for (int64_t cid : opts.add_chats) {
-    push_unique_id(included_ids, cid);
-  }
-  for (int64_t cid : opts.remove_chats) {
-    std::erase(included_ids, cid);
-    std::erase(pinned_ids, cid);
-  }
-  for (int64_t cid : opts.pin_chats) {
-    push_unique_id(pinned_ids, cid);
-  }
-  for (int64_t cid : opts.unpin_chats) {
-    std::erase(pinned_ids, cid);
-  }
-  for (int64_t cid : opts.add_excluded_chats) {
-    push_unique_id(excluded_ids, cid);
-  }
-  for (int64_t cid : opts.remove_excluded_chats) {
-    std::erase(excluded_ids, cid);
-  }
-
-  const std::string payload = std::format(
-      R"({{
-    "chat_folder_id": {},
-    "folder": {{
-      "@type": "chatFolder",
-      "name": {},
-      "icon": {},
-      "color_id": {},
-      "is_shareable": {},
-      "pinned_chat_ids": {},
-      "included_chat_ids": {},
-      "excluded_chat_ids": {},
-      "exclude_muted": {},
-      "exclude_read": {},
-      "exclude_archived": {},
-      "include_contacts": {},
-      "include_non_contacts": {},
-      "include_bots": {},
-      "include_groups": {},
-      "include_channels": {}
-    }}
-  }})",
-      opts.folder_id, name_json, icon_json, color_id,
-      is_shareable ? "true" : "false", join_ids_json(pinned_ids),
-      join_ids_json(included_ids), join_ids_json(excluded_ids),
-      exc_muted ? "true" : "false", exc_read ? "true" : "false",
-      exc_archived ? "true" : "false", inc_contacts ? "true" : "false",
-      inc_non_contacts ? "true" : "false", inc_bots ? "true" : "false",
-      inc_groups ? "true" : "false", inc_channels ? "true" : "false");
-
-  if (auto res = client_->send_request("editChatFolder", payload, 10.0); !res) {
+  const MergedFolderEdit merged = build_merged_folder_edit(opts, *curr_res);
+  if (auto res = client_->send_request("editChatFolder", merged.payload, 10.0);
+      !res) {
     return fail(ExitCode::TdError,
                 "Failed to edit chat folder: " + res.error());
   }
 
-  emit_folder_mutation(
-      options_, "folder.edit",
-      std::format("Updated chat folder {} ('{}')", opts.folder_id, title),
-      {
-          {"id", std::to_string(opts.folder_id), true},
-          {"title", title, false},
-          {"color_id", std::to_string(color_id), true},
-          {"is_shareable", is_shareable ? "true" : "false", true},
-      });
+  const std::string shareable_str = merged.is_shareable ? "true" : "false";
+  fmt::Formatter::print_mutation_result(
+      fmt::MutationResult{
+          .status = "success",
+          .action = "folder.edit",
+          .message = std::format("Updated chat folder {} ('{}')",
+                                 opts.folder_id, merged.title),
+          .details =
+              {
+                  {"id", std::to_string(opts.folder_id), true},
+                  {"title", merged.title, false},
+                  {"color_id", std::to_string(merged.color_id), true},
+                  {"is_shareable", shareable_str, true},
+              },
+          .dry_run = false,
+      },
+      render_opts, std::cout);
   return 0;
 }
 
@@ -1515,10 +1263,17 @@ App::cmd_folder_delete(const std::vector<std::string> &args) {
   std::vector<fmt::MutationField> details = {
       {"id", std::to_string(fid), true},
   };
+  const fmt::RenderOptions render_opts = make_render_options(options_);
   if (options_.dry_run) {
-    emit_folder_mutation(options_, "folder.delete",
-                         std::format("Would delete chat folder {}", fid),
-                         std::move(details));
+    fmt::Formatter::print_mutation_result(
+        fmt::MutationResult{
+            .status = "dry_run",
+            .action = "folder.delete",
+            .message = std::format("Would delete chat folder {}", fid),
+            .details = std::move(details),
+            .dry_run = true,
+        },
+        render_opts, std::cout);
     return 0;
   }
 
@@ -1526,7 +1281,7 @@ App::cmd_folder_delete(const std::vector<std::string> &args) {
     return std::unexpected(res.error());
   }
 
-  const std::string payload = std::format(R"({{"chat_folder_id": {}}})", fid);
+  const std::string payload = payloads::build_delete_chat_folder_payload(fid);
   if (auto res = client_->send_request("deleteChatFolder", payload, 10.0);
       !res) {
     return fail(ExitCode::TdError,
@@ -1534,9 +1289,15 @@ App::cmd_folder_delete(const std::vector<std::string> &args) {
                             res.error()));
   }
 
-  emit_folder_mutation(options_, "folder.delete",
-                       std::format("Deleted chat folder {}", fid),
-                       std::move(details));
+  fmt::Formatter::print_mutation_result(
+      fmt::MutationResult{
+          .status = "success",
+          .action = "folder.delete",
+          .message = std::format("Deleted chat folder {}", fid),
+          .details = std::move(details),
+          .dry_run = false,
+      },
+      render_opts, std::cout);
   return 0;
 }
 
@@ -1552,6 +1313,7 @@ App::cmd_folder_invite(const std::vector<std::string> &args) {
     return fail(ExitCode::Usage, opts_res.error());
   }
   const auto &opts = *opts_res;
+  const fmt::RenderOptions render_opts = make_render_options(options_);
 
   if (opts.action == FolderInviteOptions::Action::Create) {
     std::vector<fmt::MutationField> details = {
@@ -1560,10 +1322,16 @@ App::cmd_folder_invite(const std::vector<std::string> &args) {
         {"chat_ids", join_ids_csv(opts.chat_ids), false},
     };
     if (options_.dry_run) {
-      emit_folder_mutation(
-          options_, "folder.invite.create",
-          std::format("Would create invite link for folder {}", opts.folder_id),
-          std::move(details));
+      fmt::Formatter::print_mutation_result(
+          fmt::MutationResult{
+              .status = "dry_run",
+              .action = "folder.invite.create",
+              .message = std::format("Would create invite link for folder {}",
+                                     opts.folder_id),
+              .details = std::move(details),
+              .dry_run = true,
+          },
+          render_opts, std::cout);
       return 0;
     }
     if (auto res = ensure_authenticated(); !res) {
@@ -1580,10 +1348,16 @@ App::cmd_folder_invite(const std::vector<std::string> &args) {
     }
     const std::string url = res->get_string("invite_link").value_or("");
     details.push_back({"invite_link", url, false});
-    emit_folder_mutation(options_, "folder.invite.create",
-                         std::format("Created invite link for folder {}: {}",
-                                     opts.folder_id, url),
-                         std::move(details));
+    fmt::Formatter::print_mutation_result(
+        fmt::MutationResult{
+            .status = "success",
+            .action = "folder.invite.create",
+            .message = std::format("Created invite link for folder {}: {}",
+                                   opts.folder_id, url),
+            .details = std::move(details),
+            .dry_run = false,
+        },
+        render_opts, std::cout);
     return 0;
   }
 
@@ -1593,29 +1367,40 @@ App::cmd_folder_invite(const std::vector<std::string> &args) {
         {"invite_link", opts.invite_link, false},
     };
     if (options_.dry_run) {
-      emit_folder_mutation(
-          options_, "folder.invite.delete",
-          std::format("Would delete invite link from folder {}",
-                      opts.folder_id),
-          std::move(details));
+      fmt::Formatter::print_mutation_result(
+          fmt::MutationResult{
+              .status = "dry_run",
+              .action = "folder.invite.delete",
+              .message = std::format("Would delete invite link from folder {}",
+                                     opts.folder_id),
+              .details = std::move(details),
+              .dry_run = true,
+          },
+          render_opts, std::cout);
       return 0;
     }
     if (auto res = ensure_authenticated(); !res) {
       return std::unexpected(res.error());
     }
     const std::string payload =
-        std::format(R"({{"chat_folder_id": {}, "invite_link": "{}"}})",
-                    opts.folder_id, escape_json_string(opts.invite_link));
+        payloads::build_delete_chat_folder_invite_link_payload(
+            opts.folder_id, opts.invite_link);
     if (auto res =
             client_->send_request("deleteChatFolderInviteLink", payload, 10.0);
         !res) {
       return fail(ExitCode::TdError,
                   "Failed to delete folder invite link: " + res.error());
     }
-    emit_folder_mutation(
-        options_, "folder.invite.delete",
-        std::format("Deleted invite link from folder {}", opts.folder_id),
-        std::move(details));
+    fmt::Formatter::print_mutation_result(
+        fmt::MutationResult{
+            .status = "success",
+            .action = "folder.invite.delete",
+            .message = std::format("Deleted invite link from folder {}",
+                                   opts.folder_id),
+            .details = std::move(details),
+            .dry_run = false,
+        },
+        render_opts, std::cout);
     return 0;
   }
 
@@ -1631,27 +1416,9 @@ App::cmd_folder_invite(const std::vector<std::string> &args) {
                 "Failed to list folder invite links: " + res.error());
   }
 
-  std::vector<std::vector<InfoField>> rows;
-  for (const auto &item : res->get_array("invite_links")) {
-    std::vector<int64_t> cids;
-    for (const auto &id_val : item.get_array("chat_ids")) {
-      if (auto cid = id_val.as_int64()) {
-        cids.push_back(*cid);
-      }
-    }
-    rows.push_back({
-        {"name", "Name", item.get_string("name").value_or(""), false},
-        {
-            "invite_link",
-            "Invite Link",
-            item.get_string("invite_link").value_or(""),
-            false,
-        },
-        {"chat_ids", "Chat IDs", join_ids_csv(cids), false},
-    });
-  }
-
-  print_table_rows(rows, options_, std::cout);
+  const auto rows = build_folder_invite_rows(*res);
+  fmt::Formatter::print_table(rows, render_opts, std::cout,
+                              "No invite links found.");
   return 0;
 }
 

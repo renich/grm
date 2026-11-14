@@ -236,11 +236,80 @@ void test_folder_stage2_dry_run_mutations() {
   std::cout << "[TEST PASS] test_folder_stage2_dry_run_mutations\n";
 }
 
+static void test_folder_info_and_edit_helpers() {
+  grm::Config cfg;
+  grm::CliOptions opts;
+  opts.dry_run = false;
+  grm::App app(cfg, opts);
+
+  // folder info CLI validation
+  {
+    auto r = app.run({"folder", "info"});
+    TEST_ASSERT(!r.has_value());
+    TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);
+  }
+  {
+    auto r = app.run({"folder", "info", "0"});
+    TEST_ASSERT(!r.has_value());
+    TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);
+  }
+  {
+    auto r = app.run({"folder", "info", "1", "extra"});
+    TEST_ASSERT(!r.has_value());
+    TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);
+  }
+  {
+    auto r = app.run({"folder", "info", "1", "--unknown"});
+    TEST_ASSERT(!r.has_value());
+    TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);
+  }
+  {
+    auto r = app.run({"folder", "info", "1"});
+    TEST_ASSERT(!r.has_value());
+    TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Auth);
+  }
+
+  // folder edit combined CSV and add/remove/pin/unpin dry-run flag parsing
+  {
+    auto out = run_folder_dry_json({
+        "folder",
+        "edit",
+        "5",
+        "--title",
+        "Updated",
+        "--color=2",
+        "--no-shareable",
+        "-i",
+        "100,200",
+        "-a",
+        "300",
+        "-r",
+        "100",
+        "-p",
+        "100",
+        "-P",
+        "200",
+        "-U",
+        "100",
+        "-e",
+        "400",
+    });
+    auto j = grm::JsonValue::parse(out);
+    TEST_ASSERT(j.has_value());
+    TEST_ASSERT(j->get_string("action").value_or("") == "folder.edit");
+    TEST_ASSERT(j->get_int("id").value_or(0) == 5);
+    TEST_ASSERT(j->get_string("title").value_or("") == "Updated");
+    TEST_ASSERT(j->get_int("color_id").value_or(-1) == 2);
+  }
+  std::cout << "[TEST PASS] test_folder_info_and_edit_helpers\n";
+}
+
 int main() {
   test_folder_spec_registration();
   test_folder_formatter();
   test_folder_cli_validation();
   test_folder_stage2_dry_run_mutations();
+  test_folder_info_and_edit_helpers();
   std::cout << "All test_folder assertions passed successfully!\n";
   return 0;
 }

@@ -4,10 +4,10 @@
 #include "grm/formatter.hpp"
 #include "grm/json_utils.hpp"
 #include "grm/logger.hpp"
+#include "grm/payloads.hpp"
 #include "grm/string_utils.hpp"
 #include <algorithm>
 #include <array>
-#include <cctype>
 #include <charconv>
 #include <condition_variable>
 #include <filesystem>
@@ -18,18 +18,10 @@
 #include <optional>
 #include <string>
 #include <string_view>
-#include <unistd.h>
 #include <unordered_set>
 #include <vector>
 
 namespace grm {
-
-static std::string safe_absolute_path(const std::string &raw_path) {
-  std::error_code ec;
-  std::filesystem::path abs =
-      std::filesystem::absolute(std::filesystem::path(raw_path), ec);
-  return ec ? raw_path : abs.string();
-}
 
 static std::string_view extract_story_content_type(const JsonValue &story_obj) {
   auto content_obj = story_obj.get_object("content");
@@ -178,6 +170,20 @@ std::expected<int32_t, std::string> parse_period_string(std::string_view str) {
       ". Supported: 6h (21600s), 12h (43200s), 24h (86400s), 48h (172800s)");
 }
 
+static void assign_story_media_from_file(std::string_view fpath,
+                                         StoryPostOptions &opts) {
+  std::string ext;
+  if (const auto dot = fpath.rfind('.'); dot != std::string_view::npos) {
+    ext = str::to_lower_ascii(fpath.substr(dot));
+  }
+  if (ext == ".mp4" || ext == ".mov" || ext == ".avi" || ext == ".mkv" ||
+      ext == ".webm" || ext == ".m4v" || ext == ".3gp") {
+    opts.video_path = std::string(fpath);
+  } else {
+    opts.photo_path = std::string(fpath);
+  }
+}
+
 bool parse_story_post_args(const std::vector<std::string> &args,
                            StoryPostOptions &opts, std::string &err) {
   for (size_t i = 0; i < args.size(); ++i) {
@@ -203,35 +209,9 @@ bool parse_story_post_args(const std::vector<std::string> &args,
         err = "Missing argument for " + arg;
         return false;
       }
-      const std::string &fpath = args[++i];
-      std::string ext;
-      if (auto dot = fpath.rfind('.'); dot != std::string::npos) {
-        ext = fpath.substr(dot);
-        std::ranges::transform(ext, ext.begin(), [](unsigned char c) {
-          return static_cast<char>(std::tolower(c));
-        });
-      }
-      if (ext == ".mp4" || ext == ".mov" || ext == ".avi" || ext == ".mkv" ||
-          ext == ".webm" || ext == ".m4v" || ext == ".3gp") {
-        opts.video_path = fpath;
-      } else {
-        opts.photo_path = fpath;
-      }
+      assign_story_media_from_file(args[++i], opts);
     } else if (arg.starts_with("--file=")) {
-      std::string fpath = arg.substr(7);
-      std::string ext;
-      if (auto dot = fpath.rfind('.'); dot != std::string::npos) {
-        ext = fpath.substr(dot);
-        std::ranges::transform(ext, ext.begin(), [](unsigned char c) {
-          return static_cast<char>(std::tolower(c));
-        });
-      }
-      if (ext == ".mp4" || ext == ".mov" || ext == ".avi" || ext == ".mkv" ||
-          ext == ".webm" || ext == ".m4v" || ext == ".3gp") {
-        opts.video_path = fpath;
-      } else {
-        opts.photo_path = fpath;
-      }
+      assign_story_media_from_file(std::string_view(arg).substr(7), opts);
     } else if (arg == "-c" || arg == "--caption") {
       if (i + 1 >= args.size()) {
         err = "Missing argument for " + arg;
@@ -505,8 +485,14 @@ bool parse_story_edit_args(const std::vector<std::string> &args,
   return true;
 }
 
-bool parse_story_delete_args(const std::vector<std::string> &args,
-                             StoryDeleteOptions &opts, std::string &err) {
+struct StoryTargetIdArgs {
+  int32_t story_id{0};
+  int64_t chat_id{0};
+};
+
+static bool parse_story_target_id_args(const std::vector<std::string> &args,
+                                       StoryTargetIdArgs &opts,
+                                       std::string &err) {
   for (size_t i = 0; i < args.size(); ++i) {
     const std::string &arg = args[i];
     if (arg == "-s" || arg == "--story-id") {
@@ -568,66 +554,31 @@ bool parse_story_delete_args(const std::vector<std::string> &args,
   return true;
 }
 
-bool parse_story_info_args(const std::vector<std::string> &args,
-                           StoryInfoOptions &opts, std::string &err) {
-  for (size_t i = 0; i < args.size(); ++i) {
-    const std::string &arg = args[i];
-    if (arg == "-s" || arg == "--story-id") {
-      if (i + 1 >= args.size()) {
-        err = "Missing argument for " + arg;
-        return false;
-      }
-      auto sid = parse_int32(args[++i]);
-      if (!sid || *sid <= 0) {
-        err = "Invalid story ID: " + args[i];
-        return false;
-      }
-      opts.story_id = *sid;
-    } else if (arg.starts_with("--story-id=")) {
-      auto sid = parse_int32(arg.substr(11));
-      if (!sid || *sid <= 0) {
-        err = "Invalid story ID: " + arg.substr(11);
-        return false;
-      }
-      opts.story_id = *sid;
-    } else if (arg == "-C" || arg == "--chat") {
-      if (i + 1 >= args.size()) {
-        err = "Missing argument for " + arg;
-        return false;
-      }
-      auto chat_res = parse_int64(args[++i]);
-      if (!chat_res) {
-        err = chat_res.error();
-        return false;
-      }
-      opts.chat_id = *chat_res;
-    } else if (arg.starts_with("--chat=")) {
-      auto chat_res = parse_int64(arg.substr(7));
-      if (!chat_res) {
-        err = chat_res.error();
-        return false;
-      }
-      opts.chat_id = *chat_res;
-    } else if (arg == "-h" || arg == "--help") {
-      return false;
-    } else if (opts.story_id == 0) {
-      auto sid = parse_int32(arg);
-      if (sid && *sid > 0) {
-        opts.story_id = *sid;
-      } else {
-        err = "Unknown option: " + arg;
-        return false;
-      }
-    } else {
-      err = "Unknown option: " + arg;
-      return false;
-    }
-  }
-
-  if (opts.story_id <= 0) {
-    err = "Missing required option: --story-id <id>";
+bool parse_story_delete_args(const std::vector<std::string> &args,
+                             StoryDeleteOptions &opts, std::string &err) {
+  StoryTargetIdArgs target{
+      .story_id = opts.story_id,
+      .chat_id = opts.chat_id,
+  };
+  if (!parse_story_target_id_args(args, target, err)) {
     return false;
   }
+  opts.story_id = target.story_id;
+  opts.chat_id = target.chat_id;
+  return true;
+}
+
+bool parse_story_info_args(const std::vector<std::string> &args,
+                           StoryInfoOptions &opts, std::string &err) {
+  StoryTargetIdArgs target{
+      .story_id = opts.story_id,
+      .chat_id = opts.chat_id,
+  };
+  if (!parse_story_target_id_args(args, target, err)) {
+    return false;
+  }
+  opts.story_id = target.story_id;
+  opts.chat_id = target.chat_id;
   return true;
 }
 
@@ -905,77 +856,7 @@ bool parse_story_privacy_args(const std::vector<std::string> &args,
   return true;
 }
 
-static std::string build_story_areas_json(const std::string &link_url,
-                                          const std::string &reaction_emoji) {
-  if (link_url.empty() && reaction_emoji.empty()) {
-    return "null";
-  }
-  std::vector<std::string> areas_arr;
-  if (!link_url.empty()) {
-    areas_arr.push_back(std::format(
-        R"({{
-          "@type": "inputStoryArea",
-          "position": {{
-            "@type": "storyAreaPosition",
-            "x_percentage": 50.0,
-            "y_percentage": 75.0,
-            "width_percentage": 70.0,
-            "height_percentage": 8.0,
-            "rotation_angle": 0.0,
-            "corner_radius_percentage": 2.0
-          }},
-          "type": {{
-            "@type": "inputStoryAreaTypeLink",
-            "url": "{}"
-          }}
-        }})",
-        escape_json_string(link_url)));
-  }
-  if (!reaction_emoji.empty()) {
-    double y_pos = link_url.empty() ? 75.0 : 85.0;
-    areas_arr.push_back(std::format(
-        R"({{
-          "@type": "inputStoryArea",
-          "position": {{
-            "@type": "storyAreaPosition",
-            "x_percentage": 50.0,
-            "y_percentage": {},
-            "width_percentage": 25.0,
-            "height_percentage": 8.0,
-            "rotation_angle": 0.0,
-            "corner_radius_percentage": 2.0
-          }},
-          "type": {{
-            "@type": "inputStoryAreaTypeSuggestedReaction",
-            "reaction_type": {{
-              "@type": "reactionTypeEmoji",
-              "emoji": "{}"
-            }},
-            "is_dark": false,
-            "is_flipped": false
-          }}
-        }})",
-        y_pos, escape_json_string(reaction_emoji)));
-  }
-
-  std::string joined;
-  for (size_t i = 0; i < areas_arr.size(); ++i) {
-    if (i > 0)
-      joined += ',';
-    joined += areas_arr[i];
-  }
-
-  return std::format(R"({{"@type":"inputStoryAreas","areas":[{}]}})", joined);
-}
-
 namespace {
-
-struct InfoField {
-  std::string key;
-  std::string label;
-  std::string value;
-  bool raw_json{false};
-};
 
 struct StoryItem {
   int64_t id{0};
@@ -997,296 +878,20 @@ struct StoryEditState {
   JsonValue final_story_json;
 };
 
-[[nodiscard]] std::string to_lower_ascii(std::string_view input) {
-  std::string out(input);
-  for (char &ch : out) {
-    ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-  }
-  return out;
-}
-
-[[nodiscard]] std::string_view privacy_to_tdlib_type(std::string_view privacy) {
-  if (privacy == "contacts") {
-    return "storyPrivacySettingsContacts";
-  }
-  if (privacy == "close_friends") {
-    return "storyPrivacySettingsCloseFriends";
-  }
-  return "storyPrivacySettingsEveryone";
-}
-
-[[nodiscard]] std::string
-build_story_content_json(const std::string &photo_path,
-                         const std::string &video_path) {
-  if (!photo_path.empty()) {
-    const std::string abs_path = safe_absolute_path(photo_path);
-    return std::format(
-        R"({{"@type":"inputStoryContentPhoto","photo":{{"@type":"inputFileLocal","path":"{}"}},)"
-        R"("added_sticker_file_ids":[],"is_animation":false}})",
-        escape_json_string(abs_path));
-  }
-  if (!video_path.empty()) {
-    const std::string abs_path = safe_absolute_path(video_path);
-    return std::format(
-        R"({{"@type":"inputStoryContentVideo","video":{{"@type":"inputFileLocal","path":"{}"}},)"
-        R"("added_sticker_file_ids":[],"is_animation":false}})",
-        escape_json_string(abs_path));
-  }
-  return "null";
+[[nodiscard]] fmt::RenderOptions make_render_options(const CliOptions &opts) {
+  return fmt::RenderOptions{
+      .format = opts.format,
+      .color_mode = opts.color_mode,
+      .verbose = (opts.verbosity >= log::VerbosityLevel::Verbose),
+      .pretty = opts.pretty,
+      .fields = opts.fields,
+  };
 }
 
 [[nodiscard]] std::string
 build_plain_formatted_text_json(std::string_view text) {
   return std::format(R"({{"@type":"formattedText","text":"{}","entities":[]}})",
                      escape_json_string(text));
-}
-
-[[nodiscard]] std::vector<InfoField>
-filter_info_fields(const std::vector<InfoField> &fields,
-                   const std::vector<std::string> &requested) {
-  if (requested.empty()) {
-    return fields;
-  }
-  std::vector<InfoField> filtered;
-  filtered.reserve(requested.size());
-  for (const auto &req : requested) {
-    const std::string req_lower = to_lower_ascii(req);
-    for (const auto &field : fields) {
-      if (to_lower_ascii(field.key) == req_lower) {
-        filtered.push_back(field);
-        break;
-      }
-    }
-  }
-  return filtered;
-}
-
-void print_info_record(const std::vector<InfoField> &all_fields,
-                       const CliOptions &opts, std::ostream &out) {
-  const auto fields = filter_info_fields(all_fields, opts.fields);
-  const fmt::OutputFormat resolved =
-      fmt::resolve_format(opts.format, isatty(STDOUT_FILENO) == 1);
-
-  if (resolved == fmt::OutputFormat::Json ||
-      resolved == fmt::OutputFormat::JsonL) {
-    const bool pretty = opts.pretty && resolved == fmt::OutputFormat::Json;
-    out << '{';
-    for (size_t i = 0; i < fields.size(); ++i) {
-      if (i > 0) {
-        out << ',';
-      }
-      if (pretty) {
-        out << "\n  ";
-      }
-      out << '"' << escape_json_string(fields[i].key) << "\":";
-      if (pretty) {
-        out << ' ';
-      }
-      if (fields[i].raw_json) {
-        out << fields[i].value;
-      } else {
-        out << '"' << escape_json_string(fields[i].value) << '"';
-      }
-    }
-    if (pretty && !fields.empty()) {
-      out << '\n';
-    }
-    out << "}\n";
-    return;
-  }
-
-  if (resolved == fmt::OutputFormat::Csv) {
-    for (size_t i = 0; i < fields.size(); ++i) {
-      if (i > 0) {
-        out << ',';
-      }
-      out << fmt::escape_csv_cell(fields[i].key);
-    }
-    out << '\n';
-    for (size_t i = 0; i < fields.size(); ++i) {
-      if (i > 0) {
-        out << ',';
-      }
-      out << fmt::escape_csv_cell(fields[i].value);
-    }
-    out << '\n';
-    return;
-  }
-
-  if (resolved == fmt::OutputFormat::Markdown) {
-    out << "| Field | Value |\n| --- | --- |\n";
-    for (const auto &f : fields) {
-      out << "| " << fmt::escape_markdown_table_cell(f.label) << " | "
-          << fmt::escape_markdown_table_cell(f.value) << " |\n";
-    }
-    return;
-  }
-
-  if (resolved == fmt::OutputFormat::Plain) {
-    for (const auto &f : fields) {
-      out << f.key << '=' << f.value << '\n';
-    }
-    return;
-  }
-
-  for (const auto &f : fields) {
-    out << f.label << ": " << f.value << '\n';
-  }
-}
-
-void print_story_rows(const std::vector<std::vector<InfoField>> &rows,
-                      const CliOptions &opts, std::ostream &out,
-                      std::string_view empty_msg) {
-  const fmt::OutputFormat resolved =
-      fmt::resolve_format(opts.format, isatty(STDOUT_FILENO) == 1);
-
-  if (resolved == fmt::OutputFormat::Json) {
-    out << '[';
-    for (size_t r = 0; r < rows.size(); ++r) {
-      if (r > 0) {
-        out << ',';
-      }
-      if (opts.pretty) {
-        out << "\n  ";
-      }
-      const auto fields = filter_info_fields(rows[r], opts.fields);
-      out << '{';
-      for (size_t c = 0; c < fields.size(); ++c) {
-        if (c > 0) {
-          out << ',';
-        }
-        out << '"' << escape_json_string(fields[c].key) << "\":";
-        if (fields[c].raw_json) {
-          out << fields[c].value;
-        } else {
-          out << '"' << escape_json_string(fields[c].value) << '"';
-        }
-      }
-      out << '}';
-    }
-    if (opts.pretty && !rows.empty()) {
-      out << '\n';
-    }
-    out << "]\n";
-    return;
-  }
-
-  if (resolved == fmt::OutputFormat::JsonL) {
-    for (const auto &row : rows) {
-      const auto fields = filter_info_fields(row, opts.fields);
-      out << '{';
-      for (size_t c = 0; c < fields.size(); ++c) {
-        if (c > 0) {
-          out << ',';
-        }
-        out << '"' << escape_json_string(fields[c].key) << "\":";
-        if (fields[c].raw_json) {
-          out << fields[c].value;
-        } else {
-          out << '"' << escape_json_string(fields[c].value) << '"';
-        }
-      }
-      out << "}\n";
-    }
-    return;
-  }
-
-  if (rows.empty()) {
-    if (resolved == fmt::OutputFormat::Plain ||
-        resolved == fmt::OutputFormat::Csv) {
-      return;
-    }
-    out << empty_msg << '\n';
-    return;
-  }
-
-  const auto header = filter_info_fields(rows.front(), opts.fields);
-  if (resolved == fmt::OutputFormat::Csv) {
-    for (size_t c = 0; c < header.size(); ++c) {
-      if (c > 0) {
-        out << ',';
-      }
-      out << fmt::escape_csv_cell(header[c].key);
-    }
-    out << '\n';
-    for (const auto &row : rows) {
-      const auto fields = filter_info_fields(row, opts.fields);
-      for (size_t c = 0; c < fields.size(); ++c) {
-        if (c > 0) {
-          out << ',';
-        }
-        out << fmt::escape_csv_cell(fields[c].value);
-      }
-      out << '\n';
-    }
-    return;
-  }
-
-  if (resolved == fmt::OutputFormat::Markdown) {
-    out << '|';
-    for (const auto &col : header) {
-      out << ' ' << fmt::escape_markdown_table_cell(col.label) << " |";
-    }
-    out << "\n|";
-    for (size_t c = 0; c < header.size(); ++c) {
-      out << " --- |";
-    }
-    out << '\n';
-    for (const auto &row : rows) {
-      const auto fields = filter_info_fields(row, opts.fields);
-      out << '|';
-      for (const auto &col : fields) {
-        out << ' ' << fmt::escape_markdown_table_cell(col.value) << " |";
-      }
-      out << '\n';
-    }
-    return;
-  }
-
-  if (resolved == fmt::OutputFormat::Plain) {
-    for (const auto &row : rows) {
-      const auto fields = filter_info_fields(row, opts.fields);
-      for (size_t c = 0; c < fields.size(); ++c) {
-        if (c > 0) {
-          out << '\t';
-        }
-        out << fields[c].value;
-      }
-      out << '\n';
-    }
-    return;
-  }
-
-  for (size_t c = 0; c < header.size(); ++c) {
-    if (c > 0) {
-      out << "  ";
-    }
-    out << std::format("{:<16}", header[c].label);
-  }
-  out << '\n' << std::string(78, '-') << '\n';
-  for (const auto &row : rows) {
-    const auto fields = filter_info_fields(row, opts.fields);
-    for (size_t c = 0; c < fields.size(); ++c) {
-      if (c > 0) {
-        out << "  ";
-      }
-      out << std::format("{:<16}", fields[c].value);
-    }
-    out << '\n';
-  }
-}
-
-void emit_story_mutation(const CliOptions &opts, std::string_view action,
-                         std::string message,
-                         std::vector<fmt::MutationField> details) {
-  fmt::MutationResult result;
-  result.status = opts.dry_run ? "dry_run" : "success";
-  result.action = std::string(action);
-  result.message = std::move(message);
-  result.details = std::move(details);
-  result.dry_run = opts.dry_run;
-  fmt::Formatter::print_mutation_result(result, opts.format, opts.color_mode,
-                                        std::cout, opts.pretty, opts.fields);
 }
 
 [[nodiscard]] bool extract_parse_mode(const std::vector<std::string> &args,
@@ -1302,9 +907,9 @@ void emit_story_mutation(const CliOptions &opts, std::string_view action,
         err = "Missing value for --parse-mode";
         return false;
       }
-      parse_mode = to_lower_ascii(args[++i]);
+      parse_mode = str::to_lower_ascii(args[++i]);
     } else if (arg.starts_with("--parse-mode=")) {
-      parse_mode = to_lower_ascii(arg.substr(13));
+      parse_mode = str::to_lower_ascii(arg.substr(13));
     } else {
       clean_args.push_back(args[i]);
     }
@@ -1458,7 +1063,7 @@ struct StoryInfoTarget {
   int32_t story_id{0};
 };
 
-[[nodiscard]] std::vector<InfoField>
+[[nodiscard]] std::vector<fmt::InfoField>
 extract_story_info_fields(const JsonValue &res, StoryInfoTarget target) {
   const int64_t story_id = res.get_int("id").value_or(target.story_id);
   const int64_t poster_id =
@@ -1543,99 +1148,214 @@ extract_story_info_fields(const JsonValue &res, StoryInfoTarget target) {
   };
 }
 
+struct StoryWaitOutcome {
+  ExitCode code{ExitCode::Ok};
+  std::string error;
+  int64_t final_id{0};
+};
+
+// Wait for TDLib updateStoryPostSucceeded/Failed when postStory is provisional.
+[[nodiscard]] StoryWaitOutcome
+await_story_post_result(StorySendState &send_state, int64_t initial_story_id) {
+  {
+    std::scoped_lock lock(send_state.mutex);
+    send_state.temp_story_id = initial_story_id;
+    if (auto it = send_state.early_succeeded.find(initial_story_id);
+        it != send_state.early_succeeded.end()) {
+      send_state.final_story_id = it->second.first;
+      send_state.final_story_json = it->second.second;
+      send_state.completed = true;
+    } else if (auto it_fail = send_state.early_failed.find(initial_story_id);
+               it_fail != send_state.early_failed.end()) {
+      send_state.failed = true;
+      send_state.error_message = it_fail->second;
+    }
+  }
+
+  if (!send_state.completed && !send_state.failed) {
+    std::unique_lock<std::mutex> lock(send_state.mutex);
+    const bool ok =
+        send_state.cv.wait_for(lock, std::chrono::seconds(120), [&] {
+          return send_state.completed || send_state.failed;
+        });
+    if (!ok) {
+      return {
+          .code = ExitCode::Timeout,
+          .error =
+              std::format("Story upload timed out (provisional Story ID: {})",
+                          initial_story_id),
+          .final_id = initial_story_id,
+      };
+    }
+  }
+
+  if (send_state.failed) {
+    return {
+        .code = ExitCode::TdError,
+        .error = send_state.error_message.empty() ? "Story upload failed"
+                                                  : send_state.error_message,
+        .final_id = initial_story_id,
+    };
+  }
+  return {
+      .code = ExitCode::Ok,
+      .error = "",
+      .final_id = (send_state.final_story_id > 0) ? send_state.final_story_id
+                                                  : initial_story_id,
+  };
+}
+
+// Wait for TDLib media re-upload completion when editStory replaces media.
+[[nodiscard]] StoryWaitOutcome
+await_story_edit_result(StoryEditState &edit_state, int32_t story_id,
+                        bool has_media) {
+  if (has_media) {
+    std::unique_lock<std::mutex> lock(edit_state.mutex);
+    const bool ok =
+        edit_state.cv.wait_for(lock, std::chrono::seconds(120), [&] {
+          return edit_state.completed || edit_state.failed;
+        });
+    if (!ok) {
+      return {
+          .code = ExitCode::Timeout,
+          .error = std::format("Story edit timed out (Story ID: {})", story_id),
+          .final_id = story_id,
+      };
+    }
+  }
+
+  std::scoped_lock lock(edit_state.mutex);
+  if (edit_state.failed) {
+    return {
+        .code = ExitCode::TdError,
+        .error = edit_state.error_message.empty() ? "Story edit failed"
+                                                  : edit_state.error_message,
+        .final_id = story_id,
+    };
+  }
+  return {.code = ExitCode::Ok, .error = "", .final_id = story_id};
+}
+
+[[nodiscard]] std::vector<std::vector<fmt::InfoField>>
+build_story_list_rows(const std::vector<StoryItem> &stories) {
+  std::vector<std::vector<fmt::InfoField>> rows;
+  rows.reserve(stories.size());
+  for (const auto &item : stories) {
+    const std::string clean_caption =
+        truncate_utf8(sanitize_single_line_caption(item.caption), 64);
+    rows.push_back({
+        {"story_id", "STORY ID", std::to_string(item.id), true},
+        {
+            "date",
+            "DATE",
+            item.date > 0 ? fmt::format_iso8601(item.date) : "",
+            false,
+        },
+        {"is_pinned", "PINNED", item.is_pinned ? "true" : "false", true},
+        {"content_type", "CONTENT", item.content_type, false},
+        {"caption", "CAPTION", clean_caption, false},
+    });
+  }
+  return rows;
+}
+
+[[nodiscard]] std::vector<std::vector<fmt::InfoField>>
+build_story_viewer_rows(const JsonValue &res) {
+  std::vector<std::vector<fmt::InfoField>> rows;
+  for (const auto &item : res.get_array("interactions")) {
+    int64_t actor_id = 0;
+    if (auto actor_obj = item.get_object("actor_id")) {
+      actor_id = actor_obj->get_int("user_id").value_or(
+          actor_obj->get_int("chat_id").value_or(0));
+    }
+    const int64_t date_ts = item.get_int("interaction_date").value_or(0);
+    std::string itype_str = "View";
+    std::string reaction_str = "-";
+    if (auto type_obj = item.get_object("type")) {
+      const std::string tname = type_obj->get_string("@type").value_or("");
+      if (tname == "storyInteractionTypeForward") {
+        itype_str = "Forward";
+      } else if (tname == "storyInteractionTypeRepost") {
+        itype_str = "Repost";
+      } else if (auto rx_obj = type_obj->get_object("chosen_reaction_type")) {
+        const std::string label = format_reaction_type_label(*rx_obj);
+        if (!label.empty()) {
+          reaction_str = label;
+        }
+      }
+    }
+    rows.push_back({
+        {"actor_id", "ACTOR ID", std::to_string(actor_id), true},
+        {
+            "date",
+            "DATE",
+            date_ts > 0 ? fmt::format_iso8601(date_ts) : "",
+            false,
+        },
+        {"reaction", "REACTION", reaction_str, false},
+        {"type", "TYPE", itype_str, false},
+    });
+  }
+  return rows;
+}
+
 } // namespace
 
 std::string build_post_story_json(const StoryPostOptions &opts,
                                   int64_t resolved_chat_id,
                                   const std::string &formatted_caption_json) {
-  const std::string_view privacy_type = privacy_to_tdlib_type(opts.privacy);
-  const std::string content_json =
-      build_story_content_json(opts.photo_path, opts.video_path);
-  const std::string caption_part =
-      formatted_caption_json.empty()
-          ? R"({"@type":"formattedText","text":"","entities":[]})"
-          : formatted_caption_json;
-  const std::string areas_part =
-      build_story_areas_json(opts.link_url, opts.reaction_emoji);
-
-  return std::format(
-      R"({{
-        "chat_id": {},
-        "content": {},
-        "areas": {},
-        "caption": {},
-        "privacy_settings": {{"@type":"{}"}},
-        "album_ids": [],
-        "active_period": {},
-        "from_story_full_id": null,
-        "is_posted_to_chat_page": {},
-        "protect_content": {}
-      }})",
-      resolved_chat_id, content_json, areas_part, caption_part, privacy_type,
-      opts.active_period, opts.is_pinned ? "true" : "false",
-      opts.protect_content ? "true" : "false");
+  return payloads::build_post_story_payload({
+      .chat_id = resolved_chat_id,
+      .photo_path = opts.photo_path,
+      .video_path = opts.video_path,
+      .formatted_caption_json = formatted_caption_json,
+      .link_url = opts.link_url,
+      .reaction_emoji = opts.reaction_emoji,
+      .privacy = opts.privacy,
+      .active_period = opts.active_period,
+      .is_pinned = opts.is_pinned,
+      .protect_content = opts.protect_content,
+  });
 }
 
 std::string build_edit_story_json(int64_t chat_id, int32_t story_id,
                                   const StoryEditOptions &opts,
                                   const std::string &formatted_caption_json) {
-  const std::string content_json =
-      build_story_content_json(opts.photo_path, opts.video_path);
-  std::string caption_json = "null";
-  if (opts.has_caption) {
-    caption_json = formatted_caption_json.empty()
-                       ? R"({"@type":"formattedText","text":"","entities":[]})"
-                       : formatted_caption_json;
-  }
-  const std::string areas_json =
-      opts.has_areas
-          ? build_story_areas_json(opts.link_url, opts.reaction_emoji)
-          : "null";
-
-  return std::format(
-      R"({{
-        "story_poster_chat_id": {},
-        "story_id": {},
-        "content": {},
-        "areas": {},
-        "caption": {}
-      }})",
-      chat_id, story_id, content_json, areas_json, caption_json);
+  return payloads::build_edit_story_payload(
+      chat_id, story_id,
+      payloads::StoryEditPayloadOptions{
+          .photo_path = opts.photo_path,
+          .video_path = opts.video_path,
+          .has_caption = opts.has_caption,
+          .formatted_caption_json = formatted_caption_json,
+          .has_areas = opts.has_areas,
+          .link_url = opts.link_url,
+          .reaction_emoji = opts.reaction_emoji,
+      });
 }
 
 std::string build_get_chat_active_stories_json(int64_t chat_id) {
-  return std::format(R"({{"chat_id": {}}})", chat_id);
+  return payloads::build_get_chat_active_stories_payload(chat_id);
 }
 
 std::string build_delete_story_json(int64_t chat_id, int32_t story_id) {
-  return std::format(R"({{"story_poster_chat_id": {}, "story_id": {}}})",
-                     chat_id, story_id);
+  return payloads::build_delete_story_payload(chat_id, story_id);
 }
 
 std::string build_toggle_story_is_posted_to_chat_page_json(
     int64_t chat_id, int32_t story_id, bool is_posted_to_chat_page) {
-  return std::format(
-      R"({{"story_poster_chat_id": {}, "story_id": {}, "is_posted_to_chat_page": {}}})",
-      chat_id, story_id, is_posted_to_chat_page ? "true" : "false");
+  return payloads::build_pin_story_payload(chat_id, story_id,
+                                           is_posted_to_chat_page);
 }
 
 std::string build_set_story_reaction_json(int64_t chat_id, int32_t story_id,
                                           const std::string &emoji) {
-  const std::string reaction_type_json =
-      emoji.empty()
-          ? "null"
-          : std::format(R"({{"@type":"reactionTypeEmoji","emoji":"{}"}})",
-                        escape_json_string(emoji));
-  return std::format(
-      R"({{"story_poster_chat_id": {}, "story_id": {}, "reaction_type": {}, "update_recent_reactions": true}})",
-      chat_id, story_id, reaction_type_json);
+  return payloads::build_set_story_reaction_payload(chat_id, story_id, emoji);
 }
 
 std::string build_set_story_privacy_settings_json(int32_t story_id,
                                                   const std::string &privacy) {
-  return std::format(
-      R"({{"story_id": {}, "privacy_settings": {{"@type":"{}"}}}})", story_id,
-      privacy_to_tdlib_type(privacy));
+  return payloads::build_set_story_privacy_payload(story_id, privacy);
 }
 
 void App::print_story_help(fmt::OutputFormat format) {
@@ -1844,9 +1564,17 @@ App::cmd_story_post(const std::vector<std::string> &args) {
     details.push_back({"chat_id", std::to_string(opts.chat_id), true});
   }
 
+  const fmt::RenderOptions render_opts = make_render_options(options_);
   if (options_.dry_run) {
-    emit_story_mutation(options_, "story.post", "Would publish story",
-                        std::move(details));
+    fmt::Formatter::print_mutation_result(
+        fmt::MutationResult{
+            .status = "dry_run",
+            .action = "story.post",
+            .message = "Would publish story",
+            .details = std::move(details),
+            .dry_run = true,
+        },
+        render_opts, std::cout);
     return 0;
   }
 
@@ -1903,55 +1631,31 @@ App::cmd_story_post(const std::vector<std::string> &args) {
   int64_t final_id = initial_story_id;
 
   if (is_being_posted || initial_story_id >= 2000000000) {
-    {
-      std::scoped_lock lock(send_state->mutex);
-      send_state->temp_story_id = initial_story_id;
-      if (auto it = send_state->early_succeeded.find(initial_story_id);
-          it != send_state->early_succeeded.end()) {
-        send_state->final_story_id = it->second.first;
-        send_state->final_story_json = it->second.second;
-        send_state->completed = true;
-      } else if (auto it_fail = send_state->early_failed.find(initial_story_id);
-                 it_fail != send_state->early_failed.end()) {
-        send_state->failed = true;
-        send_state->error_message = it_fail->second;
-      }
+    const StoryWaitOutcome outcome =
+        await_story_post_result(*send_state, initial_story_id);
+    if (outcome.code != ExitCode::Ok) {
+      return fail(outcome.code, outcome.error);
     }
-
-    if (!send_state->completed && !send_state->failed) {
-      std::unique_lock<std::mutex> lock(send_state->mutex);
-      const bool ok =
-          send_state->cv.wait_for(lock, std::chrono::seconds(120), [&] {
-            return send_state->completed || send_state->failed;
-          });
-      if (!ok) {
-        return fail(
-            ExitCode::Timeout,
-            std::format("Story upload timed out (provisional Story ID: {})",
-                        initial_story_id));
-      }
-    }
-
-    if (send_state->failed) {
-      return fail(ExitCode::TdError, send_state->error_message.empty()
-                                         ? "Story upload failed"
-                                         : send_state->error_message);
-    }
-    if (send_state->final_story_id > 0) {
-      final_id = send_state->final_story_id;
-    }
+    final_id = outcome.final_id;
   }
 
-  emit_story_mutation(
-      options_, "story.post",
-      std::format("Published story {} in chat {}", final_id, target_chat_id),
-      {
-          {"story_id", std::to_string(final_id), true},
-          {"chat_id", std::to_string(target_chat_id), true},
-          {"privacy", opts.privacy, false},
-          {"active_period", std::to_string(opts.active_period), true},
-          {"parse_mode", parse_mode, false},
-      });
+  fmt::Formatter::print_mutation_result(
+      fmt::MutationResult{
+          .status = "success",
+          .action = "story.post",
+          .message = std::format("Published story {} in chat {}", final_id,
+                                 target_chat_id),
+          .details =
+              {
+                  {"story_id", std::to_string(final_id), true},
+                  {"chat_id", std::to_string(target_chat_id), true},
+                  {"privacy", opts.privacy, false},
+                  {"active_period", std::to_string(opts.active_period), true},
+                  {"parse_mode", parse_mode, false},
+              },
+          .dry_run = false,
+      },
+      render_opts, std::cout);
   return 0;
 }
 
@@ -1985,10 +1689,17 @@ App::cmd_story_edit(const std::vector<std::string> &args) {
     details.push_back({"chat_id", std::to_string(opts.chat_id), true});
   }
 
+  const fmt::RenderOptions render_opts = make_render_options(options_);
   if (options_.dry_run) {
-    emit_story_mutation(options_, "story.edit",
-                        std::format("Would edit story {}", opts.story_id),
-                        std::move(details));
+    fmt::Formatter::print_mutation_result(
+        fmt::MutationResult{
+            .status = "dry_run",
+            .action = "story.edit",
+            .message = std::format("Would edit story {}", opts.story_id),
+            .details = std::move(details),
+            .dry_run = true,
+        },
+        render_opts, std::cout);
     return 0;
   }
 
@@ -2054,36 +1765,27 @@ App::cmd_story_edit(const std::vector<std::string> &args) {
   }
 
   const bool has_media = !opts.photo_path.empty() || !opts.video_path.empty();
-  if (has_media) {
-    std::unique_lock<std::mutex> lock(edit_state->mutex);
-    const bool ok =
-        edit_state->cv.wait_for(lock, std::chrono::seconds(120), [&] {
-          return edit_state->completed || edit_state->failed;
-        });
-    if (!ok) {
-      return fail(
-          ExitCode::Timeout,
-          std::format("Story edit timed out (Story ID: {})", opts.story_id));
-    }
+  const StoryWaitOutcome outcome =
+      await_story_edit_result(*edit_state, opts.story_id, has_media);
+  if (outcome.code != ExitCode::Ok) {
+    return fail(outcome.code, outcome.error);
   }
 
-  {
-    std::scoped_lock lock(edit_state->mutex);
-    if (edit_state->failed) {
-      return fail(ExitCode::TdError, edit_state->error_message.empty()
-                                         ? "Story edit failed"
-                                         : edit_state->error_message);
-    }
-  }
-
-  emit_story_mutation(
-      options_, "story.edit",
-      std::format("Edited story {} in chat {}", opts.story_id, target_chat_id),
-      {
-          {"story_id", std::to_string(opts.story_id), true},
-          {"chat_id", std::to_string(target_chat_id), true},
-          {"parse_mode", parse_mode, false},
-      });
+  fmt::Formatter::print_mutation_result(
+      fmt::MutationResult{
+          .status = "success",
+          .action = "story.edit",
+          .message = std::format("Edited story {} in chat {}", opts.story_id,
+                                 target_chat_id),
+          .details =
+              {
+                  {"story_id", std::to_string(opts.story_id), true},
+                  {"chat_id", std::to_string(target_chat_id), true},
+                  {"parse_mode", parse_mode, false},
+              },
+          .dry_run = false,
+      },
+      render_opts, std::cout);
   return 0;
 }
 
@@ -2161,27 +1863,9 @@ App::cmd_story_ls(const std::vector<std::string> &args) {
     collected_stories.resize(static_cast<size_t>(opts.limit));
   }
 
-  std::vector<std::vector<InfoField>> rows;
-  rows.reserve(collected_stories.size());
-  for (const auto &item : collected_stories) {
-    const std::string clean_caption =
-        truncate_utf8(sanitize_single_line_caption(item.caption), 64);
-    rows.push_back({
-        {"story_id", "STORY ID", std::to_string(item.id), true},
-        {
-            "date",
-            "DATE",
-            item.date > 0 ? fmt::format_iso8601(item.date) : "",
-            false,
-        },
-        {"is_pinned", "PINNED", item.is_pinned ? "true" : "false", true},
-        {"content_type", "CONTENT", item.content_type, false},
-        {"caption", "CAPTION", clean_caption, false},
-    });
-  }
-
-  print_story_rows(
-      rows, options_, std::cout,
+  const auto rows = build_story_list_rows(collected_stories);
+  fmt::Formatter::print_table(
+      rows, make_render_options(options_), std::cout,
       std::format("No stories found for chat ID {}.", target_chat_id));
   return 0;
 }
@@ -2206,10 +1890,17 @@ App::cmd_story_delete(const std::vector<std::string> &args) {
   if (opts.chat_id != 0) {
     details.push_back({"chat_id", std::to_string(opts.chat_id), true});
   }
+  const fmt::RenderOptions render_opts = make_render_options(options_);
   if (options_.dry_run) {
-    emit_story_mutation(options_, "story.delete",
-                        std::format("Would delete story {}", opts.story_id),
-                        std::move(details));
+    fmt::Formatter::print_mutation_result(
+        fmt::MutationResult{
+            .status = "dry_run",
+            .action = "story.delete",
+            .message = std::format("Would delete story {}", opts.story_id),
+            .details = std::move(details),
+            .dry_run = true,
+        },
+        render_opts, std::cout);
     return 0;
   }
 
@@ -2232,13 +1923,20 @@ App::cmd_story_delete(const std::vector<std::string> &args) {
     return fail(ExitCode::TdError, res.error());
   }
 
-  emit_story_mutation(options_, "story.delete",
-                      std::format("Deleted story {} from chat {}",
-                                  opts.story_id, target_chat_id),
-                      {
-                          {"story_id", std::to_string(opts.story_id), true},
-                          {"chat_id", std::to_string(target_chat_id), true},
-                      });
+  fmt::Formatter::print_mutation_result(
+      fmt::MutationResult{
+          .status = "success",
+          .action = "story.delete",
+          .message = std::format("Deleted story {} from chat {}", opts.story_id,
+                                 target_chat_id),
+          .details =
+              {
+                  {"story_id", std::to_string(opts.story_id), true},
+                  {"chat_id", std::to_string(target_chat_id), true},
+              },
+          .dry_run = false,
+      },
+      render_opts, std::cout);
   return 0;
 }
 
@@ -2278,7 +1976,8 @@ App::cmd_story_info(const std::vector<std::string> &args) {
 
   const auto fields = extract_story_info_fields(
       *res, {.chat_id = target_chat_id, .story_id = opts.story_id});
-  print_info_record(fields, options_, std::cout);
+  fmt::Formatter::print_key_value(fields, make_render_options(options_),
+                                  std::cout);
   return 0;
 }
 
@@ -2309,44 +2008,9 @@ App::cmd_story_viewers(const std::vector<std::string> &args) {
     return fail(ExitCode::TdError, res.error());
   }
 
-  std::vector<std::vector<InfoField>> rows;
-  for (const auto &item : res->get_array("interactions")) {
-    int64_t actor_id = 0;
-    if (auto actor_obj = item.get_object("actor_id")) {
-      actor_id = actor_obj->get_int("user_id").value_or(
-          actor_obj->get_int("chat_id").value_or(0));
-    }
-    const int64_t date_ts = item.get_int("interaction_date").value_or(0);
-    std::string itype_str = "View";
-    std::string reaction_str = "-";
-    if (auto type_obj = item.get_object("type")) {
-      const std::string tname = type_obj->get_string("@type").value_or("");
-      if (tname == "storyInteractionTypeForward") {
-        itype_str = "Forward";
-      } else if (tname == "storyInteractionTypeRepost") {
-        itype_str = "Repost";
-      } else if (auto rx_obj = type_obj->get_object("chosen_reaction_type")) {
-        const std::string label = format_reaction_type_label(*rx_obj);
-        if (!label.empty()) {
-          reaction_str = label;
-        }
-      }
-    }
-    rows.push_back({
-        {"actor_id", "ACTOR ID", std::to_string(actor_id), true},
-        {
-            "date",
-            "DATE",
-            date_ts > 0 ? fmt::format_iso8601(date_ts) : "",
-            false,
-        },
-        {"reaction", "REACTION", reaction_str, false},
-        {"type", "TYPE", itype_str, false},
-    });
-  }
-
-  print_story_rows(rows, options_, std::cout,
-                   "No viewers or interactions found.");
+  const auto rows = build_story_viewer_rows(*res);
+  fmt::Formatter::print_table(rows, make_render_options(options_), std::cout,
+                              "No viewers or interactions found.");
   return 0;
 }
 
@@ -2371,10 +2035,17 @@ App::cmd_story_pin(const std::vector<std::string> &args) {
   if (opts.chat_id != 0) {
     details.push_back({"chat_id", std::to_string(opts.chat_id), true});
   }
+  const fmt::RenderOptions render_opts = make_render_options(options_);
   if (options_.dry_run) {
-    emit_story_mutation(options_, "story.pin",
-                        std::format("Would pin story {}", opts.story_id),
-                        std::move(details));
+    fmt::Formatter::print_mutation_result(
+        fmt::MutationResult{
+            .status = "dry_run",
+            .action = "story.pin",
+            .message = std::format("Would pin story {}", opts.story_id),
+            .details = std::move(details),
+            .dry_run = true,
+        },
+        render_opts, std::cout);
     return 0;
   }
 
@@ -2398,14 +2069,21 @@ App::cmd_story_pin(const std::vector<std::string> &args) {
     return fail(ExitCode::TdError, res.error());
   }
 
-  emit_story_mutation(
-      options_, "story.pin",
-      std::format("Pinned story {} to profile/chat page", opts.story_id),
-      {
-          {"story_id", std::to_string(opts.story_id), true},
-          {"chat_id", std::to_string(target_chat_id), true},
-          {"is_pinned", "true", true},
-      });
+  fmt::Formatter::print_mutation_result(
+      fmt::MutationResult{
+          .status = "success",
+          .action = "story.pin",
+          .message = std::format("Pinned story {} to profile/chat page",
+                                 opts.story_id),
+          .details =
+              {
+                  {"story_id", std::to_string(opts.story_id), true},
+                  {"chat_id", std::to_string(target_chat_id), true},
+                  {"is_pinned", "true", true},
+              },
+          .dry_run = false,
+      },
+      render_opts, std::cout);
   return 0;
 }
 
@@ -2430,10 +2108,17 @@ App::cmd_story_unpin(const std::vector<std::string> &args) {
   if (opts.chat_id != 0) {
     details.push_back({"chat_id", std::to_string(opts.chat_id), true});
   }
+  const fmt::RenderOptions render_opts = make_render_options(options_);
   if (options_.dry_run) {
-    emit_story_mutation(options_, "story.unpin",
-                        std::format("Would unpin story {}", opts.story_id),
-                        std::move(details));
+    fmt::Formatter::print_mutation_result(
+        fmt::MutationResult{
+            .status = "dry_run",
+            .action = "story.unpin",
+            .message = std::format("Would unpin story {}", opts.story_id),
+            .details = std::move(details),
+            .dry_run = true,
+        },
+        render_opts, std::cout);
     return 0;
   }
 
@@ -2457,14 +2142,21 @@ App::cmd_story_unpin(const std::vector<std::string> &args) {
     return fail(ExitCode::TdError, res.error());
   }
 
-  emit_story_mutation(
-      options_, "story.unpin",
-      std::format("Unpinned story {} from profile/chat page", opts.story_id),
-      {
-          {"story_id", std::to_string(opts.story_id), true},
-          {"chat_id", std::to_string(target_chat_id), true},
-          {"is_pinned", "false", true},
-      });
+  fmt::Formatter::print_mutation_result(
+      fmt::MutationResult{
+          .status = "success",
+          .action = "story.unpin",
+          .message = std::format("Unpinned story {} from profile/chat page",
+                                 opts.story_id),
+          .details =
+              {
+                  {"story_id", std::to_string(opts.story_id), true},
+                  {"chat_id", std::to_string(target_chat_id), true},
+                  {"is_pinned", "false", true},
+              },
+          .dry_run = false,
+      },
+      render_opts, std::cout);
   return 0;
 }
 
@@ -2489,14 +2181,21 @@ App::cmd_story_react(const std::vector<std::string> &args) {
   if (opts.chat_id != 0) {
     details.push_back({"chat_id", std::to_string(opts.chat_id), true});
   }
+  const fmt::RenderOptions render_opts = make_render_options(options_);
   if (options_.dry_run) {
-    emit_story_mutation(
-        options_, "story.react",
-        opts.emoji.empty()
-            ? std::format("Would remove reaction from story {}", opts.story_id)
-            : std::format("Would react '{}' on story {}", opts.emoji,
-                          opts.story_id),
-        std::move(details));
+    fmt::Formatter::print_mutation_result(
+        fmt::MutationResult{
+            .status = "dry_run",
+            .action = "story.react",
+            .message = opts.emoji.empty()
+                           ? std::format("Would remove reaction from story {}",
+                                         opts.story_id)
+                           : std::format("Would react '{}' on story {}",
+                                         opts.emoji, opts.story_id),
+            .details = std::move(details),
+            .dry_run = true,
+        },
+        render_opts, std::cout);
     return 0;
   }
 
@@ -2520,17 +2219,24 @@ App::cmd_story_react(const std::vector<std::string> &args) {
     return fail(ExitCode::TdError, res.error());
   }
 
-  emit_story_mutation(
-      options_, "story.react",
-      opts.emoji.empty()
-          ? std::format("Removed reaction from story {}", opts.story_id)
-          : std::format("Set reaction '{}' on story {}", opts.emoji,
-                        opts.story_id),
-      {
-          {"story_id", std::to_string(opts.story_id), true},
-          {"chat_id", std::to_string(target_chat_id), true},
-          {"emoji", opts.emoji, false},
-      });
+  fmt::Formatter::print_mutation_result(
+      fmt::MutationResult{
+          .status = "success",
+          .action = "story.react",
+          .message =
+              opts.emoji.empty()
+                  ? std::format("Removed reaction from story {}", opts.story_id)
+                  : std::format("Set reaction '{}' on story {}", opts.emoji,
+                                opts.story_id),
+          .details =
+              {
+                  {"story_id", std::to_string(opts.story_id), true},
+                  {"chat_id", std::to_string(target_chat_id), true},
+                  {"emoji", opts.emoji, false},
+              },
+          .dry_run = false,
+      },
+      render_opts, std::cout);
   return 0;
 }
 
@@ -2555,11 +2261,18 @@ App::cmd_story_privacy(const std::vector<std::string> &args) {
   if (opts.chat_id != 0) {
     details.push_back({"chat_id", std::to_string(opts.chat_id), true});
   }
+  const fmt::RenderOptions render_opts = make_render_options(options_);
   if (options_.dry_run) {
-    emit_story_mutation(options_, "story.privacy",
-                        std::format("Would update story {} privacy to {}",
-                                    opts.story_id, opts.privacy),
-                        std::move(details));
+    fmt::Formatter::print_mutation_result(
+        fmt::MutationResult{
+            .status = "dry_run",
+            .action = "story.privacy",
+            .message = std::format("Would update story {} privacy to {}",
+                                   opts.story_id, opts.privacy),
+            .details = std::move(details),
+            .dry_run = true,
+        },
+        render_opts, std::cout);
     return 0;
   }
 
@@ -2583,14 +2296,21 @@ App::cmd_story_privacy(const std::vector<std::string> &args) {
     return fail(ExitCode::TdError, res.error());
   }
 
-  emit_story_mutation(options_, "story.privacy",
-                      std::format("Updated story {} privacy to {}",
-                                  opts.story_id, opts.privacy),
-                      {
-                          {"story_id", std::to_string(opts.story_id), true},
-                          {"chat_id", std::to_string(target_chat_id), true},
-                          {"privacy", opts.privacy, false},
-                      });
+  fmt::Formatter::print_mutation_result(
+      fmt::MutationResult{
+          .status = "success",
+          .action = "story.privacy",
+          .message = std::format("Updated story {} privacy to {}",
+                                 opts.story_id, opts.privacy),
+          .details =
+              {
+                  {"story_id", std::to_string(opts.story_id), true},
+                  {"chat_id", std::to_string(target_chat_id), true},
+                  {"privacy", opts.privacy, false},
+              },
+          .dry_run = false,
+      },
+      render_opts, std::cout);
   return 0;
 }
 
@@ -2611,10 +2331,17 @@ App::cmd_story_stealth(const std::vector<std::string> &args) {
   std::vector<fmt::MutationField> details = {
       {"duration_minutes", "25", true},
   };
+  const fmt::RenderOptions render_opts = make_render_options(options_);
   if (options_.dry_run) {
-    emit_story_mutation(options_, "story.stealth",
-                        "Would activate story stealth mode for 25 minutes",
-                        std::move(details));
+    fmt::Formatter::print_mutation_result(
+        fmt::MutationResult{
+            .status = "dry_run",
+            .action = "story.stealth",
+            .message = "Would activate story stealth mode for 25 minutes",
+            .details = std::move(details),
+            .dry_run = true,
+        },
+        render_opts, std::cout);
     return 0;
   }
 
@@ -2628,9 +2355,15 @@ App::cmd_story_stealth(const std::vector<std::string> &args) {
     return fail(ExitCode::TdError, res.error());
   }
 
-  emit_story_mutation(options_, "story.stealth",
-                      "Activated story stealth mode for 25 minutes",
-                      std::move(details));
+  fmt::Formatter::print_mutation_result(
+      fmt::MutationResult{
+          .status = "success",
+          .action = "story.stealth",
+          .message = "Activated story stealth mode for 25 minutes",
+          .details = std::move(details),
+          .dry_run = false,
+      },
+      render_opts, std::cout);
   return 0;
 }
 
