@@ -1,3 +1,6 @@
+/// @file cmd_status.hpp
+/// @brief Custom emoji status models and CLI command options (TDLib 1.8.70
+/// `setUserEmojiStatus`/`setChatEmojiStatus`).
 #pragma once
 
 #include "grm/command_specs.hpp"

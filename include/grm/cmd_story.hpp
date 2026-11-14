@@ -1,3 +1,6 @@
+/// @file cmd_story.hpp
+/// @brief Telegram Story models, privacy/area options, and TDLib 1.8.70
+/// `postStory`/`editStory` contracts.
 #pragma once
 
 #include "grm/command_specs.hpp"

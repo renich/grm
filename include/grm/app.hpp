@@ -1,3 +1,6 @@
+/// @file app.hpp
+/// @brief CLI application router, ExitCode contracts, TDLib lifecycle, and
+/// send-wait orchestration.
 #pragma once
 
 #include "grm/command_specs.hpp"
@@ -17,6 +20,7 @@
 
 namespace grm {
 
+/// Structured process exit codes surfaced via `App::last_exit_code()`.
 enum class ExitCode : std::uint8_t {
   Ok = 0,
   Error = 1,
@@ -51,6 +55,10 @@ public:
     return last_exit_code_;
   }
   [[nodiscard]] static ExitCode classify_error(std::string_view msg) noexcept;
+
+  /// Records `code` into `last_exit_code_` and returns `std::unexpected(msg)`.
+  /// Prefer this over bare `std::unexpected(...)` so CLI exit codes stay
+  /// accurate.
   [[nodiscard]] std::unexpected<std::string> fail(ExitCode code,
                                                   std::string msg);
 
@@ -100,7 +108,25 @@ public:
   [[nodiscard]] static std::expected<int64_t, std::string>
   parse_since_timestamp(std::string_view raw_str);
 
+  /// Dispatches a multi-message TDLib request
+  /// (`sendMessageAlbum`/`forwardMessages`) and blocks via RAII `CallbackGuard`
+  /// until all temporary message IDs resolve.
+  [[nodiscard]] static std::expected<std::vector<int64_t>, std::string>
+  wait_for_batch_send(TdClient &client, const std::string &method_name,
+                      const std::string &payload,
+                      double timeout_seconds = 30.0);
+
+  /// Parses `text` according to `mode` (`"plain"`, `"markdown"`, `"html"`,
+  /// `"markdownv2"`). `"plain"` bypasses TDLib without fallback; explicit
+  /// `"html"`/`"markdownv2"` propagate TDLib parse errors directly.
+  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+  [[nodiscard]] std::expected<JsonValue, std::string>
+  parse_formatted_text(const std::string &text,
+                       const std::string &mode = "markdown");
+
 private:
+  [[nodiscard]] std::expected<int, std::string>
+  parse_login_args(const std::vector<std::string> &args);
   [[nodiscard]] std::expected<int, std::string> cmd_login();
   [[nodiscard]] std::expected<int, std::string> cmd_logout();
   [[nodiscard]] std::expected<int, std::string>
@@ -109,6 +135,13 @@ private:
   cmd_auth_whoami(const std::vector<std::string> &args);
   [[nodiscard]] std::expected<int, std::string>
   cmd_config(const std::vector<std::string> &args);
+  [[nodiscard]] std::expected<int, std::string> cmd_config_path() const;
+  [[nodiscard]] std::expected<int, std::string>
+  cmd_config_init(const std::vector<std::string> &args);
+  [[nodiscard]] std::expected<int, std::string>
+  cmd_config_get(const std::vector<std::string> &args);
+  [[nodiscard]] std::expected<int, std::string>
+  cmd_config_set(const std::vector<std::string> &args);
   [[nodiscard]] std::expected<int, std::string>
   cmd_doctor(const std::vector<std::string> &args);
   [[nodiscard]] std::expected<int, std::string>
@@ -289,10 +322,6 @@ private:
                             int64_t topic_id = 0, bool send_copy = false,
                             bool remove_caption = false,
                             double timeout_seconds = 30.0);
-  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
-  [[nodiscard]] std::expected<JsonValue, std::string>
-  parse_formatted_text(const std::string &text,
-                       const std::string &mode = "markdown");
 
   [[nodiscard]] std::string get_auth_state() const;
   void update_auth_state(std::string state, bool closed = false);

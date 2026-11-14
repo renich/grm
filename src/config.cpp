@@ -246,124 +246,101 @@ write_config_file(const std::filesystem::path &path,
          std::string(secret.substr(secret.size() - 2));
 }
 
-} // namespace
-
-std::expected<void, std::string>
-Config::validate_profile_name(std::string_view profile_name) {
-  if (profile_name.empty()) {
-    return std::unexpected("Profile name cannot be empty");
-  }
-  if (profile_name.size() > 64) {
-    return std::unexpected("Profile name exceeds maximum length (64)");
-  }
-  if (profile_name == "." || profile_name == ".." ||
-      profile_name.front() == '.') {
-    return std::unexpected("Invalid profile name '" +
-                           std::string(profile_name) +
-                           "': cannot start with '.'");
-  }
-  for (const unsigned char ch : profile_name) {
-    const bool ok =
-        (std::isalnum(ch) != 0) || ch == '-' || ch == '_' || ch == '.';
-    if (!ok) {
-      return std::unexpected("Invalid profile name '" +
-                             std::string(profile_name) +
-                             "': allowed characters are [A-Za-z0-9._-]");
-    }
-  }
-  return {};
+[[nodiscard]] fmt::RenderOptions
+make_config_render_options(const CliOptions &opts) {
+  return {
+      .format = opts.format,
+      .color_mode = opts.color_mode,
+      .verbose = false,
+      .pretty = opts.pretty,
+      .fields = opts.fields,
+  };
 }
 
-std::expected<Config, std::string>
-Config::load(const std::filesystem::path &custom_path,
-             std::string_view profile_override) {
-  Config cfg;
+struct XdgPaths {
+  std::filesystem::path config_dir;
+  std::filesystem::path share_dir;
+};
 
+[[nodiscard]] std::expected<XdgPaths, std::string> resolve_xdg_paths() {
   const char *home = std::getenv("HOME");
   if (home == nullptr || home[0] == '\0') {
     return std::unexpected("HOME environment variable not set");
   }
-
   const std::filesystem::path home_path(home);
-
   const char *xdg_config = std::getenv("XDG_CONFIG_HOME");
-  const std::filesystem::path config_dir =
-      (xdg_config != nullptr && xdg_config[0] != '\0')
-          ? std::filesystem::path(xdg_config) / "grm"
-          : home_path / ".config" / "grm";
-
   const char *xdg_data = std::getenv("XDG_DATA_HOME");
-  const std::filesystem::path share_dir =
-      (xdg_data != nullptr && xdg_data[0] != '\0')
-          ? std::filesystem::path(xdg_data) / "grm"
-          : home_path / ".local" / "share" / "grm";
+  return XdgPaths{
+      .config_dir = (xdg_config != nullptr && xdg_config[0] != '\0')
+                        ? std::filesystem::path(xdg_config) / "grm"
+                        : home_path / ".config" / "grm",
+      .share_dir = (xdg_data != nullptr && xdg_data[0] != '\0')
+                       ? std::filesystem::path(xdg_data) / "grm"
+                       : home_path / ".local" / "share" / "grm",
+  };
+}
 
+[[nodiscard]] std::expected<void, std::string>
+parse_config_file(Config &cfg, std::filesystem::path &configured_db_dir,
+                  bool read_only) {
   std::error_code ec;
-  cfg.config_dir = config_dir;
-  cfg.config_path =
-      custom_path.empty() ? (config_dir / "config.json") : custom_path;
-
-  if (!custom_path.empty() &&
-      (!std::filesystem::exists(custom_path, ec) || ec)) {
-    return std::unexpected("Config file not found: " + custom_path.string());
+  if (!std::filesystem::exists(cfg.config_path, ec) || ec) {
+    return {};
   }
-
-  std::filesystem::path configured_db_dir;
-  bool profile_overridden = false;
-
-  if (std::filesystem::exists(cfg.config_path, ec) && !ec) {
+  if (!read_only) {
     std::filesystem::permissions(cfg.config_path,
                                  std::filesystem::perms::owner_read |
                                      std::filesystem::perms::owner_write,
                                  std::filesystem::perm_options::replace, ec);
-    std::ifstream file(cfg.config_path);
-    if (!file) {
-      return std::unexpected("Failed to open config file: " +
-                             cfg.config_path.string());
-    }
-    std::ostringstream ss;
-    ss << file.rdbuf();
-    auto parsed = JsonValue::parse(ss.str());
-    if (!parsed) {
-      return std::unexpected("Invalid JSON in config file " +
-                             cfg.config_path.string() + ": " + parsed.error());
-    }
-    if (auto id = parsed->get_int("api_id")) {
-      cfg.api_id = static_cast<int32_t>(*id);
-    } else if (auto legacy_id = parsed->get_int("app_id")) {
-      cfg.api_id = static_cast<int32_t>(*legacy_id);
-    }
-    if (auto hash = parsed->get_string("api_hash")) {
-      cfg.api_hash = *hash;
-    } else if (auto legacy_hash = parsed->get_string("app_hash")) {
-      cfg.api_hash = *legacy_hash;
-    }
-    if (auto fmt_str = parsed->get_string("format")) {
-      cfg.default_format = parse_format_str(*fmt_str);
-    }
-    if (auto color_str = parsed->get_string("color")) {
-      cfg.default_color_mode = parse_color_str(*color_str);
-    }
-    if (auto name_fmt_str = parsed->get_string("sender_name_format")) {
-      cfg.default_name_format = parse_name_format_str(*name_fmt_str);
-    } else if (auto legacy_name_fmt = parsed->get_string("name_format")) {
-      cfg.default_name_format = parse_name_format_str(*legacy_name_fmt);
-    }
-    if (auto prof_str = parsed->get_string("profile");
-        prof_str && !prof_str->empty()) {
-      auto valid = validate_profile_name(*prof_str);
-      if (!valid) {
-        return std::unexpected(valid.error());
-      }
-      cfg.profile = *prof_str;
-    }
-    if (auto db_str = parsed->get_string("db_dir");
-        db_str && !db_str->empty()) {
-      configured_db_dir = *db_str;
-    }
   }
+  std::ifstream file(cfg.config_path);
+  if (!file) {
+    return std::unexpected("Failed to open config file: " +
+                           cfg.config_path.string());
+  }
+  std::ostringstream ss;
+  ss << file.rdbuf();
+  auto parsed = JsonValue::parse(ss.str());
+  if (!parsed) {
+    return std::unexpected("Invalid JSON in config file " +
+                           cfg.config_path.string() + ": " + parsed.error());
+  }
+  if (auto id = parsed->get_int("api_id")) {
+    cfg.api_id = static_cast<int32_t>(*id);
+  } else if (auto legacy_id = parsed->get_int("app_id")) {
+    cfg.api_id = static_cast<int32_t>(*legacy_id);
+  }
+  if (auto hash = parsed->get_string("api_hash")) {
+    cfg.api_hash = *hash;
+  } else if (auto legacy_hash = parsed->get_string("app_hash")) {
+    cfg.api_hash = *legacy_hash;
+  }
+  if (auto fmt_str = parsed->get_string("format")) {
+    cfg.default_format = parse_format_str(*fmt_str);
+  }
+  if (auto color_str = parsed->get_string("color")) {
+    cfg.default_color_mode = parse_color_str(*color_str);
+  }
+  if (auto name_fmt_str = parsed->get_string("sender_name_format")) {
+    cfg.default_name_format = parse_name_format_str(*name_fmt_str);
+  } else if (auto legacy_name_fmt = parsed->get_string("name_format")) {
+    cfg.default_name_format = parse_name_format_str(*legacy_name_fmt);
+  }
+  if (auto prof_str = parsed->get_string("profile");
+      prof_str && !prof_str->empty()) {
+    if (auto valid = Config::validate_profile_name(*prof_str); !valid) {
+      return std::unexpected(valid.error());
+    }
+    cfg.profile = *prof_str;
+  }
+  if (auto db_str = parsed->get_string("db_dir"); db_str && !db_str->empty()) {
+    configured_db_dir = *db_str;
+  }
+  return {};
+}
 
-  // Environment variable overrides
+[[nodiscard]] std::expected<void, std::string>
+apply_env_overrides(Config &cfg, bool &profile_overridden) {
   if (const char *env_fmt = std::getenv("GRM_FORMAT");
       env_fmt != nullptr && env_fmt[0] != '\0') {
     cfg.default_format = parse_format_str(env_fmt);
@@ -397,20 +374,88 @@ Config::load(const std::filesystem::path &custom_path,
              env_hash2 != nullptr && env_hash2[0] != '\0') {
     cfg.api_hash = env_hash2;
   }
-
   if (const char *env_prof = std::getenv("GRM_PROFILE");
       env_prof != nullptr && env_prof[0] != '\0') {
-    auto valid = validate_profile_name(env_prof);
-    if (!valid) {
+    if (auto valid = Config::validate_profile_name(env_prof); !valid) {
       return std::unexpected(valid.error());
     }
     cfg.profile = env_prof;
     profile_overridden = true;
   }
+  return {};
+}
+
+void ensure_runtime_dirs(const Config &cfg) {
+  std::error_code ec;
+  std::filesystem::create_directories(cfg.config_dir, ec);
+  std::filesystem::permissions(cfg.config_dir,
+                               std::filesystem::perms::owner_all,
+                               std::filesystem::perm_options::replace, ec);
+  std::filesystem::create_directories(cfg.db_dir, ec);
+  std::filesystem::permissions(cfg.db_dir, std::filesystem::perms::owner_all,
+                               std::filesystem::perm_options::replace, ec);
+}
+
+} // namespace
+
+std::expected<void, std::string>
+Config::validate_profile_name(std::string_view profile_name) {
+  if (profile_name.empty()) {
+    return std::unexpected("Profile name cannot be empty");
+  }
+  if (profile_name.size() > 64) {
+    return std::unexpected("Profile name exceeds maximum length (64)");
+  }
+  if (profile_name == "." || profile_name == ".." ||
+      profile_name.front() == '.') {
+    return std::unexpected("Invalid profile name '" +
+                           std::string(profile_name) +
+                           "': cannot start with '.'");
+  }
+  for (const unsigned char ch : profile_name) {
+    const bool ok =
+        (std::isalnum(ch) != 0) || ch == '-' || ch == '_' || ch == '.';
+    if (!ok) {
+      return std::unexpected("Invalid profile name '" +
+                             std::string(profile_name) +
+                             "': allowed characters are [A-Za-z0-9._-]");
+    }
+  }
+  return {};
+}
+
+std::expected<Config, std::string>
+Config::load(const std::filesystem::path &custom_path,
+             std::string_view profile_override, bool read_only) {
+  auto xdg_res = resolve_xdg_paths();
+  if (!xdg_res) {
+    return std::unexpected(xdg_res.error());
+  }
+
+  Config cfg;
+  cfg.config_dir = xdg_res->config_dir;
+  cfg.config_path =
+      custom_path.empty() ? (xdg_res->config_dir / "config.json") : custom_path;
+
+  std::error_code ec;
+  if (!custom_path.empty() &&
+      (!std::filesystem::exists(custom_path, ec) || ec)) {
+    return std::unexpected("Config file not found: " + custom_path.string());
+  }
+
+  std::filesystem::path configured_db_dir;
+  if (auto file_res = parse_config_file(cfg, configured_db_dir, read_only);
+      !file_res) {
+    return std::unexpected(file_res.error());
+  }
+
+  bool profile_overridden = false;
+  if (auto env_res = apply_env_overrides(cfg, profile_overridden); !env_res) {
+    return std::unexpected(env_res.error());
+  }
 
   if (!profile_override.empty()) {
-    auto valid = validate_profile_name(profile_override);
-    if (!valid) {
+    if (auto valid = validate_profile_name(profile_override); !valid) {
       return std::unexpected(valid.error());
     }
     cfg.profile = std::string(profile_override);
@@ -420,18 +465,304 @@ Config::load(const std::filesystem::path &custom_path,
   if (!profile_overridden && !configured_db_dir.empty()) {
     cfg.db_dir = std::move(configured_db_dir);
   } else {
-    cfg.db_dir = share_dir / "profiles" / cfg.profile;
+    cfg.db_dir = xdg_res->share_dir / "profiles" / cfg.profile;
   }
 
-  std::filesystem::create_directories(cfg.config_dir, ec);
-  std::filesystem::permissions(cfg.config_dir,
-                               std::filesystem::perms::owner_all,
-                               std::filesystem::perm_options::replace, ec);
-  std::filesystem::create_directories(cfg.db_dir, ec);
-  std::filesystem::permissions(cfg.db_dir, std::filesystem::perms::owner_all,
-                               std::filesystem::perm_options::replace, ec);
+  if (!read_only) {
+    ensure_runtime_dirs(cfg);
+  }
 
   return cfg;
+}
+
+std::expected<int, std::string> App::cmd_config_path() const {
+  const auto out_fmt = fmt::resolve_format(options_.format);
+  std::error_code ec;
+  const bool exists = std::filesystem::exists(config_.config_path, ec) && !ec;
+  if (out_fmt == fmt::OutputFormat::Json ||
+      out_fmt == fmt::OutputFormat::JsonL) {
+    fmt::MutationResult res;
+    res.status = "success";
+    res.action = "config.path";
+    res.message = config_.config_path.string();
+    res.details = {
+        {"profile", config_.profile, false},
+        {"config_path", config_.config_path.string(), false},
+        {"config_dir", config_.config_dir.string(), false},
+        {"db_dir", effective_db_dir().string(), false},
+        {"exists", exists ? "true" : "false", true},
+    };
+    fmt::Formatter::print_mutation_result(res,
+                                          make_config_render_options(options_));
+  } else {
+    std::cout << config_.config_path.string() << '\n';
+  }
+  return 0;
+}
+
+std::expected<int, std::string>
+App::cmd_config_init(const std::vector<std::string> &args) {
+  StoredConfigFields fields;
+  fields.api_id = config_.api_id;
+  fields.api_hash = config_.api_hash;
+  fields.profile = config_.profile;
+  fields.format = std::string(format_to_str(config_.default_format));
+  fields.color = std::string(color_to_str(config_.default_color_mode));
+  fields.sender_name_format =
+      std::string(name_format_to_str(config_.default_name_format));
+  bool force = false;
+
+  for (size_t i = 0; i < args.size(); ++i) {
+    const std::string &arg = args[i];
+    if (arg == "--force") {
+      force = true;
+    } else if (arg == "--api-id") {
+      if (i + 1 >= args.size()) {
+        return fail(ExitCode::Usage, "--api-id requires a value");
+      }
+      auto parsed_id = parse_int32(args[++i]);
+      if (!parsed_id || *parsed_id <= 0) {
+        return fail(ExitCode::Usage,
+                    "Invalid --api-id: must be a positive integer");
+      }
+      fields.api_id = *parsed_id;
+    } else if (arg == "--api-hash") {
+      if (i + 1 >= args.size()) {
+        return fail(ExitCode::Usage, "--api-hash requires a value");
+      }
+      fields.api_hash = args[++i];
+    } else if (arg == "--profile") {
+      if (i + 1 >= args.size()) {
+        return fail(ExitCode::Usage, "--profile requires a value");
+      }
+      const std::string &prof = args[++i];
+      if (auto v = Config::validate_profile_name(prof); !v) {
+        return fail(ExitCode::Usage, v.error());
+      }
+      fields.profile = prof;
+    } else if (arg == "--format") {
+      if (i + 1 >= args.size()) {
+        return fail(ExitCode::Usage, "--format requires a value");
+      }
+      const std::string &fval = args[++i];
+      if (!is_valid_format_name(fval)) {
+        return fail(ExitCode::Usage, "Invalid format: " + fval);
+      }
+      fields.format = fval;
+    } else if (arg == "--color") {
+      if (i + 1 >= args.size()) {
+        return fail(ExitCode::Usage, "--color requires a value");
+      }
+      const std::string &cval = args[++i];
+      if (!is_valid_color_name(cval)) {
+        return fail(ExitCode::Usage, "Invalid color mode: " + cval);
+      }
+      fields.color = cval;
+    } else if (arg == "--sender-name-format") {
+      if (i + 1 >= args.size()) {
+        return fail(ExitCode::Usage, "--sender-name-format requires a value");
+      }
+      const std::string &nval = args[++i];
+      if (!is_valid_name_format(nval)) {
+        return fail(ExitCode::Usage, "Invalid sender name format: " + nval);
+      }
+      fields.sender_name_format = nval;
+    } else {
+      return fail(ExitCode::Usage, "Unknown option for config init: " + arg);
+    }
+  }
+
+  std::error_code ec;
+  const bool exists = std::filesystem::exists(config_.config_path, ec) && !ec;
+  if (exists && !force) {
+    return fail(ExitCode::Error,
+                "Config file already exists: " + config_.config_path.string() +
+                    " (use --force to overwrite)");
+  }
+
+  if (!options_.dry_run) {
+    if (auto wr = write_config_file(config_.config_path, fields); !wr) {
+      return fail(ExitCode::Error, wr.error());
+    }
+  }
+
+  fmt::MutationResult res;
+  res.status = options_.dry_run ? "dry_run" : "success";
+  res.action = "config.init";
+  res.dry_run = options_.dry_run;
+  res.message =
+      options_.dry_run
+          ? ("Would initialize config at " + config_.config_path.string())
+          : ("Initialized config at " + config_.config_path.string());
+  res.details = {
+      {"config_path", config_.config_path.string(), false},
+      {"profile", fields.profile, false},
+      {"format", fields.format, false},
+      {"color", fields.color, false},
+      {"sender_name_format", fields.sender_name_format, false},
+  };
+  fmt::Formatter::print_mutation_result(res,
+                                        make_config_render_options(options_));
+  return 0;
+}
+
+std::expected<int, std::string>
+App::cmd_config_get(const std::vector<std::string> &args) {
+  if (args.size() > 1) {
+    return fail(ExitCode::Usage, "Usage: grm config get [key]");
+  }
+  auto stored_res = read_stored_config(config_.config_path);
+  if (!stored_res) {
+    return fail(ExitCode::Error, stored_res.error());
+  }
+
+  const int32_t eff_api_id =
+      config_.api_id > 0 ? config_.api_id : stored_res->api_id;
+  const std::string eff_api_hash =
+      !config_.api_hash.empty() ? config_.api_hash : stored_res->api_hash;
+  const std::string eff_format =
+      std::string(format_to_str(config_.default_format));
+  const std::string eff_color =
+      std::string(color_to_str(config_.default_color_mode));
+  const std::string eff_nf =
+      std::string(name_format_to_str(config_.default_name_format));
+  const auto ropts = make_config_render_options(options_);
+
+  if (args.empty()) {
+    fmt::MutationResult res;
+    res.status = "success";
+    res.action = "config.get";
+    res.message = "Active configuration";
+    res.details = {
+        {"profile", config_.profile, false},
+        {"config_path", config_.config_path.string(), false},
+        {"db_dir", effective_db_dir().string(), false},
+        {"api_id", std::to_string(eff_api_id), eff_api_id >= 0},
+        {"api_hash", mask_secret(eff_api_hash), false},
+        {"format", eff_format, false},
+        {"color", eff_color, false},
+        {"sender_name_format", eff_nf, false},
+    };
+    fmt::Formatter::print_mutation_result(res, ropts);
+    return 0;
+  }
+
+  const std::string &key = args[0];
+  std::string val;
+  bool is_raw_json = false;
+  if (key == "api_id") {
+    val = std::to_string(eff_api_id);
+    is_raw_json = true;
+  } else if (key == "api_hash") {
+    val = eff_api_hash;
+  } else if (key == "profile") {
+    val = config_.profile;
+  } else if (key == "db_dir") {
+    val = effective_db_dir().string();
+  } else if (key == "config_path") {
+    val = config_.config_path.string();
+  } else if (key == "format") {
+    val = eff_format;
+  } else if (key == "color") {
+    val = eff_color;
+  } else if (key == "sender_name_format" || key == "name_format") {
+    val = eff_nf;
+  } else {
+    return fail(ExitCode::Usage, "Unknown config key: " + key);
+  }
+
+  const auto out_fmt = fmt::resolve_format(options_.format);
+  if (out_fmt == fmt::OutputFormat::Json ||
+      out_fmt == fmt::OutputFormat::JsonL) {
+    fmt::MutationResult res;
+    res.status = "success";
+    res.action = "config.get";
+    res.message = key;
+    res.details = {
+        {"key", key, false},
+        {"value", val, is_raw_json},
+    };
+    fmt::Formatter::print_mutation_result(res, ropts);
+  } else {
+    std::cout << val << '\n';
+  }
+  return 0;
+}
+
+std::expected<int, std::string>
+App::cmd_config_set(const std::vector<std::string> &args) {
+  if (args.size() != 2) {
+    return fail(ExitCode::Usage, "Usage: grm config set <key> <value>");
+  }
+  const std::string &key = args[0];
+  const std::string &value = args[1];
+
+  auto stored_res = read_stored_config(config_.config_path);
+  if (!stored_res) {
+    return fail(ExitCode::Error, stored_res.error());
+  }
+  StoredConfigFields fields = *stored_res;
+
+  if (key == "api_id") {
+    auto parsed_id = parse_int32(value);
+    if (!parsed_id || *parsed_id <= 0) {
+      return fail(ExitCode::Usage,
+                  "Invalid api_id: must be a positive integer");
+    }
+    fields.api_id = *parsed_id;
+  } else if (key == "api_hash") {
+    if (value.empty()) {
+      return fail(ExitCode::Usage, "api_hash cannot be empty");
+    }
+    fields.api_hash = value;
+  } else if (key == "profile") {
+    if (auto v = Config::validate_profile_name(value); !v) {
+      return fail(ExitCode::Usage, v.error());
+    }
+    fields.profile = value;
+  } else if (key == "db_dir") {
+    if (value.empty()) {
+      return fail(ExitCode::Usage, "db_dir cannot be empty");
+    }
+    fields.db_dir = value;
+  } else if (key == "format") {
+    if (!is_valid_format_name(value)) {
+      return fail(ExitCode::Usage, "Invalid format: " + value);
+    }
+    fields.format = value;
+  } else if (key == "color") {
+    if (!is_valid_color_name(value)) {
+      return fail(ExitCode::Usage, "Invalid color mode: " + value);
+    }
+    fields.color = value;
+  } else if (key == "sender_name_format" || key == "name_format") {
+    if (!is_valid_name_format(value)) {
+      return fail(ExitCode::Usage, "Invalid sender_name_format: " + value);
+    }
+    fields.sender_name_format = value;
+  } else {
+    return fail(ExitCode::Usage, "Unknown config key: " + key);
+  }
+
+  if (!options_.dry_run) {
+    if (auto wr = write_config_file(config_.config_path, fields); !wr) {
+      return fail(ExitCode::Error, wr.error());
+    }
+  }
+
+  fmt::MutationResult res;
+  res.status = options_.dry_run ? "dry_run" : "success";
+  res.action = "config.set";
+  res.dry_run = options_.dry_run;
+  res.message = (options_.dry_run ? "Would set " : "Set ") + key;
+  res.details = {
+      {"config_path", config_.config_path.string(), false},
+      {"key", key, false},
+      {"value", key == "api_hash" ? mask_secret(value) : value, false},
+  };
+  fmt::Formatter::print_mutation_result(res,
+                                        make_config_render_options(options_));
+  return 0;
 }
 
 std::expected<int, std::string>
@@ -444,294 +775,17 @@ App::cmd_config(const std::vector<std::string> &args) {
   const std::string &sub = args[0];
   std::vector<std::string> sub_args(args.begin() + 1, args.end());
 
-  const auto out_fmt = fmt::resolve_format(options_.format);
-  const fmt::RenderOptions ropts{
-      .format = options_.format,
-      .color_mode = options_.color_mode,
-      .verbose = false,
-      .pretty = options_.pretty,
-      .fields = options_.fields,
-  };
-
   if (sub == "path") {
-    std::error_code ec;
-    const bool exists = std::filesystem::exists(config_.config_path, ec) && !ec;
-    if (out_fmt == fmt::OutputFormat::Json ||
-        out_fmt == fmt::OutputFormat::JsonL) {
-      fmt::MutationResult res;
-      res.status = "success";
-      res.action = "config.path";
-      res.message = config_.config_path.string();
-      res.details = {
-          {"profile", config_.profile, false},
-          {"config_path", config_.config_path.string(), false},
-          {"config_dir", config_.config_dir.string(), false},
-          {"db_dir", effective_db_dir().string(), false},
-          {"exists", exists ? "true" : "false", true},
-      };
-      fmt::Formatter::print_mutation_result(res, ropts);
-    } else {
-      std::cout << config_.config_path.string() << '\n';
-    }
-    return 0;
+    return cmd_config_path();
   }
-
   if (sub == "init") {
-    StoredConfigFields fields;
-    fields.api_id = config_.api_id;
-    fields.api_hash = config_.api_hash;
-    fields.profile = config_.profile;
-    fields.format = std::string(format_to_str(config_.default_format));
-    fields.color = std::string(color_to_str(config_.default_color_mode));
-    fields.sender_name_format =
-        std::string(name_format_to_str(config_.default_name_format));
-    bool force = false;
-
-    for (size_t i = 0; i < sub_args.size(); ++i) {
-      const std::string &arg = sub_args[i];
-      if (arg == "--force") {
-        force = true;
-      } else if (arg == "--api-id") {
-        if (i + 1 >= sub_args.size()) {
-          return fail(ExitCode::Usage, "--api-id requires a value");
-        }
-        auto parsed_id = parse_int32(sub_args[++i]);
-        if (!parsed_id || *parsed_id <= 0) {
-          return fail(ExitCode::Usage,
-                      "Invalid --api-id: must be a positive integer");
-        }
-        fields.api_id = *parsed_id;
-      } else if (arg == "--api-hash") {
-        if (i + 1 >= sub_args.size()) {
-          return fail(ExitCode::Usage, "--api-hash requires a value");
-        }
-        fields.api_hash = sub_args[++i];
-      } else if (arg == "--profile") {
-        if (i + 1 >= sub_args.size()) {
-          return fail(ExitCode::Usage, "--profile requires a value");
-        }
-        const std::string &prof = sub_args[++i];
-        if (auto v = Config::validate_profile_name(prof); !v) {
-          return fail(ExitCode::Usage, v.error());
-        }
-        fields.profile = prof;
-      } else if (arg == "--format") {
-        if (i + 1 >= sub_args.size()) {
-          return fail(ExitCode::Usage, "--format requires a value");
-        }
-        const std::string &fval = sub_args[++i];
-        if (!is_valid_format_name(fval)) {
-          return fail(ExitCode::Usage, "Invalid format: " + fval);
-        }
-        fields.format = fval;
-      } else if (arg == "--color") {
-        if (i + 1 >= sub_args.size()) {
-          return fail(ExitCode::Usage, "--color requires a value");
-        }
-        const std::string &cval = sub_args[++i];
-        if (!is_valid_color_name(cval)) {
-          return fail(ExitCode::Usage, "Invalid color mode: " + cval);
-        }
-        fields.color = cval;
-      } else if (arg == "--sender-name-format") {
-        if (i + 1 >= sub_args.size()) {
-          return fail(ExitCode::Usage, "--sender-name-format requires a value");
-        }
-        const std::string &nval = sub_args[++i];
-        if (!is_valid_name_format(nval)) {
-          return fail(ExitCode::Usage, "Invalid sender name format: " + nval);
-        }
-        fields.sender_name_format = nval;
-      } else {
-        return fail(ExitCode::Usage, "Unknown option for config init: " + arg);
-      }
-    }
-
-    std::error_code ec;
-    const bool exists = std::filesystem::exists(config_.config_path, ec) && !ec;
-    if (exists && !force && !options_.dry_run) {
-      return fail(ExitCode::Error, "Config file already exists: " +
-                                       config_.config_path.string() +
-                                       " (use --force to overwrite)");
-    }
-
-    if (!options_.dry_run) {
-      if (auto wr = write_config_file(config_.config_path, fields); !wr) {
-        return fail(ExitCode::Error, wr.error());
-      }
-    }
-
-    fmt::MutationResult res;
-    res.status = options_.dry_run ? "dry_run" : "success";
-    res.action = "config.init";
-    res.dry_run = options_.dry_run;
-    res.message =
-        options_.dry_run
-            ? ("Would initialize config at " + config_.config_path.string())
-            : ("Initialized config at " + config_.config_path.string());
-    res.details = {
-        {"config_path", config_.config_path.string(), false},
-        {"profile", fields.profile, false},
-        {"format", fields.format, false},
-        {"color", fields.color, false},
-        {"sender_name_format", fields.sender_name_format, false},
-    };
-    fmt::Formatter::print_mutation_result(res, ropts);
-    return 0;
+    return cmd_config_init(sub_args);
   }
-
   if (sub == "get") {
-    if (sub_args.size() > 1) {
-      return fail(ExitCode::Usage, "Usage: grm config get [key]");
-    }
-    auto stored_res = read_stored_config(config_.config_path);
-    if (!stored_res) {
-      return fail(ExitCode::Error, stored_res.error());
-    }
-
-    const int32_t eff_api_id =
-        config_.api_id > 0 ? config_.api_id : stored_res->api_id;
-    const std::string eff_api_hash =
-        !config_.api_hash.empty() ? config_.api_hash : stored_res->api_hash;
-    const std::string eff_format =
-        std::string(format_to_str(config_.default_format));
-    const std::string eff_color =
-        std::string(color_to_str(config_.default_color_mode));
-    const std::string eff_nf =
-        std::string(name_format_to_str(config_.default_name_format));
-
-    if (sub_args.empty()) {
-      fmt::MutationResult res;
-      res.status = "success";
-      res.action = "config.get";
-      res.message = "Active configuration";
-      res.details = {
-          {"profile", config_.profile, false},
-          {"config_path", config_.config_path.string(), false},
-          {"db_dir", effective_db_dir().string(), false},
-          {"api_id", std::to_string(eff_api_id), eff_api_id >= 0},
-          {"api_hash", mask_secret(eff_api_hash), false},
-          {"format", eff_format, false},
-          {"color", eff_color, false},
-          {"sender_name_format", eff_nf, false},
-      };
-      fmt::Formatter::print_mutation_result(res, ropts);
-      return 0;
-    }
-
-    const std::string &key = sub_args[0];
-    std::string val;
-    bool is_raw_json = false;
-    if (key == "api_id") {
-      val = std::to_string(eff_api_id);
-      is_raw_json = true;
-    } else if (key == "api_hash") {
-      val = eff_api_hash;
-    } else if (key == "profile") {
-      val = config_.profile;
-    } else if (key == "db_dir") {
-      val = effective_db_dir().string();
-    } else if (key == "config_path") {
-      val = config_.config_path.string();
-    } else if (key == "format") {
-      val = eff_format;
-    } else if (key == "color") {
-      val = eff_color;
-    } else if (key == "sender_name_format" || key == "name_format") {
-      val = eff_nf;
-    } else {
-      return fail(ExitCode::Usage, "Unknown config key: " + key);
-    }
-
-    if (out_fmt == fmt::OutputFormat::Json ||
-        out_fmt == fmt::OutputFormat::JsonL) {
-      fmt::MutationResult res;
-      res.status = "success";
-      res.action = "config.get";
-      res.message = key;
-      res.details = {
-          {"key", key, false},
-          {"value", val, is_raw_json},
-      };
-      fmt::Formatter::print_mutation_result(res, ropts);
-    } else {
-      std::cout << val << '\n';
-    }
-    return 0;
+    return cmd_config_get(sub_args);
   }
-
   if (sub == "set") {
-    if (sub_args.size() != 2) {
-      return fail(ExitCode::Usage, "Usage: grm config set <key> <value>");
-    }
-    const std::string &key = sub_args[0];
-    const std::string &value = sub_args[1];
-
-    auto stored_res = read_stored_config(config_.config_path);
-    if (!stored_res) {
-      return fail(ExitCode::Error, stored_res.error());
-    }
-    StoredConfigFields fields = *stored_res;
-
-    if (key == "api_id") {
-      auto parsed_id = parse_int32(value);
-      if (!parsed_id || *parsed_id <= 0) {
-        return fail(ExitCode::Usage,
-                    "Invalid api_id: must be a positive integer");
-      }
-      fields.api_id = *parsed_id;
-    } else if (key == "api_hash") {
-      if (value.empty()) {
-        return fail(ExitCode::Usage, "api_hash cannot be empty");
-      }
-      fields.api_hash = value;
-    } else if (key == "profile") {
-      if (auto v = Config::validate_profile_name(value); !v) {
-        return fail(ExitCode::Usage, v.error());
-      }
-      fields.profile = value;
-    } else if (key == "db_dir") {
-      if (value.empty()) {
-        return fail(ExitCode::Usage, "db_dir cannot be empty");
-      }
-      fields.db_dir = value;
-    } else if (key == "format") {
-      if (!is_valid_format_name(value)) {
-        return fail(ExitCode::Usage, "Invalid format: " + value);
-      }
-      fields.format = value;
-    } else if (key == "color") {
-      if (!is_valid_color_name(value)) {
-        return fail(ExitCode::Usage, "Invalid color mode: " + value);
-      }
-      fields.color = value;
-    } else if (key == "sender_name_format" || key == "name_format") {
-      if (!is_valid_name_format(value)) {
-        return fail(ExitCode::Usage, "Invalid sender_name_format: " + value);
-      }
-      fields.sender_name_format = value;
-    } else {
-      return fail(ExitCode::Usage, "Unknown config key: " + key);
-    }
-
-    if (!options_.dry_run) {
-      if (auto wr = write_config_file(config_.config_path, fields); !wr) {
-        return fail(ExitCode::Error, wr.error());
-      }
-    }
-
-    fmt::MutationResult res;
-    res.status = options_.dry_run ? "dry_run" : "success";
-    res.action = "config.set";
-    res.dry_run = options_.dry_run;
-    res.message = (options_.dry_run ? "Would set " : "Set ") + key;
-    res.details = {
-        {"config_path", config_.config_path.string(), false},
-        {"key", key, false},
-        {"value", key == "api_hash" ? mask_secret(value) : value, false},
-    };
-    fmt::Formatter::print_mutation_result(res, ropts);
-    return 0;
+    return cmd_config_set(sub_args);
   }
 
   return fail(ExitCode::Usage, "Unknown config subcommand '" + sub +

@@ -1,3 +1,6 @@
+/// @file json_utils.hpp
+/// @brief RAII json-c wrapper (`JsonValue`) with Meyer-singleton thread-safe
+/// parsing/serialization.
 #pragma once
 
 #include <expected>

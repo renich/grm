@@ -235,6 +235,163 @@ int main() {
     TEST_ASSERT(mut_out.str().contains(R"("chat_id":-1001)"));
   }
 
+  // Test 8: --fields deduplication, all-unknown fallback, control char
+  // sanitization, and all print_* formats
+  {
+    std::vector<grm::fmt::ChatItem> chats = {
+        {-1002, "chatTypeSupergroup", "Line1\nLine2\tTab\rCR", 5, 1700000000},
+    };
+    std::ostringstream dedup_json;
+    grm::fmt::Formatter::print_chats(chats, grm::fmt::OutputFormat::Json,
+                                     grm::fmt::ColorMode::Never, dedup_json,
+                                     false, false, {"id", "id", "title", "ID"});
+    TEST_ASSERT(dedup_json.str().contains(
+        R"({"id":-1002,"title":"Line1\nLine2\tTab\rCR"})"));
+    const auto first_id = dedup_json.str().find("\"id\":");
+    TEST_ASSERT(first_id != std::string::npos);
+    TEST_ASSERT(dedup_json.str().find("\"id\":", first_id + 5) ==
+                std::string::npos);
+
+    std::ostringstream unknown_fields_json;
+    grm::fmt::Formatter::print_chats(
+        chats, grm::fmt::OutputFormat::Json, grm::fmt::ColorMode::Never,
+        unknown_fields_json, false, false, {"does_not_exist", "bogus"});
+    TEST_ASSERT(unknown_fields_json.str().contains("\"title\":"));
+    TEST_ASSERT(unknown_fields_json.str().contains("\"unread_count\":5"));
+
+    std::ostringstream sanitized_table;
+    grm::fmt::Formatter::print_chats(
+        chats, grm::fmt::OutputFormat::Plain, grm::fmt::ColorMode::Never,
+        sanitized_table, false, false, {"id", "title"});
+    TEST_ASSERT(sanitized_table.str().contains("Line1 Line2 Tab CR"));
+    TEST_ASSERT(!sanitized_table.str().contains("Line1\nLine2"));
+
+    // Projected Markdown across print_topics/messages/folders/users
+    std::vector<grm::fmt::TopicItem> topics = {
+        {77, "Support", 12, 0, 0, 1700000000},
+    };
+    std::ostringstream topic_md;
+    grm::fmt::Formatter::print_topics(topics, grm::fmt::OutputFormat::Markdown,
+                                      grm::fmt::ColorMode::Never, topic_md,
+                                      false, false, {"id", "name"});
+    TEST_ASSERT(topic_md.str().contains("| TOPIC ID | NAME |"));
+    TEST_ASSERT(topic_md.str().contains("| 77 | Support |"));
+
+    std::vector<grm::fmt::MessageItem> msgs = {
+        {99, -1002, 0, 1700000000, "alice", "hi", false, ""},
+    };
+    std::ostringstream msg_csv;
+    grm::fmt::Formatter::print_messages(msgs, grm::fmt::OutputFormat::Csv,
+                                        grm::fmt::ColorMode::Never, msg_csv,
+                                        false, false, {"id", "sender"});
+    TEST_ASSERT(msg_csv.str() == "id,sender\n99,alice\n");
+
+    std::vector<grm::fmt::ChatFolderSummary> folders = {
+        {
+            3,
+            "Work",
+            "Folder",
+            1,
+            true,
+            false,
+            false,
+            false,
+            false,
+            false,
+            false,
+            false,
+            {},
+            {100},
+            {},
+        },
+    };
+    std::ostringstream folder_jsonl;
+    grm::fmt::Formatter::print_folders(folders, grm::fmt::OutputFormat::JsonL,
+                                       grm::fmt::ColorMode::Never, folder_jsonl,
+                                       false, false, {"id", "title"});
+    TEST_ASSERT(folder_jsonl.str() == R"({"id":3,"title":"Work"})"
+                                      "\n");
+
+    std::vector<grm::fmt::UserItem> users = {
+        {42, "Ada", "Lovelace", "ada", "", "userStatusOnline"},
+    };
+    std::ostringstream user_json;
+    grm::fmt::Formatter::print_users(users, grm::fmt::OutputFormat::Json,
+                                     grm::fmt::ColorMode::Never, user_json,
+                                     false, false, {"id", "username"});
+    TEST_ASSERT(user_json.str() == R"([{"id":42,"username":"ada"}])"
+                                   "\n");
+  }
+
+  // Test 9: Generic Formatter::print_key_value and Formatter::print_table
+  {
+    const std::vector<grm::fmt::InfoField> kv = {
+        {"id", "ID", "55", true},
+        {"name", "Name", "Alpha", false},
+        {"note", "Note", "A\nB", false},
+    };
+    std::ostringstream kv_json;
+    grm::fmt::Formatter::print_key_value(
+        kv,
+        {
+            .format = grm::fmt::OutputFormat::Json,
+            .color_mode = grm::fmt::ColorMode::Never,
+            .fields = {"id", "id", "name"},
+        },
+        kv_json);
+    TEST_ASSERT(kv_json.str() == R"({"id":55,"name":"Alpha"})"
+                                 "\n");
+
+    std::ostringstream kv_plain;
+    grm::fmt::Formatter::print_key_value(
+        kv,
+        {
+            .format = grm::fmt::OutputFormat::Plain,
+            .color_mode = grm::fmt::ColorMode::Never,
+            .verbose = false,
+            .pretty = false,
+            .fields = {},
+        },
+        kv_plain);
+    TEST_ASSERT(kv_plain.str().contains("id=55\n"));
+    TEST_ASSERT(kv_plain.str().contains("note=A B\n"));
+
+    std::vector<grm::fmt::InfoField> cols = {
+        {"id", "ID", "", true},
+        {"emoji", "EMOJI", "", false},
+    };
+    std::vector<std::vector<std::string>> matrix = {
+        {"1", "fire\nline"},
+        {"2", "star"},
+    };
+    std::ostringstream tbl_plain;
+    grm::fmt::Formatter::print_table(
+        cols, matrix,
+        {
+            .format = grm::fmt::OutputFormat::Plain,
+            .color_mode = grm::fmt::ColorMode::Never,
+            .verbose = false,
+            .pretty = false,
+            .fields = {},
+        },
+        tbl_plain);
+    TEST_ASSERT(tbl_plain.str().contains("fire line"));
+    TEST_ASSERT(!tbl_plain.str().contains("fire\nline"));
+
+    std::ostringstream tbl_empty;
+    grm::fmt::Formatter::print_table(
+        cols, {},
+        {
+            .format = grm::fmt::OutputFormat::Human,
+            .color_mode = grm::fmt::ColorMode::Never,
+            .verbose = false,
+            .pretty = false,
+            .fields = {},
+        },
+        tbl_empty, "Nothing here");
+    TEST_ASSERT(tbl_empty.str() == "Nothing here\n");
+  }
+
   std::cout << "test_formatter passed successfully!\n";
   return 0;
 }

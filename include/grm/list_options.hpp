@@ -1,3 +1,6 @@
+/// @file list_options.hpp
+/// @brief Shared pagination, filtering, and sorting options (`ListOptions`,
+/// `SortOrder`).
 #ifndef GRM_LIST_OPTIONS_HPP
 #define GRM_LIST_OPTIONS_HPP
 

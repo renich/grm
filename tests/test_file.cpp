@@ -43,7 +43,9 @@ void test_uploader_document_payload_generation() {
   TEST_ASSERT(payload.contains("inputFileLocal"));
   TEST_ASSERT(payload.contains("dummy_upload_test.txt"));
   TEST_ASSERT(payload.contains("Hola desde grm file upload"));
-  TEST_ASSERT(payload.contains("\"message_thread_id\": 42"));
+  TEST_ASSERT(payload.contains("\"forum_topic_id\": 42"));
+  TEST_ASSERT(payload.contains("\"options\""));
+  TEST_ASSERT(!payload.contains("message_thread_id"));
 
   std::filesystem::remove(dummy_file);
   std::cout << "[PASS] test_uploader_document_payload_generation\n";
@@ -65,7 +67,9 @@ void test_uploader_media_payload_generation() {
   TEST_ASSERT(payload.contains("inputFileLocal"));
   TEST_ASSERT(payload.contains("dummy_media_test.jpg"));
   TEST_ASSERT(payload.contains("Photo caption test"));
-  TEST_ASSERT(payload.contains("\"message_thread_id\": 15"));
+  TEST_ASSERT(payload.contains("\"forum_topic_id\": 15"));
+  TEST_ASSERT(payload.contains("\"options\""));
+  TEST_ASSERT(!payload.contains("message_thread_id"));
 
   std::filesystem::remove(dummy_file);
   std::cout << "[PASS] test_uploader_media_payload_generation\n";

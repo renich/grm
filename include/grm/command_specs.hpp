@@ -1,3 +1,6 @@
+/// @file command_specs.hpp
+/// @brief Global CLI specification getters (`search` flags and option
+/// descriptors).
 #pragma once
 
 #include "grm/command_registry.hpp"

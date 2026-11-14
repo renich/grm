@@ -1,3 +1,5 @@
+/// @file downloader.hpp
+/// @brief Asynchronous TDLib file download waiter and local cache resolution.
 #pragma once
 
 #include <expected>

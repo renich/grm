@@ -290,6 +290,91 @@ int main() {
     }
   }
 
+  // Test 7: login usage codes, --dry-run on login/logout, auth whoami,
+  // and parse_formatted_text contracts
+  {
+    grm::Config creds_cfg;
+    creds_cfg.api_id = 12345;
+    creds_cfg.api_hash = "secret123";
+    creds_cfg.db_dir =
+        std::filesystem::temp_directory_path() / "grm_test_cli_dry_run_db";
+    std::filesystem::remove_all(creds_cfg.db_dir);
+    std::filesystem::create_directories(creds_cfg.db_dir);
+
+    // Missing --phone value must report ExitCode::Usage
+    {
+      grm::App creds_app(creds_cfg);
+      auto r_missing = creds_app.run({"login", "--phone"});
+      TEST_ASSERT(!r_missing.has_value());
+      TEST_ASSERT(creds_app.last_exit_code() == grm::ExitCode::Usage);
+    }
+
+    // login --dry-run emits MutationResult without starting TDLib
+    {
+      grm::CliOptions dry_opts;
+      dry_opts.dry_run = true;
+      dry_opts.format = grm::fmt::OutputFormat::Json;
+      grm::App dry_login_app(creds_cfg, dry_opts);
+      std::ostringstream oss;
+      auto *old_buf = std::cout.rdbuf(oss.rdbuf());
+      auto r = dry_login_app.run({"login", "--qr"});
+      std::cout.rdbuf(old_buf);
+      TEST_ASSERT(r.has_value() && *r == 0);
+      TEST_ASSERT(oss.str().contains(R"("action":"auth.login")"));
+      TEST_ASSERT(oss.str().contains(R"("dry_run":true)"));
+      TEST_ASSERT(oss.str().contains(R"("method":"qr")"));
+    }
+
+    // logout --dry-run & auth logout --dry-run preserve db_dir
+    {
+      grm::CliOptions dry_opts;
+      dry_opts.dry_run = true;
+      dry_opts.format = grm::fmt::OutputFormat::Json;
+      grm::App dry_logout_app(creds_cfg, dry_opts);
+
+      std::ostringstream oss;
+      auto *old_buf = std::cout.rdbuf(oss.rdbuf());
+      auto r1 = dry_logout_app.run({"logout"});
+      auto r2 = dry_logout_app.run({"auth", "logout"});
+      std::cout.rdbuf(old_buf);
+      TEST_ASSERT(r1.has_value() && *r1 == 0);
+      TEST_ASSERT(r2.has_value() && *r2 == 0);
+      TEST_ASSERT(oss.str().contains(R"("action":"auth.logout")"));
+      TEST_ASSERT(oss.str().contains(R"("dry_run":true)"));
+      TEST_ASSERT(std::filesystem::exists(creds_cfg.db_dir));
+    }
+
+    // auth whoami --help & validation
+    {
+      grm::App whoami_app(creds_cfg);
+      TEST_ASSERT(whoami_app.run({"auth", "whoami", "--help"}).value_or(-1) ==
+                  0);
+      auto r_bad = whoami_app.run({"auth", "whoami", "--unknown"});
+      TEST_ASSERT(!r_bad.has_value());
+      TEST_ASSERT(whoami_app.last_exit_code() == grm::ExitCode::Usage);
+    }
+
+    // parse_formatted_text("plain") returns raw formattedText; html/markdownv2
+    // propagate errors when TDLib client is unavailable instead of silent
+    // plain fallback
+    {
+      grm::App parse_app(creds_cfg);
+      auto plain_res =
+          parse_app.parse_formatted_text("Hello *world*!", "plain");
+      TEST_ASSERT(plain_res.has_value());
+      TEST_ASSERT(plain_res->get_type() == "formattedText");
+      TEST_ASSERT(plain_res->get_string("text") == "Hello *world*!");
+      TEST_ASSERT(plain_res->get_array("entities").empty());
+
+      auto html_res = parse_app.parse_formatted_text("<b>Hello</b>", "html");
+      TEST_ASSERT(!html_res.has_value());
+      auto md2_res = parse_app.parse_formatted_text("Hello!", "markdownv2");
+      TEST_ASSERT(!md2_res.has_value());
+    }
+
+    std::filesystem::remove_all(creds_cfg.db_dir);
+  }
+
   std::cout << "test_cli_routing passed successfully!\n";
   return 0;
 }

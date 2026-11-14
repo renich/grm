@@ -1,3 +1,6 @@
+/// @file config.hpp
+/// @brief XDG-compliant configuration loader, profile validation, and runtime
+/// paths.
 #pragma once
 
 #include "grm/formatter.hpp"
@@ -45,10 +48,15 @@ struct Config {
   fmt::ColorMode default_color_mode{fmt::ColorMode::Auto};
   NameFormat default_name_format{NameFormat::Username};
 
+  /// Loads config from CLI override, environment variables, and XDG paths.
+  /// When `read_only` is true, inspects paths without creating directories
+  /// or altering file/directory permissions (for `doctor`, `--dry-run`,
+  /// `--help`).
   [[nodiscard]] static std::expected<Config, std::string>
   load(const std::filesystem::path &custom_path = {},
-       std::string_view profile_override = {});
+       std::string_view profile_override = {}, bool read_only = false);
 
+  /// Validates that `profile_name` is safe for filesystem path composition.
   [[nodiscard]] static std::expected<void, std::string>
   validate_profile_name(std::string_view profile_name);
 };

@@ -1,3 +1,5 @@
+/// @file logger.hpp
+/// @brief Structured stderr/journald logger with verbosity levels.
 #ifndef GRM_LOGGER_HPP
 #define GRM_LOGGER_HPP
 

@@ -434,6 +434,124 @@ void test_stage2_payload_builders() {
   }
 }
 
+void test_legacy_uploader_tdlib_1870_and_new_payloads() {
+  namespace p = grm::payloads;
+
+  // Legacy 4-arg Uploader overloads emit topic_id + options, never
+  // message_thread_id
+  const auto doc_path =
+      std::filesystem::temp_directory_path() / "grm_test_legacy_doc.txt";
+  const auto photo_path =
+      std::filesystem::temp_directory_path() / "grm_test_legacy_photo.jpg";
+  {
+    std::ofstream d(doc_path);
+    d << "doc";
+    std::ofstream ph(photo_path);
+    ph << "jpg";
+  }
+
+  auto doc_res = grm::Uploader::build_send_document_payload(-1001, doc_path,
+                                                            "Doc cap", 88);
+  TEST_ASSERT(doc_res.has_value());
+  TEST_ASSERT(!doc_res->contains("message_thread_id"));
+  auto doc_json = parse_ok(*doc_res);
+  TEST_ASSERT(doc_json.get_type() == "sendMessage");
+  TEST_ASSERT(require_obj(doc_json, "topic_id").get_int("forum_topic_id") ==
+              88);
+  TEST_ASSERT(require_obj(doc_json, "options").get_type() ==
+              "messageSendOptions");
+
+  auto media_res = grm::Uploader::build_send_media_payload(-1001, photo_path,
+                                                           "Photo cap", 99);
+  TEST_ASSERT(media_res.has_value());
+  TEST_ASSERT(!media_res->contains("message_thread_id"));
+  auto media_json = parse_ok(*media_res);
+  TEST_ASSERT(require_obj(media_json, "topic_id").get_int("forum_topic_id") ==
+              99);
+  TEST_ASSERT(require_obj(media_json, "options").get_type() ==
+              "messageSendOptions");
+
+  std::filesystem::remove(doc_path);
+  std::filesystem::remove(photo_path);
+
+  // Folder CRUD payloads
+  p::ChatFolderPayloadOptions fopts;
+  fopts.title = "Engineering";
+  fopts.icon = "Gear";
+  fopts.color_id = 3;
+  fopts.include_groups = true;
+  fopts.included_chat_ids = {100, 200};
+  auto fc = parse_ok(p::build_create_chat_folder_payload(fopts));
+  TEST_ASSERT(fc.get_type() == "createChatFolder");
+  auto folder_obj = require_obj(fc, "folder");
+  TEST_ASSERT(folder_obj.get_type() == "chatFolder");
+  TEST_ASSERT(folder_obj.get_bool("include_groups") == true);
+
+  auto fe = parse_ok(p::build_edit_chat_folder_payload(7, fopts));
+  TEST_ASSERT(fe.get_type() == "editChatFolder");
+  TEST_ASSERT(fe.get_int("chat_folder_id") == 7);
+  TEST_ASSERT(parse_ok(p::build_delete_chat_folder_payload(7)).get_type() ==
+              "deleteChatFolder");
+  auto fid = parse_ok(
+      p::build_delete_chat_folder_invite_link_payload(7, "https://t.me/+abc"));
+  TEST_ASSERT(fid.get_type() == "deleteChatFolderInviteLink");
+
+  // Emoji status payloads
+  p::EmojiStatusPayloadOptions st_user_opts;
+  st_user_opts.custom_emoji_id = "536832417067120";
+  st_user_opts.duration_seconds = 300;
+  st_user_opts.current_time = 1000;
+  auto st_user = parse_ok(p::build_set_emoji_status_payload(st_user_opts));
+  TEST_ASSERT(st_user.get_type() == "setUserEmojiStatus");
+  TEST_ASSERT(require_obj(st_user, "emoji_status").get_int("expiration_date") ==
+              1300);
+
+  p::EmojiStatusPayloadOptions st_chat_opts;
+  st_chat_opts.custom_emoji_id = "536832417067120";
+  st_chat_opts.chat_id = -1001;
+  auto st_chat = parse_ok(p::build_set_emoji_status_payload(st_chat_opts));
+  TEST_ASSERT(st_chat.get_type() == "setChatEmojiStatus");
+  TEST_ASSERT(st_chat.get_int("chat_id") == -1001);
+
+  auto st_clr = parse_ok(p::build_clear_emoji_status_payload());
+  TEST_ASSERT(st_clr.get_type() == "setUserEmojiStatus");
+
+  // Story payloads
+  p::StoryPostPayloadOptions spost;
+  spost.chat_id = 42;
+  spost.photo_path = "story.jpg";
+  spost.link_url = "https://example.org";
+  spost.reaction_emoji = "🔥";
+  spost.privacy = "close_friends";
+  spost.is_pinned = true;
+  auto sp = parse_ok(p::build_post_story_payload(spost));
+  TEST_ASSERT(sp.get_type() == "postStory");
+  TEST_ASSERT(sp.get_int("chat_id") == 42);
+  TEST_ASSERT(require_obj(sp, "privacy_settings").get_type() ==
+              "storyPrivacySettingsCloseFriends");
+  TEST_ASSERT(require_obj(sp, "areas").get_array("areas").size() == 2);
+
+  p::StoryEditPayloadOptions sedit;
+  sedit.has_caption = true;
+  auto se = parse_ok(p::build_edit_story_payload(42, 9, sedit));
+  TEST_ASSERT(se.get_type() == "editStory");
+  TEST_ASSERT(se.get_int("story_id") == 9);
+  TEST_ASSERT(
+      parse_ok(p::build_get_chat_active_stories_payload(42)).get_type() ==
+      "getChatActiveStories");
+  TEST_ASSERT(parse_ok(p::build_delete_story_payload(42, 9)).get_type() ==
+              "deleteStory");
+  TEST_ASSERT(parse_ok(p::build_pin_story_payload(42, 9, true)).get_type() ==
+              "toggleStoryIsPostedToChatPage");
+  TEST_ASSERT(
+      parse_ok(p::build_set_story_reaction_payload(42, 9, "👍")).get_type() ==
+      "setStoryReaction");
+  auto spriv = parse_ok(p::build_set_story_privacy_payload(9, "contacts"));
+  TEST_ASSERT(spriv.get_type() == "setStoryPrivacySettings");
+  TEST_ASSERT(require_obj(spriv, "privacy_settings").get_type() ==
+              "storyPrivacySettingsContacts");
+}
+
 } // namespace
 
 int main() {
@@ -441,6 +559,7 @@ int main() {
   test_media_detection_and_all_types();
   test_send_options_and_album();
   test_stage2_payload_builders();
+  test_legacy_uploader_tdlib_1870_and_new_payloads();
   std::cout << "All Uploader & Payloads unit tests passed successfully.\n";
   return 0;
 }

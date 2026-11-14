@@ -5,68 +5,61 @@
 #include <filesystem>
 #include <iostream>
 
-static void check(bool condition, const std::string &msg) {
-  if (!condition) {
-    std::cerr << "Assertion failed: " << msg << '\n';
-    std::exit(1);
+static void test_assert(bool cond, const char *msg, int line) {
+  if (!cond) {
+    std::cerr << "Assertion failed at line " << line << ": " << msg << '\n';
+    std::abort();
   }
 }
 
+#define TEST_ASSERT(cond) test_assert((cond), #cond, __LINE__)
+
 void test_download_file_payload() {
   auto res = grm::Downloader::build_download_file_payload(12345, 1);
-  check(res.has_value(), "Download file payload should succeed");
+  TEST_ASSERT(res.has_value());
   const std::string &payload = *res;
-  check(payload.contains("downloadFile"), "Has downloadFile");
-  check(payload.contains("\"file_id\": 12345"), "Has file_id");
-  check(payload.contains("\"priority\": 1"), "Has priority");
+  TEST_ASSERT(payload.contains("downloadFile"));
+  TEST_ASSERT(payload.contains("\"file_id\": 12345"));
+  TEST_ASSERT(payload.contains("\"priority\": 1"));
   std::cout << "[PASS] test_download_file_payload\n";
 }
 
 void test_destination_resolution() {
   std::filesystem::path out_dir = "/tmp/grm_test_downloads";
   auto res = grm::Downloader::resolve_destination(out_dir, "report.pdf");
-  check(res.has_value(), "Resolution should succeed");
-  check(res->string().contains("report.pdf"), "Path contains file name");
+  TEST_ASSERT(res.has_value());
+  TEST_ASSERT(res->string().contains("report.pdf"));
   std::cout << "[PASS] test_destination_resolution\n";
 }
 
 void test_file_type_filtering() {
-  check(grm::Downloader::matches_file_type("messagePhoto", "photo"),
-        "Photo match");
-  check(grm::Downloader::matches_file_type("messageVideo", "video"),
-        "Video match");
-  check(grm::Downloader::matches_file_type("messageAudio", "audio"),
-        "Audio match");
-  check(grm::Downloader::matches_file_type("messageVoiceNote", "voice"),
-        "Voice match");
-  check(grm::Downloader::matches_file_type("messageAnimation", "animation"),
-        "Animation match");
-  check(grm::Downloader::matches_file_type("messageSticker", "sticker"),
-        "Sticker match");
-  check(grm::Downloader::matches_file_type("messageVideoNote", "video_note"),
-        "Video note match");
-  check(grm::Downloader::matches_file_type("messageDocument", "doc"),
-        "Doc match");
-  check(grm::Downloader::matches_file_type("messageDocument", "document"),
-        "Document alias match");
-  check(grm::Downloader::matches_file_type("messagePhoto", "all"), "All match");
-  check(!grm::Downloader::matches_file_type("messagePhoto", "video"),
-        "Mismatch check");
-  check(!grm::Downloader::matches_file_type("messageSticker", "photo"),
-        "Sticker/photo mismatch check");
+  TEST_ASSERT(grm::Downloader::matches_file_type("messagePhoto", "photo"));
+  TEST_ASSERT(grm::Downloader::matches_file_type("messageVideo", "video"));
+  TEST_ASSERT(grm::Downloader::matches_file_type("messageAudio", "audio"));
+  TEST_ASSERT(grm::Downloader::matches_file_type("messageVoiceNote", "voice"));
+  TEST_ASSERT(
+      grm::Downloader::matches_file_type("messageAnimation", "animation"));
+  TEST_ASSERT(grm::Downloader::matches_file_type("messageSticker", "sticker"));
+  TEST_ASSERT(
+      grm::Downloader::matches_file_type("messageVideoNote", "video_note"));
+  TEST_ASSERT(grm::Downloader::matches_file_type("messageDocument", "doc"));
+  TEST_ASSERT(
+      grm::Downloader::matches_file_type("messageDocument", "document"));
+  TEST_ASSERT(grm::Downloader::matches_file_type("messagePhoto", "all"));
+  TEST_ASSERT(!grm::Downloader::matches_file_type("messagePhoto", "video"));
+  TEST_ASSERT(!grm::Downloader::matches_file_type("messageSticker", "photo"));
   std::cout << "[PASS] test_file_type_filtering\n";
 }
 
 void test_destination_path_traversal_prevention() {
   std::filesystem::path out_dir = "/tmp/grm_test_downloads";
   auto res = grm::Downloader::resolve_destination(out_dir, "../../etc/shadow");
-  check(res.has_value(), "Resolution should succeed with sanitized filename");
-  check(res->filename() == "shadow",
-        "Should strip leading directory traversal");
-  check(res->parent_path() == out_dir, "Parent directory must be preserved");
+  TEST_ASSERT(res.has_value());
+  TEST_ASSERT(res->filename() == "shadow");
+  TEST_ASSERT(res->parent_path() == out_dir);
 
   auto res_invalid = grm::Downloader::resolve_destination(out_dir, "..");
-  check(!res_invalid.has_value(), "Should reject invalid dot-dot file name");
+  TEST_ASSERT(!res_invalid.has_value());
   std::cout << "[PASS] test_destination_path_traversal_prevention\n";
 }
 

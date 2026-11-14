@@ -1,3 +1,9 @@
+/// @file payloads.hpp
+/// @brief Centralized TDLib 1.8.70 JSON request payload builders.
+///
+/// Encapsulates schema details (flattened `setTdlibParameters`, `topic_id`
+/// forum wrapping, sorted `forwardMessages`, folder CRUD, emoji status, and
+/// stories) so command handlers remain free of raw JSON assembly.
 #pragma once
 
 #include "grm/uploader.hpp"
@@ -138,11 +144,90 @@ std::string build_clear_chat_draft_message_payload(int64_t chat_id,
                                                    int64_t topic_id = 0);
 std::string build_get_message_link_payload(const MessageLinkOptions &opts);
 
-// Folder & file payloads
+// Folder, emoji status, story & file payloads
+struct ChatFolderPayloadOptions {
+  std::string_view title;
+  std::string_view icon;
+  int32_t color_id{-1};
+  bool is_shareable{false};
+  bool animate_custom_emoji{true};
+  std::string_view name_json_override;
+  std::string_view icon_json_override;
+  std::vector<int64_t> pinned_chat_ids;
+  std::vector<int64_t> included_chat_ids;
+  std::vector<int64_t> excluded_chat_ids;
+  bool exclude_muted{false};
+  bool exclude_read{false};
+  bool exclude_archived{false};
+  bool include_contacts{false};
+  bool include_non_contacts{false};
+  bool include_bots{false};
+  bool include_groups{false};
+  bool include_channels{false};
+};
+
+std::string
+build_create_chat_folder_payload(const ChatFolderPayloadOptions &opts);
+std::string
+build_edit_chat_folder_payload(int32_t chat_folder_id,
+                               const ChatFolderPayloadOptions &opts);
+std::string build_delete_chat_folder_payload(int32_t chat_folder_id);
 std::string build_create_chat_folder_invite_link_payload(
     int32_t chat_folder_id, std::string_view name,
     const std::vector<int64_t> &chat_ids);
 std::string build_get_chat_folder_invite_links_payload(int32_t chat_folder_id);
+std::string
+build_delete_chat_folder_invite_link_payload(int32_t chat_folder_id,
+                                             std::string_view invite_link);
+
+struct EmojiStatusPayloadOptions {
+  std::string_view custom_emoji_id;
+  int64_t chat_id{0};
+  int32_t duration_seconds{0};
+  int64_t current_time{0};
+};
+
+std::string
+build_set_emoji_status_payload(const EmojiStatusPayloadOptions &opts);
+std::string build_clear_emoji_status_payload(int64_t chat_id = 0);
+
+struct StoryPostPayloadOptions {
+  int64_t chat_id{0};
+  std::string_view photo_path;
+  std::string_view video_path;
+  std::string_view formatted_caption_json;
+  std::string_view link_url;
+  std::string_view reaction_emoji;
+  std::string_view privacy{"everyone"};
+  int32_t active_period{86400};
+  bool is_pinned{false};
+  bool protect_content{false};
+};
+
+struct StoryEditPayloadOptions {
+  std::string_view photo_path;
+  std::string_view video_path;
+  bool has_caption{false};
+  std::string_view formatted_caption_json;
+  bool has_areas{false};
+  std::string_view link_url;
+  std::string_view reaction_emoji;
+};
+
+std::string build_story_areas_json(std::string_view link_url,
+                                   std::string_view reaction_emoji);
+std::string build_post_story_payload(const StoryPostPayloadOptions &opts);
+std::string build_edit_story_payload(int64_t chat_id, int32_t story_id,
+                                     const StoryEditPayloadOptions &opts);
+std::string build_get_chat_active_stories_payload(int64_t chat_id);
+std::string build_delete_story_payload(int64_t chat_id, int32_t story_id);
+std::string build_pin_story_payload(int64_t chat_id, int32_t story_id,
+                                    bool is_pinned);
+std::string build_set_story_reaction_payload(int64_t chat_id, int32_t story_id,
+                                             std::string_view emoji);
+std::string build_set_story_privacy_payload(int32_t story_id,
+                                            std::string_view privacy);
+
 std::string build_get_file_payload(int32_t file_id);
 
 } // namespace grm::payloads

@@ -1,3 +1,6 @@
+/// @file formatter.hpp
+/// @brief Structured output rendering (`RenderOptions`:
+/// Table/Plain/Markdown/Json/JsonL/Csv).
 #pragma once
 
 #include <cstdint>
@@ -106,12 +109,22 @@ struct MutationResult {
   bool dry_run{false};
 };
 
+/// Output projection and formatting options passed to `Formatter` renderers.
 struct RenderOptions {
   OutputFormat format{OutputFormat::Auto};
   ColorMode color_mode{ColorMode::Auto};
   bool verbose{false};
   bool pretty{false};
   std::vector<std::string> fields;
+};
+
+/// Key/label/value descriptor used by `Formatter::print_key_value` and
+/// `Formatter::print_table`.
+struct InfoField {
+  std::string key;
+  std::string label;
+  std::string value;
+  bool raw_json{false};
 };
 
 using RenderablePayload =
@@ -199,9 +212,32 @@ public:
                      bool pretty = false,
                      const std::vector<std::string> &fields = {});
 
+  /// Renders any variant payload under `RenderOptions`
+  /// (`Table`/`Plain`/`Markdown`/`Json`/`JsonL`/`Csv`).
   static void render(const RenderablePayload &payload,
                      std::string_view command_name, const RenderOptions &opts,
                      std::ostream &out = std::cout);
+
+  /// Renders a single key-value record across all `OutputFormat` targets,
+  /// honoring `--fields`/`--pretty`.
+  static void print_key_value(const std::vector<InfoField> &fields,
+                              const RenderOptions &opts,
+                              std::ostream &out = std::cout);
+
+  /// Renders heterogeneous `InfoField` rows across all `OutputFormat` targets,
+  /// honoring `--fields`/`--pretty`.
+  static void print_table(const std::vector<std::vector<InfoField>> &rows,
+                          const RenderOptions &opts,
+                          std::ostream &out = std::cout,
+                          std::string_view empty_message = "");
+
+  /// Renders uniform `columns` + string matrix `rows` across all `OutputFormat`
+  /// targets, honoring `--fields`/`--pretty`.
+  static void print_table(const std::vector<InfoField> &columns,
+                          const std::vector<std::vector<std::string>> &rows,
+                          const RenderOptions &opts,
+                          std::ostream &out = std::cout,
+                          std::string_view empty_message = "");
 };
 
 } // namespace grm::fmt

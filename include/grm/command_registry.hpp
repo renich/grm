@@ -1,3 +1,6 @@
+/// @file command_registry.hpp
+/// @brief Declarative CLI command/subcommand specs, flag metadata, and help
+/// generation.
 #pragma once
 
 #include <string>

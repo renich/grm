@@ -284,6 +284,97 @@ void test_config_cmd_and_doctor() {
   std::cout << "[PASS] test_config_cmd_and_doctor\n";
 }
 
+void test_config_read_only_and_init_dry_run() {
+  const std::filesystem::path temp_dir =
+      std::filesystem::temp_directory_path() / "grm_test_cfg_ro";
+  std::filesystem::remove_all(temp_dir);
+  std::filesystem::create_directories(temp_dir);
+
+  const std::filesystem::path xdg_cfg = temp_dir / "xdg_cfg";
+  const std::filesystem::path xdg_data = temp_dir / "xdg_data";
+  setenv("HOME", temp_dir.c_str(), 1);
+  setenv("XDG_CONFIG_HOME", xdg_cfg.c_str(), 1);
+  setenv("XDG_DATA_HOME", xdg_data.c_str(), 1);
+  unsetenv("GRM_API_ID");
+  unsetenv("GRM_API_HASH");
+
+  // 1. read_only=true does NOT create missing config_dir / db_dir
+  {
+    auto ro = grm::Config::load({}, "ro_prof", true);
+    TEST_ASSERT(ro.has_value());
+    TEST_ASSERT(!std::filesystem::exists(ro->config_dir));
+    TEST_ASSERT(!std::filesystem::exists(ro->db_dir));
+  }
+
+  // 2. read_only=true does NOT auto-chmod permissive 0644 config.json, so
+  // doctor reports real insecure permissions
+  {
+    std::filesystem::create_directories(xdg_cfg / "grm");
+    const auto cfg_file = xdg_cfg / "grm" / "config.json";
+    {
+      std::ofstream out(cfg_file);
+      out << R"({"api_id": 12345, "api_hash": "hashval", "profile": "ro_prof"})";
+    }
+    std::filesystem::permissions(cfg_file,
+                                 std::filesystem::perms::owner_read |
+                                     std::filesystem::perms::owner_write |
+                                     std::filesystem::perms::group_read |
+                                     std::filesystem::perms::others_read,
+                                 std::filesystem::perm_options::replace);
+
+    auto ro = grm::Config::load(cfg_file, "", true);
+    TEST_ASSERT(ro.has_value());
+    const auto st = std::filesystem::status(cfg_file);
+    TEST_ASSERT((st.permissions() & std::filesystem::perms::others_read) !=
+                std::filesystem::perms::none);
+
+    grm::CliOptions doc_opts;
+    doc_opts.format = grm::fmt::OutputFormat::Json;
+    grm::App app(*ro, doc_opts);
+    std::ostringstream oss;
+    auto *old_buf = std::cout.rdbuf(oss.rdbuf());
+    auto r_doc = app.run({"doctor"});
+    std::cout.rdbuf(old_buf);
+    TEST_ASSERT(r_doc.has_value() && *r_doc == 1);
+    TEST_ASSERT(oss.str().contains("\"config_perms_ok\":false"));
+    TEST_ASSERT(oss.str().contains("\"db_dir_exists\":false"));
+  }
+
+  // 3. config init --dry-run still fails when config exists without --force
+  {
+    const auto existing_cfg = xdg_cfg / "grm" / "config.json";
+    auto ro = grm::Config::load(existing_cfg, "", true);
+    TEST_ASSERT(ro.has_value());
+
+    grm::CliOptions dry_opts;
+    dry_opts.dry_run = true;
+    dry_opts.format = grm::fmt::OutputFormat::Json;
+    grm::App app(*ro, dry_opts);
+
+    auto r_fail = app.run({"config", "init", "--api-id", "999"});
+    TEST_ASSERT(!r_fail.has_value());
+    TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Error);
+    TEST_ASSERT(r_fail.error().contains("already exists"));
+
+    std::ostringstream oss;
+    auto *old_buf = std::cout.rdbuf(oss.rdbuf());
+    auto r_force = app.run({"config", "init", "--force", "--api-id", "999"});
+    std::cout.rdbuf(old_buf);
+    TEST_ASSERT(r_force.has_value() && *r_force == 0);
+    TEST_ASSERT(oss.str().contains("\"dry_run\":true"));
+
+    // File must remain untouched by --dry-run --force
+    std::ifstream in(existing_cfg);
+    std::string content((std::istreambuf_iterator<char>(in)),
+                        std::istreambuf_iterator<char>());
+    TEST_ASSERT(content.contains("12345"));
+    TEST_ASSERT(!content.contains("999"));
+  }
+
+  std::filesystem::remove_all(temp_dir);
+  std::cout << "[PASS] test_config_read_only_and_init_dry_run\n";
+}
+
 int main() {
   std::cout << "Running Config unit tests...\n";
   test_config_missing_custom_file();
@@ -293,6 +384,7 @@ int main() {
   test_config_env_overrides();
   test_config_profiles_and_validation();
   test_config_cmd_and_doctor();
+  test_config_read_only_and_init_dry_run();
   std::cout << "All Config tests passed successfully.\n";
   return 0;
 }

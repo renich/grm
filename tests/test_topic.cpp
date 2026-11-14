@@ -24,11 +24,14 @@ void test_topic_payload_generation() {
     out << "Sample topic message file\n";
   }
 
-  // Verify build_send_document_payload sets message_thread_id correctly
+  // Verify build_send_document_payload sets TDLib 1.8.70 topic_id without
+  // obsolete message_thread_id
   auto res = grm::Uploader::build_send_document_payload(
       -1001789902965, dummy_file, "Topic thread test caption", 9999);
   TEST_ASSERT(res.has_value());
-  TEST_ASSERT(res->contains("\"message_thread_id\": 9999"));
+  TEST_ASSERT(res->contains("\"forum_topic_id\": 9999"));
+  TEST_ASSERT(res->contains("\"options\""));
+  TEST_ASSERT(!res->contains("message_thread_id"));
 
   std::filesystem::remove(dummy_file);
   std::cout << "[PASS] test_topic_payload_generation\n";

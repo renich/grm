@@ -1,3 +1,6 @@
+/// @file exporter.hpp
+/// @brief Chat history export utilities (JSON/Markdown/Text) and filename
+/// sanitization.
 #pragma once
 
 #include <expected>

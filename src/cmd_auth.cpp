@@ -169,6 +169,25 @@ std::expected<int, std::string> App::cmd_login() {
             config_.config_path.string() + " (or pass via -c/--config).");
   }
 
+  if (options_.dry_run) {
+    const std::string method = options_.qr ? "qr" : "phone";
+    fmt::MutationResult res;
+    res.status = "dry_run";
+    res.action = "auth.login";
+    res.dry_run = true;
+    res.message = "Would start Telegram " + method + " authentication flow";
+    res.details = {
+        {"profile", config_.profile, false},
+        {"db_dir", effective_db_dir().string(), false},
+        {"method", method, false},
+        {"phone_configured", options_.phone.empty() ? "false" : "true", true},
+    };
+    fmt::Formatter::print_mutation_result(res, options_.format,
+                                          options_.color_mode, std::cout,
+                                          options_.pretty, options_.fields);
+    return 0;
+  }
+
   if (auto res = init_tdlib(); !res) {
     return std::unexpected(res.error());
   }
@@ -523,6 +542,31 @@ if (typeof QRCodeStyling !== 'undefined') {
 }
 
 std::expected<int, std::string> App::cmd_logout() {
+  const auto target_db = effective_db_dir();
+
+  if (options_.dry_run) {
+    std::error_code ec;
+    const bool session_present =
+        std::filesystem::exists(target_db, ec) && !ec &&
+        !std::filesystem::is_empty(target_db, ec) && !ec;
+    fmt::MutationResult res;
+    res.status = "dry_run";
+    res.action = "auth.logout";
+    res.dry_run = true;
+    res.message =
+        "Would log out from Telegram and purge local session data at " +
+        target_db.string();
+    res.details = {
+        {"profile", config_.profile, false},
+        {"db_dir", target_db.string(), false},
+        {"session_present", session_present ? "true" : "false", true},
+    };
+    fmt::Formatter::print_mutation_result(res, options_.format,
+                                          options_.color_mode, std::cout,
+                                          options_.pretty, options_.fields);
+    return 0;
+  }
+
   if (config_.api_id == 0 || config_.api_hash.empty()) {
     return fail(
         ExitCode::Auth,
@@ -534,8 +578,6 @@ std::expected<int, std::string> App::cmd_logout() {
   if (auto res = init_tdlib(); !res) {
     return fail(ExitCode::TdError, res.error());
   }
-
-  const auto target_db = effective_db_dir();
 
   // Wait up to 10 seconds for TDLib parameters to settle
   {
@@ -618,6 +660,9 @@ App::cmd_auth(const std::vector<std::string> &args) {
     if (is_help_requested(sub_args)) {
       print_command_help("login");
       return 0;
+    }
+    if (auto p = parse_login_args(sub_args); !p) {
+      return std::unexpected(p.error());
     }
     return cmd_login();
   }

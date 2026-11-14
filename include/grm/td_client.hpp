@@ -1,3 +1,9 @@
+/// @file td_client.hpp
+/// @brief Thread-safe TDLib JSON client wrapper and RAII `CallbackGuard`.
+///
+/// Use `TdClient::subscribe_update` (which returns an RAII `CallbackGuard` that
+/// auto-unsubscribes on destruction) for transient waits rather than permanent
+/// `on_update` hooks, preventing callback and memory leaks across requests.
 #pragma once
 
 #include "grm/config.hpp"

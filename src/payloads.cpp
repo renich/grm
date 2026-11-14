@@ -1,9 +1,11 @@
 #include "grm/payloads.hpp"
 #include "grm/json_utils.hpp"
 #include <algorithm>
+#include <filesystem>
 #include <format>
 #include <ranges>
 #include <sstream>
+#include <system_error>
 
 namespace grm::payloads {
 
@@ -404,6 +406,106 @@ std::string build_get_message_link_payload(const MessageLinkOptions &opts) {
       opts.in_message_thread ? "true" : "false");
 }
 
+namespace {
+
+[[nodiscard]] std::string safe_absolute_path(std::string_view raw_path) {
+  std::error_code ec;
+  const auto abs =
+      std::filesystem::absolute(std::filesystem::path(raw_path), ec);
+  return ec ? std::string(raw_path) : abs.string();
+}
+
+[[nodiscard]] std::string_view
+story_privacy_to_tdlib_type(std::string_view privacy) {
+  if (privacy == "contacts") {
+    return "storyPrivacySettingsContacts";
+  }
+  if (privacy == "close_friends") {
+    return "storyPrivacySettingsCloseFriends";
+  }
+  return "storyPrivacySettingsEveryone";
+}
+
+[[nodiscard]] std::string
+build_story_content_json(std::string_view photo_path,
+                         std::string_view video_path) {
+  if (!photo_path.empty()) {
+    return std::format(
+        R"({{"@type": "inputStoryContentPhoto", "photo": {{"@type": "inputFileLocal", "path": "{}"}}, )"
+        R"("added_sticker_file_ids": [], "is_animation": false}})",
+        escape_json_string(safe_absolute_path(photo_path)));
+  }
+  if (!video_path.empty()) {
+    return std::format(
+        R"({{"@type": "inputStoryContentVideo", "video": {{"@type": "inputFileLocal", "path": "{}"}}, )"
+        R"("added_sticker_file_ids": [], "is_animation": false}})",
+        escape_json_string(safe_absolute_path(video_path)));
+  }
+  return "null";
+}
+
+[[nodiscard]] std::string
+build_chat_folder_object_json(const ChatFolderPayloadOptions &opts) {
+  std::string name_json;
+  if (!opts.name_json_override.empty()) {
+    name_json = std::string(opts.name_json_override);
+  } else {
+    name_json = std::format(
+        R"({{"@type": "chatFolderName", "text": {{"@type": "formattedText", "text": "{}", "entities": []}}, )"
+        R"("animate_custom_emoji": {}}})",
+        escape_json_string(opts.title),
+        opts.animate_custom_emoji ? "true" : "false");
+  }
+
+  std::string icon_json = "null";
+  if (!opts.icon_json_override.empty()) {
+    icon_json = std::string(opts.icon_json_override);
+  } else if (!opts.icon.empty()) {
+    icon_json = std::format(R"({{"@type": "chatFolderIcon", "name": "{}"}})",
+                            escape_json_string(opts.icon));
+  }
+
+  return std::format(
+      R"({{"@type": "chatFolder", "name": {}, "icon": {}, "color_id": {}, "is_shareable": {}, )"
+      R"("pinned_chat_ids": {}, "included_chat_ids": {}, "excluded_chat_ids": {}, )"
+      R"("exclude_muted": {}, "exclude_read": {}, "exclude_archived": {}, )"
+      R"("include_contacts": {}, "include_non_contacts": {}, "include_bots": {}, )"
+      R"("include_groups": {}, "include_channels": {}}})",
+      name_json, icon_json, opts.color_id, opts.is_shareable ? "true" : "false",
+      format_int64_array(opts.pinned_chat_ids),
+      format_int64_array(opts.included_chat_ids),
+      format_int64_array(opts.excluded_chat_ids),
+      opts.exclude_muted ? "true" : "false",
+      opts.exclude_read ? "true" : "false",
+      opts.exclude_archived ? "true" : "false",
+      opts.include_contacts ? "true" : "false",
+      opts.include_non_contacts ? "true" : "false",
+      opts.include_bots ? "true" : "false",
+      opts.include_groups ? "true" : "false",
+      opts.include_channels ? "true" : "false");
+}
+
+} // namespace
+
+std::string
+build_create_chat_folder_payload(const ChatFolderPayloadOptions &opts) {
+  return std::format(R"({{"@type": "createChatFolder", "folder": {}}})",
+                     build_chat_folder_object_json(opts));
+}
+
+std::string
+build_edit_chat_folder_payload(int32_t chat_folder_id,
+                               const ChatFolderPayloadOptions &opts) {
+  return std::format(
+      R"({{"@type": "editChatFolder", "chat_folder_id": {}, "folder": {}}})",
+      chat_folder_id, build_chat_folder_object_json(opts));
+}
+
+std::string build_delete_chat_folder_payload(int32_t chat_folder_id) {
+  return std::format(R"({{"@type": "deleteChatFolder", "chat_folder_id": {}}})",
+                     chat_folder_id);
+}
+
 std::string build_create_chat_folder_invite_link_payload(
     int32_t chat_folder_id, std::string_view name,
     const std::vector<int64_t> &chat_ids) {
@@ -416,6 +518,154 @@ std::string build_get_chat_folder_invite_links_payload(int32_t chat_folder_id) {
   return std::format(
       R"({{"@type": "getChatFolderInviteLinks", "chat_folder_id": {}}})",
       chat_folder_id);
+}
+
+std::string
+build_delete_chat_folder_invite_link_payload(int32_t chat_folder_id,
+                                             std::string_view invite_link) {
+  return std::format(
+      R"({{"@type": "deleteChatFolderInviteLink", "chat_folder_id": {}, "invite_link": "{}"}})",
+      chat_folder_id, escape_json_string(invite_link));
+}
+
+std::string
+build_set_emoji_status_payload(const EmojiStatusPayloadOptions &opts) {
+  const int64_t expiration_ts =
+      opts.duration_seconds > 0 ? opts.current_time + opts.duration_seconds : 0;
+  const std::string status_json = std::format(
+      R"({{"@type": "emojiStatus", "type": {{"@type": "emojiStatusTypeCustomEmoji", "custom_emoji_id": "{}"}}, "expiration_date": {}}})",
+      escape_json_string(opts.custom_emoji_id), expiration_ts);
+  if (opts.chat_id != 0) {
+    return std::format(
+        R"({{"@type": "setChatEmojiStatus", "chat_id": {}, "emoji_status": {}}})",
+        opts.chat_id, status_json);
+  }
+  return std::format(R"({{"@type": "setUserEmojiStatus", "emoji_status": {}}})",
+                     status_json);
+}
+
+std::string build_clear_emoji_status_payload(int64_t chat_id) {
+  if (chat_id != 0) {
+    return std::format(
+        R"({{"@type": "setChatEmojiStatus", "chat_id": {}, "emoji_status": null}})",
+        chat_id);
+  }
+  return R"({"@type": "setUserEmojiStatus", "emoji_status": null})";
+}
+
+std::string build_story_areas_json(std::string_view link_url,
+                                   std::string_view reaction_emoji) {
+  if (link_url.empty() && reaction_emoji.empty()) {
+    return "null";
+  }
+  std::vector<std::string> areas;
+  if (!link_url.empty()) {
+    areas.push_back(std::format(
+        R"({{"@type": "inputStoryArea", "position": {{"@type": "storyAreaPosition", )"
+        R"("x_percentage": 50.0, "y_percentage": 75.0, "width_percentage": 70.0, )"
+        R"("height_percentage": 8.0, "rotation_angle": 0.0, "corner_radius_percentage": 2.0}}, )"
+        R"("type": {{"@type": "inputStoryAreaTypeLink", "url": "{}"}}}})",
+        escape_json_string(link_url)));
+  }
+  if (!reaction_emoji.empty()) {
+    const double y_pos = link_url.empty() ? 75.0 : 85.0;
+    areas.push_back(std::format(
+        R"({{"@type": "inputStoryArea", "position": {{"@type": "storyAreaPosition", )"
+        R"("x_percentage": 50.0, "y_percentage": {}, "width_percentage": 25.0, )"
+        R"("height_percentage": 8.0, "rotation_angle": 0.0, "corner_radius_percentage": 2.0}}, )"
+        R"("type": {{"@type": "inputStoryAreaTypeSuggestedReaction", )"
+        R"("reaction_type": {{"@type": "reactionTypeEmoji", "emoji": "{}"}}, )"
+        R"("is_dark": false, "is_flipped": false}}}})",
+        y_pos, escape_json_string(reaction_emoji)));
+  }
+  std::string joined;
+  for (size_t i = 0; i < areas.size(); ++i) {
+    if (i > 0) {
+      joined += ',';
+    }
+    joined += areas[i];
+  }
+  return std::format(R"({{"@type": "inputStoryAreas", "areas": [{}]}})",
+                     joined);
+}
+
+std::string build_post_story_payload(const StoryPostPayloadOptions &opts) {
+  const std::string_view privacy_type =
+      story_privacy_to_tdlib_type(opts.privacy);
+  const std::string content_json =
+      build_story_content_json(opts.photo_path, opts.video_path);
+  const std::string caption_part =
+      opts.formatted_caption_json.empty()
+          ? R"({"@type": "formattedText", "text": "", "entities": []})"
+          : std::string(opts.formatted_caption_json);
+  const std::string areas_part =
+      build_story_areas_json(opts.link_url, opts.reaction_emoji);
+
+  return std::format(
+      R"({{"@type": "postStory", "chat_id": {}, "content": {}, "areas": {}, "caption": {}, )"
+      R"("privacy_settings": {{"@type": "{}"}}, "album_ids": [], "active_period": {}, )"
+      R"("from_story_full_id": null, "is_posted_to_chat_page": {}, "protect_content": {}}})",
+      opts.chat_id, content_json, areas_part, caption_part, privacy_type,
+      opts.active_period, opts.is_pinned ? "true" : "false",
+      opts.protect_content ? "true" : "false");
+}
+
+std::string build_edit_story_payload(int64_t chat_id, int32_t story_id,
+                                     const StoryEditPayloadOptions &opts) {
+  const std::string content_json =
+      build_story_content_json(opts.photo_path, opts.video_path);
+  std::string caption_json = "null";
+  if (opts.has_caption) {
+    caption_json =
+        opts.formatted_caption_json.empty()
+            ? R"({"@type": "formattedText", "text": "", "entities": []})"
+            : std::string(opts.formatted_caption_json);
+  }
+  const std::string areas_json =
+      opts.has_areas
+          ? build_story_areas_json(opts.link_url, opts.reaction_emoji)
+          : "null";
+
+  return std::format(
+      R"({{"@type": "editStory", "story_poster_chat_id": {}, "story_id": {}, "content": {}, "areas": {}, "caption": {}}})",
+      chat_id, story_id, content_json, areas_json, caption_json);
+}
+
+std::string build_get_chat_active_stories_payload(int64_t chat_id) {
+  return std::format(R"({{"@type": "getChatActiveStories", "chat_id": {}}})",
+                     chat_id);
+}
+
+std::string build_delete_story_payload(int64_t chat_id, int32_t story_id) {
+  return std::format(
+      R"({{"@type": "deleteStory", "story_poster_chat_id": {}, "story_id": {}}})",
+      chat_id, story_id);
+}
+
+std::string build_pin_story_payload(int64_t chat_id, int32_t story_id,
+                                    bool is_pinned) {
+  return std::format(
+      R"({{"@type": "toggleStoryIsPostedToChatPage", "story_poster_chat_id": {}, "story_id": {}, "is_posted_to_chat_page": {}}})",
+      chat_id, story_id, is_pinned ? "true" : "false");
+}
+
+std::string build_set_story_reaction_payload(int64_t chat_id, int32_t story_id,
+                                             std::string_view emoji) {
+  const std::string reaction_type_json =
+      emoji.empty()
+          ? "null"
+          : std::format(R"({{"@type": "reactionTypeEmoji", "emoji": "{}"}})",
+                        escape_json_string(emoji));
+  return std::format(
+      R"({{"@type": "setStoryReaction", "story_poster_chat_id": {}, "story_id": {}, "reaction_type": {}, "update_recent_reactions": true}})",
+      chat_id, story_id, reaction_type_json);
+}
+
+std::string build_set_story_privacy_payload(int32_t story_id,
+                                            std::string_view privacy) {
+  return std::format(
+      R"({{"@type": "setStoryPrivacySettings", "story_id": {}, "privacy_settings": {{"@type": "{}"}}}})",
+      story_id, story_privacy_to_tdlib_type(privacy));
 }
 
 std::string build_get_file_payload(int32_t file_id) {

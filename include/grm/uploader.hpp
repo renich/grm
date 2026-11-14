@@ -1,3 +1,9 @@
+/// @file uploader.hpp
+/// @brief TDLib 1.8.70 media upload types and `sendMessage` payload builders.
+///
+/// Targets TDLib 1.8.70 schema contracts: forum threads use `"topic_id"`
+/// (`{"@type": "messageTopicForum", "forum_topic_id": <id>}`) and `"options"`
+/// (`messageSendOptions`), never the deprecated `"message_thread_id"` field.
 #pragma once
 
 #include <cstdint>
@@ -60,17 +66,21 @@ public:
   build_input_message_content(const std::filesystem::path &file_path,
                               const MediaUploadOptions &opts);
 
+  /// Builds a TDLib 1.8.70 `sendMessage` document payload using `"topic_id"`
+  /// and `"options"`.
   [[nodiscard]] static std::expected<std::string, std::string>
   build_send_document_payload(int64_t chat_id,
                               const std::filesystem::path &file_path,
                               const std::string &caption = "",
-                              int64_t message_thread_id = 0);
+                              int64_t topic_id = 0);
 
+  /// Builds a TDLib 1.8.70 `sendMessage` auto-detected media payload using
+  /// `"topic_id"` and `"options"`.
   [[nodiscard]] static std::expected<std::string, std::string>
   build_send_media_payload(int64_t chat_id,
                            const std::filesystem::path &file_path,
                            const std::string &caption = "",
-                           int64_t message_thread_id = 0);
+                           int64_t topic_id = 0);
 
   [[nodiscard]] static std::expected<std::string, std::string>
   build_send_media_payload(int64_t chat_id,

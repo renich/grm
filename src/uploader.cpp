@@ -1,9 +1,8 @@
 #include "grm/uploader.hpp"
 
 #include "grm/json_utils.hpp"
+#include "grm/string_utils.hpp"
 
-#include <algorithm>
-#include <cctype>
 #include <format>
 #include <sstream>
 #include <system_error>
@@ -11,14 +10,6 @@
 namespace grm {
 
 namespace {
-
-[[nodiscard]] std::string to_lower_ascii(std::string_view input) {
-  std::string out(input);
-  std::ranges::transform(out, out.begin(), [](unsigned char ch) {
-    return static_cast<char>(std::tolower(ch));
-  });
-  return out;
-}
 
 [[nodiscard]] std::expected<std::string, std::string>
 validate_regular_file_escaped(const std::filesystem::path &file_path) {
@@ -94,7 +85,8 @@ MediaType Uploader::detect_media_type(const std::filesystem::path &file_path,
   if (requested != MediaType::Auto) {
     return requested;
   }
-  const std::string ext = to_lower_ascii(file_path.extension().string());
+  const std::string ext =
+      grm::str::to_lower_ascii(file_path.extension().string());
   if (ext == ".jpg" || ext == ".jpeg" || ext == ".png" || ext == ".bmp" ||
       ext == ".webp") {
     return MediaType::Photo;
@@ -200,48 +192,22 @@ Uploader::build_input_message_content(const std::filesystem::path &file_path,
 
 std::expected<std::string, std::string> Uploader::build_send_document_payload(
     int64_t chat_id, const std::filesystem::path &file_path,
-    const std::string &caption, int64_t message_thread_id) {
+    const std::string &caption, int64_t topic_id) {
   MediaUploadOptions opts;
   opts.media_type = MediaType::Document;
   opts.caption = caption;
-  auto content_res = build_input_message_content(file_path, opts);
-  if (!content_res) {
-    return std::unexpected(content_res.error());
-  }
-
-  std::string thread_part;
-  if (message_thread_id > 0) {
-    thread_part = std::format(
-        R"(, "topic_id": {{"@type": "messageTopicForum", "forum_topic_id": {}}}, "message_thread_id": {})",
-        message_thread_id, message_thread_id);
-  }
-
-  return std::format(
-      R"({{"@type": "sendMessage", "chat_id": {}{}, "input_message_content": {}}})",
-      chat_id, thread_part, *content_res);
+  opts.topic_id = topic_id;
+  return build_send_media_payload(chat_id, file_path, opts);
 }
 
 std::expected<std::string, std::string> Uploader::build_send_media_payload(
     int64_t chat_id, const std::filesystem::path &file_path,
-    const std::string &caption, int64_t message_thread_id) {
+    const std::string &caption, int64_t topic_id) {
   MediaUploadOptions opts;
   opts.media_type = MediaType::Photo;
   opts.caption = caption;
-  auto content_res = build_input_message_content(file_path, opts);
-  if (!content_res) {
-    return std::unexpected(content_res.error());
-  }
-
-  std::string thread_part;
-  if (message_thread_id > 0) {
-    thread_part = std::format(
-        R"(, "topic_id": {{"@type": "messageTopicForum", "forum_topic_id": {}}}, "message_thread_id": {})",
-        message_thread_id, message_thread_id);
-  }
-
-  return std::format(
-      R"({{"@type": "sendMessage", "chat_id": {}{}, "input_message_content": {}}})",
-      chat_id, thread_part, *content_res);
+  opts.topic_id = topic_id;
+  return build_send_media_payload(chat_id, file_path, opts);
 }
 
 std::expected<std::string, std::string>
