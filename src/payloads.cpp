@@ -672,4 +672,463 @@ std::string build_get_file_payload(int32_t file_id) {
   return std::format(R"({{"@type": "getFile", "file_id": {}}})", file_id);
 }
 
+namespace {
+
+[[nodiscard]] constexpr const char *bool_json(bool value) noexcept {
+  return value ? "true" : "false";
+}
+
+[[nodiscard]] std::string
+build_supergroup_members_filter_json(const SupergroupMembersOptions &opts) {
+  const std::string q = escape_json_string(opts.query);
+  switch (opts.filter) {
+  case SupergroupMemberFilterKind::Recent:
+    return R"({"@type": "supergroupMembersFilterRecent"})";
+  case SupergroupMemberFilterKind::Contacts:
+    return std::format(
+        R"({{"@type": "supergroupMembersFilterContacts", "query": "{}"}})", q);
+  case SupergroupMemberFilterKind::Administrators:
+    return R"({"@type": "supergroupMembersFilterAdministrators"})";
+  case SupergroupMemberFilterKind::Search:
+    return std::format(
+        R"({{"@type": "supergroupMembersFilterSearch", "query": "{}"}})", q);
+  case SupergroupMemberFilterKind::Restricted:
+    return std::format(
+        R"({{"@type": "supergroupMembersFilterRestricted", "query": "{}"}})",
+        q);
+  case SupergroupMemberFilterKind::Banned:
+    return std::format(
+        R"({{"@type": "supergroupMembersFilterBanned", "query": "{}"}})", q);
+  case SupergroupMemberFilterKind::Mention: {
+    const std::string topic =
+        (opts.topic_id > 0)
+            ? std::format(
+                  R"({{"@type": "messageTopicForum", "forum_topic_id": {}}})",
+                  opts.topic_id)
+            : "null";
+    return std::format(
+        R"({{"@type": "supergroupMembersFilterMention", "query": "{}", "topic_id": {}}})",
+        q, topic);
+  }
+  case SupergroupMemberFilterKind::Bots:
+    return R"({"@type": "supergroupMembersFilterBots"})";
+  }
+  return R"({"@type": "supergroupMembersFilterRecent"})";
+}
+
+[[nodiscard]] std::string
+build_chat_members_filter_json(const SearchChatMembersOptions &opts) {
+  switch (opts.filter) {
+  case ChatMemberFilterKind::All:
+    return "null";
+  case ChatMemberFilterKind::Contacts:
+    return R"({"@type": "chatMembersFilterContacts"})";
+  case ChatMemberFilterKind::Administrators:
+    return R"({"@type": "chatMembersFilterAdministrators"})";
+  case ChatMemberFilterKind::Members:
+    return R"({"@type": "chatMembersFilterMembers"})";
+  case ChatMemberFilterKind::Restricted:
+    return R"({"@type": "chatMembersFilterRestricted"})";
+  case ChatMemberFilterKind::Banned:
+    return R"({"@type": "chatMembersFilterBanned"})";
+  case ChatMemberFilterKind::Bots:
+    return R"({"@type": "chatMembersFilterBots"})";
+  case ChatMemberFilterKind::Mention: {
+    const std::string topic =
+        (opts.topic_id > 0)
+            ? std::format(
+                  R"({{"@type": "messageTopicForum", "forum_topic_id": {}}})",
+                  opts.topic_id)
+            : "null";
+    return std::format(
+        R"({{"@type": "chatMembersFilterMention", "topic_id": {}}})", topic);
+  }
+  }
+  return "null";
+}
+
+[[nodiscard]] std::string
+build_chat_administrator_rights_json(const ChatAdminRights &rights) {
+  return std::format(
+      R"({{"@type": "chatAdministratorRights", "can_manage_chat": {}, "can_change_info": {}, )"
+      R"("can_post_messages": {}, "can_edit_messages": {}, "can_delete_messages": {}, )"
+      R"("can_invite_users": {}, "can_restrict_members": {}, "can_pin_messages": {}, )"
+      R"("can_manage_topics": {}, "can_promote_members": {}, "can_manage_video_chats": {}, )"
+      R"("can_post_stories": {}, "can_edit_stories": {}, "can_delete_stories": {}, )"
+      R"("can_manage_direct_messages": {}, "can_manage_tags": {}, )"
+      R"("can_send_welcome_messages": {}, "is_anonymous": {}}})",
+      bool_json(rights.can_manage_chat), bool_json(rights.can_change_info),
+      bool_json(rights.can_post_messages), bool_json(rights.can_edit_messages),
+      bool_json(rights.can_delete_messages), bool_json(rights.can_invite_users),
+      bool_json(rights.can_restrict_members),
+      bool_json(rights.can_pin_messages), bool_json(rights.can_manage_topics),
+      bool_json(rights.can_promote_members),
+      bool_json(rights.can_manage_video_chats),
+      bool_json(rights.can_post_stories), bool_json(rights.can_edit_stories),
+      bool_json(rights.can_delete_stories),
+      bool_json(rights.can_manage_direct_messages),
+      bool_json(rights.can_manage_tags),
+      bool_json(rights.can_send_welcome_messages),
+      bool_json(rights.is_anonymous));
+}
+
+[[nodiscard]] std::string
+build_chat_permissions_json(const ChatPermissionsOptions &perms) {
+  return std::format(
+      R"({{"@type": "chatPermissions", "can_send_basic_messages": {}, "can_send_audios": {}, )"
+      R"("can_send_documents": {}, "can_send_photos": {}, "can_send_videos": {}, )"
+      R"("can_send_video_notes": {}, "can_send_voice_notes": {}, "can_send_polls": {}, )"
+      R"("can_send_other_messages": {}, "can_add_link_previews": {}, )"
+      R"("can_react_to_messages": {}, "can_edit_tag": {}, "can_change_info": {}, )"
+      R"("can_invite_users": {}, "can_pin_messages": {}, "can_create_topics": {}}})",
+      bool_json(perms.can_send_basic_messages),
+      bool_json(perms.can_send_audios), bool_json(perms.can_send_documents),
+      bool_json(perms.can_send_photos), bool_json(perms.can_send_videos),
+      bool_json(perms.can_send_video_notes),
+      bool_json(perms.can_send_voice_notes), bool_json(perms.can_send_polls),
+      bool_json(perms.can_send_other_messages),
+      bool_json(perms.can_add_link_previews),
+      bool_json(perms.can_react_to_messages), bool_json(perms.can_edit_tag),
+      bool_json(perms.can_change_info), bool_json(perms.can_invite_users),
+      bool_json(perms.can_pin_messages), bool_json(perms.can_create_topics));
+}
+
+[[nodiscard]] std::string
+build_event_log_filters_json(const ChatEventLogFiltersOptions &f) {
+  return std::format(
+      R"({{"@type": "chatEventLogFilters", "message_edits": {}, "message_deletions": {}, )"
+      R"("message_pins": {}, "member_joins": {}, "member_leaves": {}, )"
+      R"("member_invites": {}, "member_promotions": {}, "member_restrictions": {}, )"
+      R"("member_tag_changes": {}, "info_changes": {}, "setting_changes": {}, )"
+      R"("invite_link_changes": {}, "video_chat_changes": {}, "forum_changes": {}, )"
+      R"("subscription_extensions": {}}})",
+      bool_json(f.message_edits), bool_json(f.message_deletions),
+      bool_json(f.message_pins), bool_json(f.member_joins),
+      bool_json(f.member_leaves), bool_json(f.member_invites),
+      bool_json(f.member_promotions), bool_json(f.member_restrictions),
+      bool_json(f.member_tag_changes), bool_json(f.info_changes),
+      bool_json(f.setting_changes), bool_json(f.invite_link_changes),
+      bool_json(f.video_chat_changes), bool_json(f.forum_changes),
+      bool_json(f.subscription_extensions));
+}
+
+[[nodiscard]] std::string
+build_imported_contact_json(const ImportedContactOptions &c) {
+  const std::string note_json =
+      c.note.empty()
+          ? "null"
+          : std::format(
+                R"({{"@type": "formattedText", "text": "{}", "entities": []}})",
+                escape_json_string(c.note));
+  return std::format(
+      R"({{"@type": "importedContact", "phone_number": "{}", "first_name": "{}", "last_name": "{}", "note": {}}})",
+      escape_json_string(c.phone_number), escape_json_string(c.first_name),
+      escape_json_string(c.last_name), note_json);
+}
+
+[[nodiscard]] constexpr const char *
+block_list_json(bool stories_only) noexcept {
+  return stories_only ? R"({"@type": "blockListStories"})"
+                      : R"({"@type": "blockListMain"})";
+}
+
+} // namespace
+
+std::string build_message_sender_json(int64_t sender_id) {
+  if (sender_id < 0) {
+    return std::format(R"({{"@type": "messageSenderChat", "chat_id": {}}})",
+                       sender_id);
+  }
+  return std::format(R"({{"@type": "messageSenderUser", "user_id": {}}})",
+                     sender_id);
+}
+
+std::string
+build_get_supergroup_members_payload(const SupergroupMembersOptions &opts) {
+  return std::format(
+      R"({{"@type": "getSupergroupMembers", "supergroup_id": {}, "filter": {}, "offset": {}, "limit": {}}})",
+      opts.supergroup_id, build_supergroup_members_filter_json(opts),
+      opts.offset, opts.limit);
+}
+
+std::string
+build_search_chat_members_payload(const SearchChatMembersOptions &opts) {
+  return std::format(
+      R"({{"@type": "searchChatMembers", "chat_id": {}, "query": "{}", "limit": {}, "filter": {}}})",
+      opts.chat_id, escape_json_string(opts.query), opts.limit,
+      build_chat_members_filter_json(opts));
+}
+
+std::string build_get_chat_member_payload(int64_t chat_id, int64_t member_id) {
+  return std::format(
+      R"({{"@type": "getChatMember", "chat_id": {}, "member_id": {}}})",
+      chat_id, build_message_sender_json(member_id));
+}
+
+std::string build_add_chat_member_payload(int64_t chat_id, int64_t user_id,
+                                          int32_t forward_limit) {
+  return std::format(
+      R"({{"@type": "addChatMember", "chat_id": {}, "user_id": {}, "forward_limit": {}}})",
+      chat_id, user_id, forward_limit);
+}
+
+std::string
+build_add_chat_members_payload(int64_t chat_id,
+                               const std::vector<int64_t> &user_ids) {
+  return std::format(
+      R"({{"@type": "addChatMembers", "chat_id": {}, "user_ids": {}}})",
+      chat_id, format_int64_array(user_ids));
+}
+
+std::string build_ban_chat_member_payload(int64_t chat_id, int64_t member_id,
+                                          int32_t banned_until_date,
+                                          bool revoke_messages) {
+  return std::format(
+      R"({{"@type": "banChatMember", "chat_id": {}, "member_id": {}, "banned_until_date": {}, "revoke_messages": {}}})",
+      chat_id, build_message_sender_json(member_id), banned_until_date,
+      bool_json(revoke_messages));
+}
+
+std::string build_promote_chat_member_payload(int64_t chat_id,
+                                              int64_t member_id,
+                                              const ChatAdminRights &rights,
+                                              bool can_be_edited) {
+  return std::format(
+      R"({{"@type": "setChatMemberStatus", "chat_id": {}, "member_id": {}, )"
+      R"("status": {{"@type": "chatMemberStatusAdministrator", "can_be_edited": {}, "rights": {}}}}})",
+      chat_id, build_message_sender_json(member_id), bool_json(can_be_edited),
+      build_chat_administrator_rights_json(rights));
+}
+
+std::string
+build_restrict_chat_member_payload(int64_t chat_id, int64_t member_id,
+                                   const ChatPermissionsOptions &permissions,
+                                   int32_t restricted_until_date,
+                                   bool is_member) {
+  return std::format(
+      R"({{"@type": "setChatMemberStatus", "chat_id": {}, "member_id": {}, )"
+      R"("status": {{"@type": "chatMemberStatusRestricted", "is_member": {}, "restricted_until_date": {}, "permissions": {}}}}})",
+      chat_id, build_message_sender_json(member_id), bool_json(is_member),
+      restricted_until_date, build_chat_permissions_json(permissions));
+}
+
+std::string build_unban_chat_member_payload(int64_t chat_id,
+                                            int64_t member_id) {
+  return std::format(
+      R"({{"@type": "setChatMemberStatus", "chat_id": {}, "member_id": {}, "status": {{"@type": "chatMemberStatusLeft"}}}})",
+      chat_id, build_message_sender_json(member_id));
+}
+
+std::string build_set_chat_member_regular_payload(int64_t chat_id,
+                                                  int64_t member_id,
+                                                  int32_t member_until_date) {
+  return std::format(
+      R"({{"@type": "setChatMemberStatus", "chat_id": {}, "member_id": {}, "status": {{"@type": "chatMemberStatusMember", "member_until_date": {}}}}})",
+      chat_id, build_message_sender_json(member_id), member_until_date);
+}
+
+std::string build_set_chat_member_tag_payload(int64_t chat_id, int64_t user_id,
+                                              std::string_view tag) {
+  return std::format(
+      R"({{"@type": "setChatMemberTag", "chat_id": {}, "user_id": {}, "tag": "{}"}})",
+      chat_id, user_id, escape_json_string(tag));
+}
+
+std::string build_transfer_chat_ownership_payload(int64_t chat_id,
+                                                  int64_t user_id,
+                                                  std::string_view password) {
+  return std::format(
+      R"({{"@type": "transferChatOwnership", "chat_id": {}, "user_id": {}, "password": "{}"}})",
+      chat_id, user_id, escape_json_string(password));
+}
+
+std::string build_get_chat_event_log_payload(const ChatEventLogOptions &opts) {
+  const std::string filters_json =
+      opts.has_filters ? build_event_log_filters_json(opts.filters) : "null";
+  return std::format(
+      R"({{"@type": "getChatEventLog", "chat_id": {}, "query": "{}", "from_event_id": "{}", "limit": {}, "filters": {}, "user_ids": {}}})",
+      opts.chat_id, escape_json_string(opts.query), opts.from_event_id,
+      opts.limit, filters_json, format_int64_array(opts.user_ids));
+}
+
+std::string
+build_get_chat_invite_links_payload(const ChatInviteLinksOptions &opts) {
+  return std::format(
+      R"({{"@type": "getChatInviteLinks", "chat_id": {}, "creator_user_id": {}, "is_revoked": {}, )"
+      R"("offset_date": {}, "offset_invite_link": "{}", "limit": {}}})",
+      opts.chat_id, opts.creator_user_id, bool_json(opts.is_revoked),
+      opts.offset_date, escape_json_string(opts.offset_invite_link),
+      opts.limit);
+}
+
+std::string
+build_create_chat_invite_link_payload(const ChatInviteLinkCreateOptions &opts) {
+  return std::format(
+      R"({{"@type": "createChatInviteLink", "chat_id": {}, "name": "{}", "expiration_date": {}, "member_limit": {}, "creates_join_request": {}}})",
+      opts.chat_id, escape_json_string(opts.name), opts.expiration_date,
+      opts.member_limit, bool_json(opts.creates_join_request));
+}
+
+std::string
+build_edit_chat_invite_link_payload(const ChatInviteLinkEditOptions &opts) {
+  return std::format(
+      R"({{"@type": "editChatInviteLink", "chat_id": {}, "invite_link": "{}", "name": "{}", "expiration_date": {}, "member_limit": {}, "creates_join_request": {}}})",
+      opts.chat_id, escape_json_string(opts.invite_link),
+      escape_json_string(opts.name), opts.expiration_date, opts.member_limit,
+      bool_json(opts.creates_join_request));
+}
+
+std::string
+build_revoke_chat_invite_link_payload(int64_t chat_id,
+                                      std::string_view invite_link) {
+  return std::format(
+      R"({{"@type": "revokeChatInviteLink", "chat_id": {}, "invite_link": "{}"}})",
+      chat_id, escape_json_string(invite_link));
+}
+
+std::string build_check_chat_invite_link_payload(std::string_view invite_link) {
+  return std::format(
+      R"({{"@type": "checkChatInviteLink", "invite_link": "{}"}})",
+      escape_json_string(invite_link));
+}
+
+std::string
+build_join_chat_by_invite_link_payload(std::string_view invite_link) {
+  return std::format(
+      R"({{"@type": "joinChatByInviteLink", "invite_link": "{}"}})",
+      escape_json_string(invite_link));
+}
+
+std::string
+build_get_chat_join_requests_payload(const ChatJoinRequestsOptions &opts) {
+  return std::format(
+      R"({{"@type": "getChatJoinRequests", "chat_id": {}, "invite_link": "{}", "query": "{}", "offset_request": null, "limit": {}}})",
+      opts.chat_id, escape_json_string(opts.invite_link),
+      escape_json_string(opts.query), opts.limit);
+}
+
+std::string build_process_chat_join_request_payload(int64_t chat_id,
+                                                    int64_t user_id,
+                                                    bool approve) {
+  return std::format(
+      R"({{"@type": "processChatJoinRequest", "chat_id": {}, "user_id": {}, "approve": {}}})",
+      chat_id, user_id, bool_json(approve));
+}
+
+std::string build_process_chat_join_requests_payload(
+    int64_t chat_id, std::string_view invite_link, bool approve) {
+  return std::format(
+      R"({{"@type": "processChatJoinRequests", "chat_id": {}, "invite_link": "{}", "approve": {}}})",
+      chat_id, escape_json_string(invite_link), bool_json(approve));
+}
+
+std::string_view build_get_contacts_payload() {
+  return R"({"@type": "getContacts"})";
+}
+
+std::string build_add_contact_payload(int64_t user_id,
+                                      const ImportedContactOptions &contact,
+                                      bool share_phone_number) {
+  return std::format(
+      R"({{"@type": "addContact", "user_id": {}, "contact": {}, "share_phone_number": {}}})",
+      user_id, build_imported_contact_json(contact),
+      bool_json(share_phone_number));
+}
+
+std::string
+build_remove_contacts_payload(const std::vector<int64_t> &user_ids) {
+  return std::format(R"({{"@type": "removeContacts", "user_ids": {}}})",
+                     format_int64_array(user_ids));
+}
+
+std::string build_import_contacts_payload(
+    const std::vector<ImportedContactOptions> &contacts) {
+  std::ostringstream out;
+  out << R"({"@type": "importContacts", "contacts": [)";
+  for (size_t i = 0; i < contacts.size(); ++i) {
+    if (i > 0) {
+      out << ", ";
+    }
+    out << build_imported_contact_json(contacts[i]);
+  }
+  out << "]}";
+  return out.str();
+}
+
+std::string build_get_user_payload(int64_t user_id) {
+  return std::format(R"({{"@type": "getUser", "user_id": {}}})", user_id);
+}
+
+std::string build_get_user_full_info_payload(int64_t user_id) {
+  return std::format(R"({{"@type": "getUserFullInfo", "user_id": {}}})",
+                     user_id);
+}
+
+std::string build_get_user_profile_photos_payload(int64_t user_id,
+                                                  int32_t offset,
+                                                  int32_t limit) {
+  return std::format(
+      R"({{"@type": "getUserProfilePhotos", "user_id": {}, "offset": {}, "limit": {}}})",
+      user_id, offset, limit);
+}
+
+std::string build_set_message_sender_block_list_payload(int64_t sender_id,
+                                                        bool blocked,
+                                                        bool stories_only) {
+  const std::string list_part =
+      blocked ? block_list_json(stories_only) : "null";
+  return std::format(
+      R"({{"@type": "setMessageSenderBlockList", "sender_id": {}, "block_list": {}}})",
+      build_message_sender_json(sender_id), list_part);
+}
+
+std::string build_get_blocked_message_senders_payload(bool stories_only,
+                                                      int32_t offset,
+                                                      int32_t limit) {
+  return std::format(
+      R"({{"@type": "getBlockedMessageSenders", "block_list": {}, "offset": {}, "limit": {}}})",
+      block_list_json(stories_only), offset, limit);
+}
+
+std::string
+build_get_saved_messages_tags_payload(int64_t saved_messages_topic_id) {
+  return std::format(
+      R"({{"@type": "getSavedMessagesTags", "saved_messages_topic_id": {}}})",
+      saved_messages_topic_id);
+}
+
+std::string build_set_saved_messages_tag_label_payload(std::string_view emoji,
+                                                       int64_t custom_emoji_id,
+                                                       std::string_view label) {
+  return std::format(
+      R"({{"@type": "setSavedMessagesTagLabel", "tag": {}, "label": "{}"}})",
+      build_reaction_type_json(emoji, custom_emoji_id),
+      escape_json_string(label));
+}
+
+std::string
+build_search_saved_messages_payload(const SavedMessagesSearchOptions &opts) {
+  const std::string tag_json =
+      (!opts.tag_emoji.empty() || opts.tag_custom_emoji_id > 0)
+          ? build_reaction_type_json(opts.tag_emoji, opts.tag_custom_emoji_id)
+          : "null";
+  return std::format(
+      R"({{"@type": "searchSavedMessages", "saved_messages_topic_id": {}, "tag": {}, "query": "{}", "from_message_id": {}, "offset": {}, "limit": {}}})",
+      opts.saved_messages_topic_id, tag_json, escape_json_string(opts.query),
+      opts.from_message_id, opts.offset, opts.limit);
+}
+
+std::string_view build_get_active_sessions_payload() {
+  return R"({"@type": "getActiveSessions"})";
+}
+
+std::string build_terminate_session_payload(int64_t session_id) {
+  return std::format(R"({{"@type": "terminateSession", "session_id": "{}"}})",
+                     session_id);
+}
+
+std::string_view build_terminate_all_other_sessions_payload() {
+  return R"({"@type": "terminateAllOtherSessions"})";
+}
+
 } // namespace grm::payloads

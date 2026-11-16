@@ -162,6 +162,10 @@ add_library(grm_core STATIC
     src/cmd_daemon.cpp
     src/cmd_watch.cpp
     src/daemon.cpp
+    src/cmd_member.cpp
+    src/cmd_invite.cpp
+    src/cmd_user.cpp
+    src/cmd_session.cpp
     src/cmd_completion.cpp
     src/command_registry.cpp
     src/command_specs.cpp
@@ -206,6 +210,7 @@ if(BUILD_TESTING)
         test_status
         test_uploader
         test_daemon_watch
+        test_admin_suites
     )
 
     foreach(test_name IN LISTS GRM_TESTS)

@@ -230,4 +230,256 @@ std::string build_set_story_privacy_payload(int32_t story_id,
 
 std::string build_get_file_payload(int32_t file_id);
 
+// Member & moderation payloads (TDLib 1.8.70)
+enum class SupergroupMemberFilterKind : std::uint8_t {
+  Recent,
+  Contacts,
+  Administrators,
+  Search,
+  Restricted,
+  Banned,
+  Mention,
+  Bots,
+};
+
+struct SupergroupMembersOptions {
+  int64_t supergroup_id{0};
+  SupergroupMemberFilterKind filter{SupergroupMemberFilterKind::Recent};
+  std::string_view query;
+  int64_t topic_id{0};
+  int32_t offset{0};
+  int32_t limit{50};
+};
+
+enum class ChatMemberFilterKind : std::uint8_t {
+  All,
+  Contacts,
+  Administrators,
+  Members,
+  Restricted,
+  Banned,
+  Bots,
+  Mention,
+};
+
+struct SearchChatMembersOptions {
+  int64_t chat_id{0};
+  std::string_view query;
+  int32_t limit{50};
+  ChatMemberFilterKind filter{ChatMemberFilterKind::All};
+  int64_t topic_id{0};
+};
+
+struct ChatAdminRights {
+  bool can_manage_chat{false};
+  bool can_change_info{false};
+  bool can_post_messages{false};
+  bool can_edit_messages{false};
+  bool can_delete_messages{false};
+  bool can_invite_users{false};
+  bool can_restrict_members{false};
+  bool can_pin_messages{false};
+  bool can_manage_topics{false};
+  bool can_promote_members{false};
+  bool can_manage_video_chats{false};
+  bool can_post_stories{false};
+  bool can_edit_stories{false};
+  bool can_delete_stories{false};
+  bool can_manage_direct_messages{false};
+  bool can_manage_tags{false};
+  bool can_send_welcome_messages{false};
+  bool is_anonymous{false};
+};
+
+struct ChatPermissionsOptions {
+  bool can_send_basic_messages{false};
+  bool can_send_audios{false};
+  bool can_send_documents{false};
+  bool can_send_photos{false};
+  bool can_send_videos{false};
+  bool can_send_video_notes{false};
+  bool can_send_voice_notes{false};
+  bool can_send_polls{false};
+  bool can_send_other_messages{false};
+  bool can_add_link_previews{false};
+  bool can_react_to_messages{false};
+  bool can_edit_tag{false};
+  bool can_change_info{false};
+  bool can_invite_users{false};
+  bool can_pin_messages{false};
+  bool can_create_topics{false};
+};
+
+struct ChatEventLogFiltersOptions {
+  bool message_edits{false};
+  bool message_deletions{false};
+  bool message_pins{false};
+  bool member_joins{false};
+  bool member_leaves{false};
+  bool member_invites{false};
+  bool member_promotions{false};
+  bool member_restrictions{false};
+  bool member_tag_changes{false};
+  bool info_changes{false};
+  bool setting_changes{false};
+  bool invite_link_changes{false};
+  bool video_chat_changes{false};
+  bool forum_changes{false};
+  bool subscription_extensions{false};
+};
+
+struct ChatEventLogOptions {
+  int64_t chat_id{0};
+  std::string_view query;
+  int64_t from_event_id{0};
+  int32_t limit{50};
+  bool has_filters{false};
+  ChatEventLogFiltersOptions filters{};
+  std::vector<int64_t> user_ids;
+};
+
+[[nodiscard]] std::string build_message_sender_json(int64_t sender_id);
+[[nodiscard]] std::string
+build_get_supergroup_members_payload(const SupergroupMembersOptions &opts);
+[[nodiscard]] std::string
+build_search_chat_members_payload(const SearchChatMembersOptions &opts);
+[[nodiscard]] std::string build_get_chat_member_payload(int64_t chat_id,
+                                                        int64_t member_id);
+[[nodiscard]] std::string
+build_add_chat_member_payload(int64_t chat_id, int64_t user_id,
+                              int32_t forward_limit = 0);
+[[nodiscard]] std::string
+build_add_chat_members_payload(int64_t chat_id,
+                               const std::vector<int64_t> &user_ids);
+[[nodiscard]] std::string
+build_ban_chat_member_payload(int64_t chat_id, int64_t member_id,
+                              int32_t banned_until_date = 0,
+                              bool revoke_messages = false);
+[[nodiscard]] std::string
+build_promote_chat_member_payload(int64_t chat_id, int64_t member_id,
+                                  const ChatAdminRights &rights,
+                                  bool can_be_edited = true);
+[[nodiscard]] std::string
+build_restrict_chat_member_payload(int64_t chat_id, int64_t member_id,
+                                   const ChatPermissionsOptions &permissions,
+                                   int32_t restricted_until_date = 0,
+                                   bool is_member = true);
+[[nodiscard]] std::string build_unban_chat_member_payload(int64_t chat_id,
+                                                          int64_t member_id);
+[[nodiscard]] std::string
+build_set_chat_member_regular_payload(int64_t chat_id, int64_t member_id,
+                                      int32_t member_until_date = 0);
+[[nodiscard]] std::string
+build_set_chat_member_tag_payload(int64_t chat_id, int64_t user_id,
+                                  std::string_view tag);
+[[nodiscard]] std::string
+build_transfer_chat_ownership_payload(int64_t chat_id, int64_t user_id,
+                                      std::string_view password);
+[[nodiscard]] std::string
+build_get_chat_event_log_payload(const ChatEventLogOptions &opts);
+
+// Invite link & join request payloads (TDLib 1.8.70)
+struct ChatInviteLinksOptions {
+  int64_t chat_id{0};
+  int64_t creator_user_id{0};
+  bool is_revoked{false};
+  int32_t offset_date{0};
+  std::string_view offset_invite_link;
+  int32_t limit{50};
+};
+
+struct ChatInviteLinkCreateOptions {
+  int64_t chat_id{0};
+  std::string_view name;
+  int32_t expiration_date{0};
+  int32_t member_limit{0};
+  bool creates_join_request{false};
+};
+
+struct ChatInviteLinkEditOptions {
+  int64_t chat_id{0};
+  std::string_view invite_link;
+  std::string_view name;
+  int32_t expiration_date{0};
+  int32_t member_limit{0};
+  bool creates_join_request{false};
+};
+
+struct ChatJoinRequestsOptions {
+  int64_t chat_id{0};
+  std::string_view invite_link;
+  std::string_view query;
+  int32_t limit{50};
+};
+
+[[nodiscard]] std::string
+build_get_chat_invite_links_payload(const ChatInviteLinksOptions &opts);
+[[nodiscard]] std::string
+build_create_chat_invite_link_payload(const ChatInviteLinkCreateOptions &opts);
+[[nodiscard]] std::string
+build_edit_chat_invite_link_payload(const ChatInviteLinkEditOptions &opts);
+[[nodiscard]] std::string
+build_revoke_chat_invite_link_payload(int64_t chat_id,
+                                      std::string_view invite_link);
+[[nodiscard]] std::string
+build_check_chat_invite_link_payload(std::string_view invite_link);
+[[nodiscard]] std::string
+build_join_chat_by_invite_link_payload(std::string_view invite_link);
+[[nodiscard]] std::string
+build_get_chat_join_requests_payload(const ChatJoinRequestsOptions &opts);
+[[nodiscard]] std::string
+build_process_chat_join_request_payload(int64_t chat_id, int64_t user_id,
+                                        bool approve);
+[[nodiscard]] std::string build_process_chat_join_requests_payload(
+    int64_t chat_id, std::string_view invite_link, bool approve);
+
+// User, contact, blocklist & Saved Messages payloads (TDLib 1.8.70)
+struct ImportedContactOptions {
+  std::string phone_number;
+  std::string first_name;
+  std::string last_name;
+  std::string note;
+};
+
+struct SavedMessagesSearchOptions {
+  int64_t saved_messages_topic_id{0};
+  std::string_view tag_emoji;
+  int64_t tag_custom_emoji_id{0};
+  std::string_view query;
+  int64_t from_message_id{0};
+  int32_t offset{0};
+  int32_t limit{50};
+};
+
+[[nodiscard]] std::string_view build_get_contacts_payload();
+[[nodiscard]] std::string
+build_add_contact_payload(int64_t user_id,
+                          const ImportedContactOptions &contact,
+                          bool share_phone_number = false);
+[[nodiscard]] std::string
+build_remove_contacts_payload(const std::vector<int64_t> &user_ids);
+[[nodiscard]] std::string build_import_contacts_payload(
+    const std::vector<ImportedContactOptions> &contacts);
+[[nodiscard]] std::string build_get_user_payload(int64_t user_id);
+[[nodiscard]] std::string build_get_user_full_info_payload(int64_t user_id);
+[[nodiscard]] std::string
+build_get_user_profile_photos_payload(int64_t user_id, int32_t offset = 0,
+                                      int32_t limit = 20);
+[[nodiscard]] std::string
+build_set_message_sender_block_list_payload(int64_t sender_id, bool blocked,
+                                            bool stories_only = false);
+[[nodiscard]] std::string build_get_blocked_message_senders_payload(
+    bool stories_only = false, int32_t offset = 0, int32_t limit = 50);
+[[nodiscard]] std::string
+build_get_saved_messages_tags_payload(int64_t saved_messages_topic_id = 0);
+[[nodiscard]] std::string build_set_saved_messages_tag_label_payload(
+    std::string_view emoji, int64_t custom_emoji_id, std::string_view label);
+[[nodiscard]] std::string
+build_search_saved_messages_payload(const SavedMessagesSearchOptions &opts);
+
+// Active session payloads (TDLib 1.8.70)
+[[nodiscard]] std::string_view build_get_active_sessions_payload();
+[[nodiscard]] std::string build_terminate_session_payload(int64_t session_id);
+[[nodiscard]] std::string_view build_terminate_all_other_sessions_payload();
+
 } // namespace grm::payloads
