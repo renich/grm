@@ -1,11 +1,18 @@
+/// @file test_daemon_watch.cpp
+/// @brief Unit tests for DaemonServer/DaemonClient IPC, thread reaping,
+/// thread-local RPC stream routing, symlink/oversized-frame security,
+/// non-blocking `watch --exec`, runtime filtering, and legacy config keys.
 #include "grm/app.hpp"
 #include "grm/cmd_daemon.hpp"
 #include "grm/cmd_watch.hpp"
 #include "grm/config.hpp"
 #include "grm/daemon.hpp"
 #include "grm/json_utils.hpp"
+#include "grm/logger.hpp"
 
+#include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
@@ -61,6 +68,14 @@ make_short_temp_dir(const std::string &tag) {
   std::filesystem::remove_all(dir);
   std::filesystem::create_directories(dir);
   return dir;
+}
+
+[[nodiscard]] sockaddr_un make_sockaddr_un(const std::filesystem::path &path) {
+  sockaddr_un addr{};
+  addr.sun_family = AF_UNIX;
+  const std::string s = path.string();
+  std::ranges::copy(s, &addr.sun_path[0]);
+  return addr;
 }
 
 } // namespace
@@ -156,6 +171,7 @@ void test_daemon_protocol_codecs() {
     req.pretty = true;
     req.dry_run = true;
     req.is_tty = false;
+    req.no_color = true;
 
     auto d = grm::DaemonProtocol::decode_line(
         grm::DaemonProtocol::encode_request(req));
@@ -170,6 +186,7 @@ void test_daemon_protocol_codecs() {
     TEST_ASSERT(d->request.fields.size() == 2);
     TEST_ASSERT(d->request.pretty);
     TEST_ASSERT(d->request.dry_run);
+    TEST_ASSERT(d->request.no_color);
   }
   {
     auto d_out = grm::DaemonProtocol::decode_line(
@@ -199,7 +216,7 @@ void test_daemon_protocol_codecs() {
   std::cout << "[PASS] test_daemon_protocol_codecs\n";
 }
 
-void test_stale_socket_and_ipc_loopback() {
+void test_stale_socket_ipc_redirect_and_reaping() {
   const auto temp_dir = make_short_temp_dir("ipc");
   const auto sock_path = temp_dir / "grm-test.sock";
 
@@ -207,10 +224,7 @@ void test_stale_socket_and_ipc_loopback() {
   {
     const int sfd = ::socket(AF_UNIX, SOCK_STREAM, 0);
     TEST_ASSERT(sfd >= 0);
-    sockaddr_un addr{};
-    addr.sun_family = AF_UNIX;
-    const std::string s = sock_path.string();
-    std::ranges::copy(s, &addr.sun_path[0]);
+    const sockaddr_un addr = make_sockaddr_un(sock_path);
     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
     TEST_ASSERT(::bind(sfd, reinterpret_cast<const sockaddr *>(&addr),
                        sizeof(addr)) == 0);
@@ -219,9 +233,10 @@ void test_stale_socket_and_ipc_loopback() {
   }
 
   grm::DaemonServerCallbacks cbs{
-      .handle_rpc = [](const grm::DaemonRequest &req, std::ostream &out,
+      .handle_rpc = [](const grm::DaemonRequest &req, std::ostream & /*out*/,
                        std::ostream &err) -> int {
-        out << "out:" << (req.argv.empty() ? "" : req.argv[0]) << '\n';
+        std::cout << "out:" << (req.argv.empty() ? "" : req.argv[0]) << '\n';
+        grm::log::info("rpc_log");
         err << "err:trace\n";
         return req.argv.size() >= 2 && req.argv[1] == "fail" ? 2 : 0;
       },
@@ -236,9 +251,10 @@ void test_stale_socket_and_ipc_loopback() {
         }
         return 0;
       },
-      .redirect_std_streams = false,
+      .redirect_std_streams = true,
   };
 
+  std::streambuf *const original_cerr_buf = std::cerr.rdbuf();
   grm::DaemonServer server(sock_path, "testprof", cbs);
   auto start_res = server.start();
   TEST_ASSERT(start_res.has_value());
@@ -255,6 +271,16 @@ void test_stale_socket_and_ipc_loopback() {
   TEST_ASSERT(!dup_res.has_value());
   TEST_ASSERT(dup_res.error().contains("already running"));
 
+  // Background logger thread exercising grm::log::debug/info concurrently with
+  // RPCs under TSan to verify std::cerr is never mutated and logs don't race.
+  std::atomic<bool> bg_stop{false};
+  std::jthread bg_logger([&] {
+    while (!bg_stop.load(std::memory_order_relaxed)) {
+      grm::log::debug("background_tdlib_trace");
+      std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+  });
+
   grm::DaemonClient client(sock_path);
 
   // Ping & Status
@@ -270,16 +296,19 @@ void test_stale_socket_and_ipc_loopback() {
   TEST_ASSERT(st->profile == "testprof");
   TEST_ASSERT(st->ping_latency_ms >= 0.0);
 
-  // Streaming RPC stdout / stderr / exit
+  // Streaming RPC std::cout / thread-local grm::log / stderr / exit
   {
     std::ostringstream out_ss;
     std::ostringstream err_ss;
     grm::DaemonRequest req;
     req.argv = {"chat", "ls"};
+    req.verbosity = grm::log::VerbosityLevel::Normal;
     auto rc = client.execute(req, out_ss, err_ss);
     TEST_ASSERT(rc.has_value() && *rc == 0);
     TEST_ASSERT(out_ss.str() == "out:chat\n");
-    TEST_ASSERT(err_ss.str() == "err:trace\n");
+    TEST_ASSERT(err_ss.str().contains("[INFO] rpc_log\n"));
+    TEST_ASSERT(err_ss.str().contains("err:trace\n"));
+    TEST_ASSERT(!err_ss.str().contains("background_tdlib_trace"));
   }
   {
     std::ostringstream out_ss;
@@ -289,14 +318,14 @@ void test_stale_socket_and_ipc_loopback() {
     auto rc = client.execute(req, out_ss, err_ss);
     TEST_ASSERT(rc.has_value() && *rc == 2);
   }
+  TEST_ASSERT(std::cerr.rdbuf() == original_cerr_buf);
 
-  // Concurrent watch stream + poll() disconnect cancellation
+  // Concurrent watch stream + >64 sequential RPCs verifying worker reaping
+  // never deadlocks on the active watch thread.
   {
     const int wfd = ::socket(AF_UNIX, SOCK_STREAM, 0);
     TEST_ASSERT(wfd >= 0);
-    sockaddr_un addr{};
-    addr.sun_family = AF_UNIX;
-    std::ranges::copy(sock_path.string(), &addr.sun_path[0]);
+    const sockaddr_un addr = make_sockaddr_un(sock_path);
     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
     TEST_ASSERT(::connect(wfd, reinterpret_cast<const sockaddr *>(&addr),
                           sizeof(addr)) == 0);
@@ -307,7 +336,6 @@ void test_stale_socket_and_ipc_loopback() {
     TEST_ASSERT(::send(wfd, wire.data(), wire.size(), 0) ==
                 static_cast<ssize_t>(wire.size()));
 
-    // Wait for active_watches to increment and first stdout frame
     std::string recv_buf;
     std::array<char, 512> tmp{};
     const ssize_t n = ::recv(wfd, tmp.data(), tmp.size(), 0);
@@ -316,16 +344,16 @@ void test_stale_socket_and_ipc_loopback() {
     TEST_ASSERT(recv_buf.contains("hello"));
     TEST_ASSERT(server.active_watches() == 1);
 
-    // Normal RPC runs concurrently without blocking on active watch
-    std::ostringstream rpc_out;
-    std::ostringstream rpc_err;
-    grm::DaemonRequest rpc_req;
-    rpc_req.argv = {"status", "current"};
-    auto rpc_rc = client.execute(rpc_req, rpc_out, rpc_err);
-    TEST_ASSERT(rpc_rc.has_value() && *rpc_rc == 0);
-    TEST_ASSERT(rpc_out.str() == "out:status\n");
+    for (int iter = 0; iter < 72; ++iter) {
+      std::ostringstream rpc_out;
+      std::ostringstream rpc_err;
+      grm::DaemonRequest rpc_req;
+      rpc_req.argv = {"status", "current"};
+      auto rpc_rc = client.execute(rpc_req, rpc_out, rpc_err);
+      TEST_ASSERT(rpc_rc.has_value() && *rpc_rc == 0);
+      TEST_ASSERT(rpc_out.str() == "out:status\n");
+    }
 
-    // Disconnect watch client -> server poll() detects EOF and decrements
     ::close(wfd);
     const auto deadline =
         std::chrono::steady_clock::now() + std::chrono::seconds(2);
@@ -336,7 +364,9 @@ void test_stale_socket_and_ipc_loopback() {
     TEST_ASSERT(server.active_watches() == 0);
   }
 
-  // Shutdown via client
+  bg_stop.store(true, std::memory_order_relaxed);
+  bg_logger.join();
+
   auto shut = client.shutdown(2000);
   TEST_ASSERT(shut.has_value());
   server.wait();
@@ -344,7 +374,95 @@ void test_stale_socket_and_ipc_loopback() {
   TEST_ASSERT(!std::filesystem::exists(sock_path));
 
   std::filesystem::remove_all(temp_dir);
-  std::cout << "[PASS] test_stale_socket_and_ipc_loopback\n";
+  std::cout << "[PASS] test_stale_socket_ipc_redirect_and_reaping\n";
+}
+
+void test_daemon_security_and_protocol_validation() {
+  const auto temp_dir = make_short_temp_dir("sec");
+
+  // 1. Symlink socket path must be rejected without modifying target
+  {
+    const auto target_file = temp_dir / "victim.txt";
+    {
+      std::ofstream f(target_file);
+      f << "KEEP";
+    }
+    const auto sym_sock = temp_dir / "sym.sock";
+    std::filesystem::create_symlink(target_file, sym_sock);
+
+    grm::DaemonServer sym_srv(sym_sock, "sec", {});
+    auto res = sym_srv.start();
+    TEST_ASSERT(!res.has_value());
+    TEST_ASSERT(res.error().contains("symlink"));
+    TEST_ASSERT(std::filesystem::exists(target_file));
+  }
+
+  // 2. Oversized (> 16 MiB) single-chunk NDJSON frame rejected by DaemonClient
+  {
+    const auto mock_sock = temp_dir / "oversize.sock";
+    const int lfd = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    TEST_ASSERT(lfd >= 0);
+    const sockaddr_un addr = make_sockaddr_un(mock_sock);
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
+    TEST_ASSERT(::bind(lfd, reinterpret_cast<const sockaddr *>(&addr),
+                       sizeof(addr)) == 0);
+    TEST_ASSERT(::listen(lfd, 4) == 0);
+
+    std::jthread mock_srv([lfd] {
+      for (int round = 0; round < 3; ++round) {
+        const int cfd = ::accept(lfd, nullptr, nullptr);
+        if (cfd < 0) {
+          break;
+        }
+        std::array<char, 512> drain{};
+        (void)::recv(cfd, drain.data(), drain.size(), 0);
+        if (round == 0) {
+          // Oversized line (> 16 MiB) terminated by '\n'
+          const std::string huge((size_t{16} * 1024 * 1024) + 64, 'x');
+          const std::string frame = huge + "\n";
+          size_t sent = 0;
+          while (sent < frame.size()) {
+            const ssize_t w = ::send(cfd, frame.data() + sent,
+                                     frame.size() - sent, MSG_NOSIGNAL);
+            if (w <= 0) {
+              break;
+            }
+            sent += static_cast<size_t>(w);
+          }
+        } else if (round == 1) {
+          // Invalid pong response to status()
+          const std::string bad_pong = "{\"type\":\"status\"}\n";
+          (void)::send(cfd, bad_pong.data(), bad_pong.size(), MSG_NOSIGNAL);
+        } else {
+          // Shutdown rejected (ok: false)
+          const std::string bad_shut = "{\"type\":\"shutdown\",\"ok\":false}\n";
+          (void)::send(cfd, bad_shut.data(), bad_shut.size(), MSG_NOSIGNAL);
+        }
+        ::close(cfd);
+      }
+      ::close(lfd);
+    });
+
+    grm::DaemonClient client(mock_sock);
+    std::ostringstream out_ss;
+    std::ostringstream err_ss;
+    grm::DaemonRequest req;
+    req.argv = {"status"};
+    auto exec_res = client.execute(req, out_ss, err_ss);
+    TEST_ASSERT(!exec_res.has_value());
+    TEST_ASSERT(exec_res.error().contains("exceeds maximum allowed size"));
+
+    auto st_res = client.status(1000);
+    TEST_ASSERT(!st_res.has_value());
+    TEST_ASSERT(st_res.error().contains("Unexpected daemon response to ping"));
+
+    auto shut_res = client.shutdown(1000);
+    TEST_ASSERT(!shut_res.has_value());
+    TEST_ASSERT(shut_res.error().contains("rejected shutdown"));
+  }
+
+  std::filesystem::remove_all(temp_dir);
+  std::cout << "[PASS] test_daemon_security_and_protocol_validation\n";
 }
 
 void test_watch_normalization_all_nine_updates() {
@@ -519,7 +637,6 @@ void test_watch_args_and_exec_hook_safety() {
   ev.text = std::string("$(touch ") + pwn_marker.string() + "); touch " +
             pwn_marker.string();
 
-  // 1. tee writes JSON stdin cleanly without shell interpolation of ev.text
   auto tee_res = grm::dispatch_exec_hook({"tee", stdin_out.string()}, ev);
   TEST_ASSERT(tee_res.has_value() && *tee_res == 0);
   TEST_ASSERT(!std::filesystem::exists(pwn_marker));
@@ -533,7 +650,6 @@ void test_watch_args_and_exec_hook_safety() {
   TEST_ASSERT(parsed->get_int("chat_id") == -10042);
   TEST_ASSERT(parsed->get_string("text") == ev.text);
 
-  // 2. awk verifies sanitized GRM_* env vars directly
   auto awk_res = grm::dispatch_exec_hook(
       {
           "awk",
@@ -545,11 +661,33 @@ void test_watch_args_and_exec_hook_safety() {
       ev);
   TEST_ASSERT(awk_res.has_value() && *awk_res == 0);
 
+  // Non-zero exit and missing binary propagate status 127 / non-zero cleanly
+  auto false_res = grm::dispatch_exec_hook({"false"}, ev);
+  TEST_ASSERT(false_res.has_value() && *false_res != 0);
+
+  auto missing_res =
+      grm::dispatch_exec_hook({"/nonexistent_grm_watch_hook_bin"}, ev);
+  TEST_ASSERT(missing_res.has_value() && *missing_res == 127);
+
+  // Non-blocking waitpid honors deadline and terminates hung child quickly
+  const auto t0 = std::chrono::steady_clock::now();
+  auto hung_res =
+      grm::dispatch_exec_hook({"sleep", "10"}, ev,
+                              grm::ExecHookOptions{
+                                  .is_cancelled = {},
+                                  .deadline = std::chrono::steady_clock::now() +
+                                              std::chrono::milliseconds(60),
+                              });
+  const auto elapsed = std::chrono::steady_clock::now() - t0;
+  TEST_ASSERT(!hung_res.has_value());
+  TEST_ASSERT(hung_res.error().contains("timed out"));
+  TEST_ASSERT(elapsed < std::chrono::seconds(2));
+
   std::filesystem::remove_all(temp_dir);
   std::cout << "[PASS] test_watch_args_and_exec_hook_safety\n";
 }
 
-void test_systemd_unit_and_config_daemon_auto_start() {
+void test_systemd_unit_and_config_hardening() {
   auto unit = grm::render_systemd_unit("prod", "/usr/bin/grm");
   TEST_ASSERT(unit.has_value());
   TEST_ASSERT(unit->contains("Type=simple"));
@@ -596,11 +734,52 @@ void test_systemd_unit_and_config_daemon_auto_start() {
     TEST_ASSERT(app2.last_exit_code() == grm::ExitCode::Usage);
   }
 
+  // Legacy app_id / app_hash preserved across `config set`
+  {
+    grm::Config leg_cfg = cfg;
+    leg_cfg.config_path = temp_dir / "legacy" / "config.json";
+    std::filesystem::create_directories(leg_cfg.config_path.parent_path());
+    {
+      std::ofstream out(leg_cfg.config_path);
+      out << R"({"app_id": 777888, "app_hash": "legacyhash999"})";
+    }
+    grm::CliOptions opts;
+    opts.format = grm::fmt::OutputFormat::Json;
+    grm::App leg_app(leg_cfg, opts);
+    auto r_set = leg_app.run({"config", "set", "format", "csv"});
+    TEST_ASSERT(r_set.has_value() && *r_set == 0);
+
+    auto reloaded = grm::Config::load(leg_cfg.config_path, "ci");
+    TEST_ASSERT(reloaded.has_value());
+    TEST_ASSERT(reloaded->api_id == 777888);
+    TEST_ASSERT(reloaded->api_hash == "legacyhash999");
+  }
+
+  // Symlink config.json rejected by O_NOFOLLOW write_config_file
+  {
+    grm::Config sym_cfg = cfg;
+    const auto victim = temp_dir / "cfg_victim.txt";
+    {
+      std::ofstream f(victim);
+      f << "SAFE";
+    }
+    sym_cfg.config_path = temp_dir / "sym_config.json";
+    std::filesystem::create_symlink(victim, sym_cfg.config_path);
+    grm::CliOptions opts;
+    grm::App sym_app(sym_cfg, opts);
+    auto r_set = sym_app.run({"config", "set", "format", "json"});
+    TEST_ASSERT(!r_set.has_value());
+    std::ifstream in(victim);
+    const std::string body((std::istreambuf_iterator<char>(in)),
+                           std::istreambuf_iterator<char>());
+    TEST_ASSERT(body == "SAFE");
+  }
+
   std::filesystem::remove_all(temp_dir);
-  std::cout << "[PASS] test_systemd_unit_and_config_daemon_auto_start\n";
+  std::cout << "[PASS] test_systemd_unit_and_config_hardening\n";
 }
 
-void test_watch_command_cancellation_and_daemon_cli() {
+void test_watch_runtime_filtering_and_routing() {
   grm::Config cfg;
   cfg.profile = "watchtest";
   grm::TdClient client(cfg);
@@ -648,7 +827,81 @@ void test_watch_command_cancellation_and_daemon_cli() {
     TEST_ASSERT(ec == grm::ExitCode::Usage);
   }
 
-  // 4. run_daemon_command status when unreachable + systemd output
+  // 4. Runtime --chat / --type / --limit / --exec filtering via synthetic
+  // updates
+  {
+    std::vector<std::string> emitted;
+    std::vector<std::string> errs;
+    std::jthread injector([&] {
+      std::this_thread::sleep_for(std::chrono::milliseconds(25));
+      for (
+          const char *raw : {
+              R"({"@type":"updateOption","name":"x"})",
+              R"({"@type":"updateNewMessage","message":{"id":1,"chat_id":-10099,"date":1700000001,"content":{"@type":"messageText","text":{"text":"wrong_chat"}}}})",
+              R"({"@type":"updateDeleteMessages","chat_id":-10042,"message_ids":[2],"is_permanent":true})",
+              R"({"@type":"updateNewMessage","message":{"id":3,"chat_id":-10042,"date":1700000002,"content":{"@type":"messageText","text":{"text":"keep_1"}}}})",
+              R"({"@type":"updateNewMessage","message":{"id":4,"chat_id":-10042,"date":1700000003,"content":{"@type":"messageText","text":{"text":"keep_2"}}}})",
+              R"({"@type":"updateNewMessage","message":{"id":5,"chat_id":-10042,"date":1700000004,"content":{"@type":"messageText","text":{"text":"beyond_limit"}}}})",
+          }) {
+        auto j = grm::JsonValue::parse(raw);
+        if (j) {
+          client.inject_update_for_test(*j);
+        }
+      }
+    });
+
+    grm::ExitCode ec = grm::ExitCode::Error;
+    auto res = grm::run_watch_command(client, opts,
+                                      {
+                                          "-c",
+                                          "-10042",
+                                          "-t",
+                                          "message",
+                                          "-n",
+                                          "2",
+                                          "--exec",
+                                          "false",
+                                          "--timeout",
+                                          "2.0",
+                                      },
+                                      grm::WatchCallbacks{
+                                          .on_output =
+                                              [&](std::string_view line) {
+                                                emitted.emplace_back(line);
+                                                return true;
+                                              },
+                                          .on_error =
+                                              [&](std::string_view msg) {
+                                                errs.emplace_back(msg);
+                                                return true;
+                                              },
+                                          .poll_cancelled = {},
+                                      },
+                                      ec);
+    TEST_ASSERT(res.has_value() && *res == 0);
+    TEST_ASSERT(ec == grm::ExitCode::Ok);
+    TEST_ASSERT(emitted.size() == 2);
+    TEST_ASSERT(emitted[0].contains("keep_1"));
+    TEST_ASSERT(emitted[1].contains("keep_2"));
+    TEST_ASSERT(errs.size() == 2);
+    TEST_ASSERT(errs[0].contains("exited with status"));
+  }
+
+  // 5. Interactive/stdin routing rules
+  TEST_ASSERT(grm::is_interactive_or_stdin_command({"watch", "--exec", "cat"}));
+  TEST_ASSERT(
+      grm::is_interactive_or_stdin_command({"msg", "tail", "--exec=cat"}));
+  TEST_ASSERT(!grm::is_interactive_or_stdin_command({"watch", "-n", "5"}));
+  TEST_ASSERT(
+      grm::is_interactive_or_stdin_command({"member", "transfer-owner"}));
+  TEST_ASSERT(
+      grm::is_interactive_or_stdin_command({"user", "import-contacts"}));
+  TEST_ASSERT(grm::is_interactive_or_stdin_command(
+      {"user", "import-contacts", "-f", "-"}));
+  TEST_ASSERT(!grm::is_interactive_or_stdin_command(
+      {"user", "import-contacts", "-f", "contacts.csv"}));
+
+  // 6. run_daemon_command status when unreachable + systemd output
   {
     const auto temp_dir = make_short_temp_dir("dcli");
     EnvGuard g_rt("XDG_RUNTIME_DIR");
@@ -675,18 +928,19 @@ void test_watch_command_cancellation_and_daemon_cli() {
     std::filesystem::remove_all(temp_dir);
   }
 
-  std::cout << "[PASS] test_watch_command_cancellation_and_daemon_cli\n";
+  std::cout << "[PASS] test_watch_runtime_filtering_and_routing\n";
 }
 
 int main() {
   std::cout << "Running Daemon & Watch unit tests...\n";
   test_socket_path_resolution();
   test_daemon_protocol_codecs();
-  test_stale_socket_and_ipc_loopback();
+  test_stale_socket_ipc_redirect_and_reaping();
+  test_daemon_security_and_protocol_validation();
   test_watch_normalization_all_nine_updates();
   test_watch_args_and_exec_hook_safety();
-  test_systemd_unit_and_config_daemon_auto_start();
-  test_watch_command_cancellation_and_daemon_cli();
+  test_systemd_unit_and_config_hardening();
+  test_watch_runtime_filtering_and_routing();
   std::cout << "All Daemon & Watch tests passed successfully.\n";
   return 0;
 }

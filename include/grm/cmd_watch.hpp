@@ -1,12 +1,14 @@
 /// @file cmd_watch.hpp
 /// @brief Real-time TDLib update watcher (`grm watch` / `grm msg tail`), update
-/// normalization, streaming output, and injection-safe `--exec` dispatch.
+/// normalization, streaming output, and injection-safe non-blocking `--exec`
+/// dispatch.
 #pragma once
 
 #include "grm/app.hpp"
 #include "grm/config.hpp"
 #include "grm/json_utils.hpp"
 #include "grm/td_client.hpp"
+#include <chrono>
 #include <cstdint>
 #include <expected>
 #include <functional>
@@ -59,6 +61,12 @@ struct WatchCallbacks {
   std::function<bool()> poll_cancelled;
 };
 
+/// Cancellation and deadline controls for non-blocking `dispatch_exec_hook`.
+struct ExecHookOptions {
+  std::function<bool()> is_cancelled;
+  std::optional<std::chrono::steady_clock::time_point> deadline;
+};
+
 /// Parses CLI flags for `grm watch` / `grm msg tail`.
 [[nodiscard]] bool parse_watch_args(const std::vector<std::string> &args,
                                     WatchOptions &opts, std::string &err);
@@ -83,11 +91,13 @@ normalize_watch_update(const JsonValue &update);
 split_exec_command(std::string_view cmd);
 
 /// Executes `argv` directly via `fork` + `execvpe` (no `/bin/sh`), piping the
-/// serialized JSON `event` on child `stdin` and exporting sanitized
-/// `GRM_EVENT_TYPE`, `GRM_CHAT_ID`, `GRM_MESSAGE_ID`, and `GRM_SENDER_ID`.
+/// serialized JSON `event` on child `stdin`, setting `FD_CLOEXEC` on inherited
+/// descriptors, and polling `waitpid(..., WNOHANG)` so cancellation/`--timeout`
+/// cleanly terminates hung hooks.
 [[nodiscard]] std::expected<int, std::string>
 dispatch_exec_hook(const std::vector<std::string> &argv,
-                   const WatchEvent &event);
+                   const WatchEvent &event,
+                   const ExecHookOptions &hook_opts = {});
 
 /// Subscribes to `client` updates via RAII `CallbackGuard` and streams
 /// normalized events until `--limit`, `--timeout`, `poll_cancelled`, or

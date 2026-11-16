@@ -1,3 +1,6 @@
+/// @file app.cpp
+/// @brief CLI application router, TDLib lifecycle, send-wait orchestration,
+/// and daemon RPC execution runtime.
 #include "grm/app.hpp"
 #include "grm/cmd_admin_runtime.hpp"
 #include "grm/cmd_daemon.hpp"
@@ -15,7 +18,6 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
-#include <cstdlib>
 #include <format>
 #include <iostream>
 #include <span>
@@ -27,25 +29,514 @@
 
 namespace grm {
 
+int64_t extract_message_topic_id(const JsonValue &msg) {
+  if (auto top = msg.get_object("topic_id")) {
+    return top->get_int("forum_topic_id")
+        .or_else([&] { return top->get_int("message_thread_id"); })
+        .or_else([&] { return top->get_int("direct_messages_chat_topic_id"); })
+        .or_else([&] { return top->get_int("saved_messages_topic_id"); })
+        .value_or(0);
+  }
+  return 0;
+}
+
+std::string sanitize_single_line(std::string_view input) {
+  std::string out;
+  out.reserve(input.size());
+  for (const char ch : input) {
+    const auto uch = static_cast<unsigned char>(ch);
+    if (uch < 0x20U || uch == 0x7FU) {
+      out.push_back(' ');
+    } else {
+      out.push_back(ch);
+    }
+  }
+  return out;
+}
+
 namespace {
 
+[[nodiscard]] bool has_exec_flag(std::span<const std::string> tail) noexcept {
+  for (const auto &arg : tail) {
+    if (arg == "--") {
+      break;
+    }
+    if (arg == "--exec" || arg.starts_with("--exec=")) {
+      return true;
+    }
+  }
+  return false;
+}
+
+[[nodiscard]] bool
+is_stdin_import_contacts(std::span<const std::string> tail) noexcept {
+  std::string_view file_path;
+  bool has_positional = false;
+  for (size_t i = 0; i < tail.size(); ++i) {
+    const std::string_view arg(tail[i]);
+    if (arg == "--") {
+      if (i + 1 < tail.size()) {
+        file_path = tail[i + 1];
+      }
+      break;
+    }
+    if (arg == "-f" || arg == "--file") {
+      if (i + 1 < tail.size()) {
+        file_path = tail[++i];
+      }
+    } else if (arg.starts_with("--file=")) {
+      file_path = arg.substr(7);
+    } else if (arg == "--format") {
+      if (i + 1 < tail.size()) {
+        ++i;
+      }
+    } else if (arg.starts_with("--format=")) {
+      continue;
+    } else if ((!arg.starts_with('-') || arg == "-") && !has_positional) {
+      file_path = arg;
+      has_positional = true;
+    }
+  }
+  return file_path.empty() || file_path == "-";
+}
+
+[[nodiscard]] std::string
+build_get_option_payload(std::string_view option_name) {
+  return std::format(R"({{"@type": "getOption", "name": "{}"}})",
+                     escape_json_string(option_name));
+}
+
+[[nodiscard]] std::string build_chat_id_payload(int64_t chat_id) {
+  return std::format(R"({{"chat_id": {}}})", chat_id);
+}
+
+[[nodiscard]] std::string build_tdlib_params_payload(
+    const Config &cfg, const std::filesystem::path &db_path, bool use_test_dc) {
+  return std::format(
+      R"({{
+        "@type": "setTdlibParameters",
+        "use_test_dc": {},
+        "database_directory": "{}",
+        "files_directory": "{}/files",
+        "database_encryption_key": "",
+        "use_file_database": true,
+        "use_chat_info_database": true,
+        "use_message_database": true,
+        "use_secret_chats": true,
+        "api_id": {},
+        "api_hash": "{}",
+        "system_language_code": "en",
+        "device_model": "Desktop",
+        "system_version": "Linux x86_64",
+        "application_version": "{}"
+      }})",
+      use_test_dc ? "true" : "false", escape_json_string(db_path.string()),
+      escape_json_string(db_path.string()), cfg.api_id,
+      escape_json_string(cfg.api_hash), VERSION);
+}
+
+[[nodiscard]] std::string build_plain_formatted_text(std::string_view text) {
+  return std::format(
+      R"({{"@type": "formattedText", "text": "{}", "entities": []}})",
+      escape_json_string(text));
+}
+
+[[nodiscard]] std::string
+build_parse_entities_payload(std::string_view text,
+                             std::string_view parse_mode_json) {
+  return std::format(
+      R"({{"@type": "parseTextEntities", "text": "{}", "parse_mode": {}}})",
+      escape_json_string(text), parse_mode_json);
+}
+
 [[nodiscard]] std::string query_tdlib_option(std::string_view option_name) {
-  const std::string req =
-      std::format(R"({{"@type": "getOption", "name": "{}"}})",
-                  escape_json_string(option_name));
+  const std::string req = build_get_option_payload(option_name);
   const char *raw = td_execute(req.c_str());
   if (raw == nullptr) {
     return {};
   }
-  const std::string copy(raw);
-  auto parsed = JsonValue::parse(copy);
+  auto parsed = JsonValue::parse(raw);
   if (!parsed) {
     return {};
   }
   return parsed->get_string("value").value_or("");
 }
 
+struct SendUpdateIds {
+  int64_t old_id{0};
+  int64_t new_id{0};
+};
+
+[[nodiscard]] SendUpdateIds extract_send_ids(const JsonValue &val) {
+  SendUpdateIds ids;
+  ids.old_id = val.get_int("old_message_id").value_or(0);
+  if (auto msg_obj = val.get_object("message")) {
+    ids.new_id = msg_obj->get_int("id").value_or(0);
+  }
+  return ids;
+}
+
+[[nodiscard]] std::string format_send_failed_error(const JsonValue &val) {
+  std::string err_msg = "Send failed";
+  int64_t code = 0;
+  if (auto err_obj = val.get_object("error")) {
+    err_msg = err_obj->get_string("message").value_or("Send failed");
+    code = err_obj->get_int("code").value_or(0);
+  }
+  return std::format("TDLib Error [{}]: {}", code, err_msg);
+}
+
+struct SingleSendState {
+  std::mutex mutex;
+  std::condition_variable cv;
+  bool finished{false};
+  bool success{false};
+  int64_t final_id{0};
+  int64_t pending_id{0};
+  std::string error;
+  std::unordered_map<int64_t, int64_t> succeeded_ids;
+  std::unordered_map<int64_t, std::string> failed_ids;
+};
+
+void handle_single_send_update(const std::shared_ptr<SingleSendState> &state,
+                               const JsonValue &val) {
+  const auto type = val.get_type().value_or("");
+  if (type == "updateMessageSendSucceeded") {
+    const auto [old_id, new_id] = extract_send_ids(val);
+    std::scoped_lock lock(state->mutex);
+    if (old_id != 0) {
+      state->succeeded_ids[old_id] = (new_id != 0) ? new_id : old_id;
+    }
+    if (new_id != 0) {
+      state->succeeded_ids[new_id] = new_id;
+    }
+    if (state->pending_id != 0 &&
+        (old_id == state->pending_id || new_id == state->pending_id)) {
+      state->finished = true;
+      state->success = true;
+      state->final_id = (new_id != 0) ? new_id : old_id;
+      state->cv.notify_one();
+    }
+  } else if (type == "updateMessageSendFailed") {
+    const auto [old_id, new_id] = extract_send_ids(val);
+    const std::string err_formatted = format_send_failed_error(val);
+    std::scoped_lock lock(state->mutex);
+    if (old_id != 0) {
+      state->failed_ids[old_id] = err_formatted;
+    }
+    if (new_id != 0) {
+      state->failed_ids[new_id] = err_formatted;
+    }
+    if (state->pending_id != 0 &&
+        (old_id == state->pending_id || new_id == state->pending_id)) {
+      state->finished = true;
+      state->success = false;
+      state->error = err_formatted;
+      state->cv.notify_one();
+    }
+  }
+}
+
+[[nodiscard]] std::expected<int64_t, std::string>
+await_single_send_completion(const std::shared_ptr<SingleSendState> &state,
+                             int64_t returned_id,
+                             std::chrono::duration<double> timeout) {
+  std::unique_lock<std::mutex> lock(state->mutex);
+  state->pending_id = returned_id;
+  if (auto it = state->succeeded_ids.find(returned_id);
+      it != state->succeeded_ids.end()) {
+    return it->second;
+  }
+  if (auto fail_it = state->failed_ids.find(returned_id);
+      fail_it != state->failed_ids.end()) {
+    return std::unexpected(fail_it->second);
+  }
+
+  const bool signaled =
+      state->cv.wait_for(lock, timeout, [&] { return state->finished; });
+  if (!signaled) {
+    grm::log::warn("Timeout waiting for updateMessageSendSucceeded, proceeding "
+                   "with local ID: " +
+                   std::to_string(returned_id));
+    return returned_id;
+  }
+  if (!state->success) {
+    return std::unexpected(state->error);
+  }
+  return state->final_id;
+}
+
+struct BatchSendState {
+  std::mutex mutex;
+  std::condition_variable cv;
+  bool finished{false};
+  bool success{false};
+  std::string error;
+  std::unordered_map<int64_t, int64_t> succeeded_ids;
+  std::unordered_map<int64_t, std::string> failed_ids;
+  std::unordered_set<int64_t> pending_ids;
+};
+
+void evaluate_batch_completion(BatchSendState &state) {
+  if (state.pending_ids.empty()) {
+    return;
+  }
+  bool any_failed = false;
+  bool all_done = true;
+  for (int64_t pid : state.pending_ids) {
+    if (auto fail_it = state.failed_ids.find(pid);
+        fail_it != state.failed_ids.end()) {
+      any_failed = true;
+      if (state.error.empty()) {
+        state.error = fail_it->second;
+      }
+    } else if (!state.succeeded_ids.contains(pid)) {
+      all_done = false;
+    }
+  }
+  if (all_done) {
+    state.success = !any_failed;
+    state.finished = true;
+    state.cv.notify_one();
+  }
+}
+
+void handle_batch_send_update(const std::shared_ptr<BatchSendState> &state,
+                              const JsonValue &val) {
+  const auto type = val.get_type().value_or("");
+  if (type == "updateMessageSendSucceeded") {
+    const auto [old_id, new_id] = extract_send_ids(val);
+    std::scoped_lock lock(state->mutex);
+    if (old_id != 0) {
+      state->succeeded_ids[old_id] = (new_id != 0) ? new_id : old_id;
+    }
+    if (new_id != 0) {
+      state->succeeded_ids[new_id] = new_id;
+    }
+    evaluate_batch_completion(*state);
+  } else if (type == "updateMessageSendFailed") {
+    const auto [old_id, new_id] = extract_send_ids(val);
+    const std::string err_formatted = format_send_failed_error(val);
+    std::scoped_lock lock(state->mutex);
+    if (old_id != 0) {
+      state->failed_ids[old_id] = err_formatted;
+    }
+    if (new_id != 0) {
+      state->failed_ids[new_id] = err_formatted;
+    }
+    evaluate_batch_completion(*state);
+  }
+}
+
+[[nodiscard]] std::vector<int64_t> resolve_final_batch_ids(
+    const std::vector<int64_t> &returned_ids,
+    const std::unordered_map<int64_t, int64_t> &succeeded_ids) {
+  std::vector<int64_t> final_ids;
+  final_ids.reserve(returned_ids.size());
+  for (int64_t mid : returned_ids) {
+    if (auto it = succeeded_ids.find(mid); it != succeeded_ids.end()) {
+      final_ids.push_back(it->second);
+    } else {
+      final_ids.push_back(mid);
+    }
+  }
+  return final_ids;
+}
+
+[[nodiscard]] std::expected<std::vector<int64_t>, std::string>
+await_batch_send_completion(const std::shared_ptr<BatchSendState> &state,
+                            const std::vector<int64_t> &returned_ids,
+                            std::string_view method_name,
+                            const std::vector<int64_t> &pending_to_wait,
+                            std::chrono::duration<double> timeout) {
+  std::unique_lock<std::mutex> lock(state->mutex);
+  for (int64_t pid : pending_to_wait) {
+    state->pending_ids.insert(pid);
+  }
+  evaluate_batch_completion(*state);
+  if (!state->finished) {
+    const bool signaled =
+        state->cv.wait_for(lock, timeout, [&] { return state->finished; });
+    if (!signaled) {
+      grm::log::warn("Timeout waiting for batch send completion (" +
+                     std::string(method_name) +
+                     "), proceeding with returned IDs");
+      return returned_ids;
+    }
+  }
+  if (!state->success) {
+    return std::unexpected(state->error);
+  }
+  return resolve_final_batch_ids(returned_ids, state->succeeded_ids);
+}
+
+using SubcmdFn =
+    std::expected<int, std::string> (App::*)(const std::vector<std::string> &);
+
+struct SubcmdRoute {
+  std::string_view name;
+  SubcmdFn handler;
+};
+
+[[nodiscard]] std::expected<int, std::string>
+dispatch_subcommand_table(App &app, const std::string &cmd_name,
+                          const std::vector<std::string> &sub_args,
+                          std::span<const SubcmdRoute> routes) {
+  if (sub_args.empty() || sub_args[0] == "-h" || sub_args[0] == "--help") {
+    App::print_command_help(cmd_name, fmt::OutputFormat::Auto);
+    return 0;
+  }
+  const std::string &sub = sub_args[0];
+  std::vector<std::string> sub_opts(sub_args.begin() + 1, sub_args.end());
+  for (const auto &route : routes) {
+    if (route.name == sub) {
+      return (app.*route.handler)(sub_opts);
+    }
+  }
+  App::print_command_help(cmd_name, fmt::OutputFormat::Auto);
+  return app.fail(ExitCode::Usage,
+                  "Unknown " + cmd_name + " subcommand: " + sub);
+}
+
+[[nodiscard]] bool wants_all_help(const std::vector<std::string> &args) {
+  return std::ranges::any_of(args,
+                             [](const std::string &arg) {
+                               return arg == "--help=all" || arg == "-H";
+                             }) ||
+         (args.size() >= 2 && (args[0] == "--help" || args[0] == "help") &&
+          args[1] == "all");
+}
+
+void log_auth_code_delivery(const JsonValue &state) {
+  auto code_info = state.get_object("code_info");
+  auto code_type_obj = code_info ? code_info->get_object("type") : std::nullopt;
+  auto code_type = code_type_obj ? code_type_obj->get_type() : std::nullopt;
+  if (!code_type) {
+    return;
+  }
+  if (*code_type == "authenticationCodeTypeTelegramMessage") {
+    grm::log::auth("Code sent as an in-app message to your active Telegram "
+                   "client (Chat: Telegram Service Notifications).");
+  } else if (*code_type == "authenticationCodeTypeSms") {
+    grm::log::auth("Code sent via SMS to your phone number.");
+  } else if (*code_type == "authenticationCodeTypeCall") {
+    grm::log::auth("Code will be delivered via an automated phone call.");
+  } else {
+    grm::log::auth("Code delivery method: " + *code_type);
+  }
+}
+
+[[nodiscard]] bool
+is_daemon_disallowed_rpc(const std::vector<std::string> &argv) noexcept {
+  if (argv.empty()) {
+    return false;
+  }
+  const std::string_view cmd = argv[0];
+  if (cmd == "daemon" || cmd == "login" || cmd == "logout" ||
+      cmd == "transferChatOwnership") {
+    return true;
+  }
+  if (cmd == "auth" && argv.size() >= 2 &&
+      (argv[1] == "login" || argv[1] == "logout")) {
+    return true;
+  }
+  return is_interactive_or_stdin_command(argv);
+}
+
+[[nodiscard]] CliOptions
+cli_options_from_daemon_request(const DaemonRequest &req,
+                                bool resolve_auto_for_rpc) {
+  CliOptions opts;
+  opts.format = req.format;
+  opts.color_mode = req.color_mode;
+  if (resolve_auto_for_rpc) {
+    if (opts.format == fmt::OutputFormat::Auto) {
+      opts.format =
+          req.is_tty ? fmt::OutputFormat::Human : fmt::OutputFormat::Plain;
+    }
+    if (opts.color_mode == fmt::ColorMode::Auto) {
+      opts.color_mode = (req.is_tty && !req.no_color) ? fmt::ColorMode::Always
+                                                      : fmt::ColorMode::Never;
+    }
+  }
+  opts.name_format = req.name_format;
+  opts.verbosity = req.verbosity;
+  opts.fields = req.fields;
+  opts.pretty = req.pretty;
+  opts.dry_run = req.dry_run;
+  return opts;
+}
+
+[[nodiscard]] int
+run_daemon_watch_session(TdClient *client, const DaemonRequest &req,
+                         const std::function<bool(std::string_view)> &emit_out,
+                         const std::function<bool(std::string_view)> &emit_err,
+                         const std::function<bool()> &is_cancelled) {
+  const CliOptions watch_opts = cli_options_from_daemon_request(req, false);
+  if (client == nullptr) {
+    (void)emit_err("TDLib client is not initialized\n");
+    return static_cast<int>(ExitCode::Auth);
+  }
+
+  std::vector<std::string> watch_args;
+  if (req.argv.size() >= 2 && req.argv[0] == "msg" && req.argv[1] == "tail") {
+    watch_args.assign(req.argv.begin() + 2, req.argv.end());
+  } else if (!req.argv.empty() && req.argv[0] == "watch") {
+    watch_args.assign(req.argv.begin() + 1, req.argv.end());
+  } else {
+    watch_args = req.argv;
+  }
+
+  ExitCode watch_exit = ExitCode::Ok;
+  WatchCallbacks wcb{
+      .on_output = emit_out,
+      .on_error = emit_err,
+      .poll_cancelled = is_cancelled,
+  };
+  auto res = run_watch_command(*client, watch_opts, watch_args, std::move(wcb),
+                               watch_exit);
+  if (!res) {
+    const auto resolved = fmt::resolve_format(watch_opts.format);
+    if (resolved == fmt::OutputFormat::Json ||
+        resolved == fmt::OutputFormat::JsonL ||
+        resolved == fmt::OutputFormat::Csv) {
+      std::ostringstream err_oss;
+      App::emit_error(watch_exit, res.error(), watch_opts, err_oss);
+      (void)emit_err(err_oss.str());
+    } else {
+      (void)emit_err(std::format("[ERROR] {}\n", res.error()));
+    }
+    return static_cast<int>(watch_exit);
+  }
+  return *res;
+}
+
 } // namespace
+
+bool is_interactive_or_stdin_command(
+    const std::vector<std::string> &argv) noexcept {
+  if (argv.empty()) {
+    return false;
+  }
+  const std::string_view cmd = argv[0];
+  const std::span<const std::string> all_args(argv);
+  if (cmd == "watch") {
+    return has_exec_flag(all_args.subspan(1));
+  }
+  if (cmd == "msg" && argv.size() >= 2 && argv[1] == "tail") {
+    return has_exec_flag(all_args.subspan(2));
+  }
+  if (cmd == "member" && argv.size() >= 2 && argv[1] == "transfer-owner") {
+    return true;
+  }
+  if (cmd == "transferChatOwnership") {
+    return true;
+  }
+  if (cmd == "user" && argv.size() >= 2 && argv[1] == "import-contacts") {
+    return is_stdin_import_contacts(all_args.subspan(2));
+  }
+  return false;
+}
 
 App::App(Config config, CliOptions options)
     : config_(std::move(config)), options_(std::move(options)) {}
@@ -82,6 +573,45 @@ ExitCode App::classify_error(std::string_view msg) noexcept {
     return ExitCode::PartialBatch;
   }
   return ExitCode::Error;
+}
+
+std::string_view App::exit_code_name(ExitCode code) noexcept {
+  switch (code) {
+  case ExitCode::Ok:
+    return "ok";
+  case ExitCode::Error:
+    return "error";
+  case ExitCode::Usage:
+    return "usage_error";
+  case ExitCode::Auth:
+    return "auth_error";
+  case ExitCode::TdError:
+    return "tdlib_error";
+  case ExitCode::Timeout:
+    return "timeout";
+  case ExitCode::PartialBatch:
+    return "partial_batch";
+  }
+  return "error";
+}
+
+void App::emit_error(ExitCode code, const std::string &msg,
+                     const CliOptions &options, std::ostream &err) {
+  const auto resolved = fmt::resolve_format(options.format);
+  if (resolved == fmt::OutputFormat::Json ||
+      resolved == fmt::OutputFormat::JsonL ||
+      resolved == fmt::OutputFormat::Csv) {
+    fmt::Formatter::print_error(
+        {
+            .code = static_cast<int>(code),
+            .error_type = std::string(exit_code_name(code)),
+            .message = msg,
+            .remediation = "",
+        },
+        options.format, options.color_mode, err, options.pretty);
+  } else {
+    grm::log::error(msg);
+  }
 }
 
 std::unexpected<std::string> App::fail(ExitCode code, std::string msg) {
@@ -233,46 +763,26 @@ std::expected<void, std::string> App::init_tdlib() {
   }
 
   client_ = std::make_unique<TdClient>(config_);
-
   client_->on_update([this](const JsonValue &update) {
-    if (auto type = update.get_type()) {
-      if (*type == "updateAuthorizationState") {
-        if (auto state = update.get_object("authorization_state")) {
-          if (auto sttype = state->get_type()) {
-            grm::log::debug("[Auth State]: " + *sttype);
-            if (*sttype == "authorizationStateWaitCode") {
-              if (auto code_info = state->get_object("code_info")) {
-                if (auto code_type_obj = code_info->get_object("type")) {
-                  if (auto code_type = code_type_obj->get_type()) {
-                    if (*code_type == "authenticationCodeTypeTelegramMessage") {
-                      grm::log::auth("Code sent as an in-app message to your "
-                                     "active Telegram client (Chat: Telegram "
-                                     "Service Notifications).");
-                    } else if (*code_type == "authenticationCodeTypeSms") {
-                      grm::log::auth("Code sent via SMS to your phone number.");
-                    } else if (*code_type == "authenticationCodeTypeCall") {
-                      grm::log::auth("Code will be delivered via an automated "
-                                     "phone call.");
-                    } else {
-                      grm::log::auth("Code delivery method: " + *code_type);
-                    }
-                  }
-                }
-              }
-            } else if (*sttype ==
-                       "authorizationStateWaitOtherDeviceConfirmation") {
-              if (auto link = state->get_string("link")) {
-                set_qr_link(*link);
-              }
-            }
-            update_auth_state(*sttype, *sttype == "authorizationStateClosed");
-
-            if (*sttype == "authorizationStateWaitTdlibParameters") {
-              send_tdlib_parameters();
-            }
-          }
-        }
+    if (update.get_type() != "updateAuthorizationState") {
+      return;
+    }
+    auto state = update.get_object("authorization_state");
+    auto sttype = state ? state->get_type() : std::nullopt;
+    if (!sttype) {
+      return;
+    }
+    grm::log::debug("[Auth State]: " + *sttype);
+    if (*sttype == "authorizationStateWaitCode") {
+      log_auth_code_delivery(*state);
+    } else if (*sttype == "authorizationStateWaitOtherDeviceConfirmation") {
+      if (auto link = state->get_string("link")) {
+        set_qr_link(*link);
       }
+    }
+    update_auth_state(*sttype, *sttype == "authorizationStateClosed");
+    if (*sttype == "authorizationStateWaitTdlibParameters") {
+      send_tdlib_parameters();
     }
   });
 
@@ -280,9 +790,7 @@ std::expected<void, std::string> App::init_tdlib() {
     return std::unexpected(res.error());
   }
 
-  // Trigger initial TDLib authorization state update
   client_->send_async("getAuthorizationState", "{}");
-
   return {};
 }
 
@@ -291,34 +799,11 @@ void App::send_tdlib_parameters() {
     return;
   }
 
-  const auto db_path = effective_db_dir();
   if (options_.use_test_dc) {
     grm::log::info("Connecting to Telegram Test Data Center (Test DC)...");
   }
-
-  const std::string params = std::format(
-      R"({{
-        "@type": "setTdlibParameters",
-        "use_test_dc": {},
-        "database_directory": "{}",
-        "files_directory": "{}/files",
-        "database_encryption_key": "",
-        "use_file_database": true,
-        "use_chat_info_database": true,
-        "use_message_database": true,
-        "use_secret_chats": true,
-        "api_id": {},
-        "api_hash": "{}",
-        "system_language_code": "en",
-        "device_model": "Desktop",
-        "system_version": "Linux x86_64",
-        "application_version": "{}"
-      }})",
-      options_.use_test_dc ? "true" : "false",
-      escape_json_string(db_path.string()),
-      escape_json_string(db_path.string()), config_.api_id,
-      escape_json_string(config_.api_hash), VERSION);
-
+  const std::string params = build_tdlib_params_payload(
+      config_, effective_db_dir(), options_.use_test_dc);
   client_->send_async("setTdlibParameters", params);
 }
 
@@ -335,8 +820,6 @@ std::expected<void, std::string> App::ensure_authenticated() {
     return fail(ExitCode::TdError, res.error());
   }
 
-  // Block and wait up to 10 seconds for TDLib session database to load and
-  // reach a settled state
   {
     std::unique_lock<std::mutex> lock(auth_mutex_);
     auth_cv_.wait_for(lock, std::chrono::seconds(10), [this] {
@@ -348,9 +831,7 @@ std::expected<void, std::string> App::ensure_authenticated() {
     });
   }
 
-  const std::string current_state = get_auth_state();
-
-  if (current_state == "authorizationStateReady") {
+  if (get_auth_state() == "authorizationStateReady") {
     return {};
   }
 
@@ -363,29 +844,30 @@ void App::ensure_chat_loaded(int64_t chat_id) {
   if (!client_) {
     return;
   }
-  const std::string chat_req = std::format(R"({{"chat_id": {}}})", chat_id);
+  const std::string chat_req = build_chat_id_payload(chat_id);
   auto chat_res = client_->send_request("getChat", chat_req, 3.0);
   if (!chat_res) {
     if (chat_id < -1000000000000LL) {
-      int64_t supergroup_id = -chat_id - 1000000000000LL;
-      const std::string sg_req = std::format(
-          R"({{"supergroup_id": {}, "force": false}})", supergroup_id);
-      chat_res = client_->send_request("createSupergroupChat", sg_req, 3.0);
+      const int64_t sg_id = -chat_id - 1000000000000LL;
+      chat_res = client_->send_request(
+          "createSupergroupChat",
+          std::format(R"({{"supergroup_id": {}, "force": false}})", sg_id),
+          3.0);
     } else if (chat_id < 0) {
-      int64_t group_id = -chat_id;
-      const std::string bg_req =
-          std::format(R"({{"basic_group_id": {}, "force": false}})", group_id);
-      chat_res = client_->send_request("createBasicGroupChat", bg_req, 3.0);
+      chat_res = client_->send_request(
+          "createBasicGroupChat",
+          std::format(R"({{"basic_group_id": {}, "force": false}})", -chat_id),
+          3.0);
     } else if (chat_id > 0) {
-      const std::string pvt_req =
-          std::format(R"({{"user_id": {}, "force": false}})", chat_id);
-      chat_res = client_->send_request("createPrivateChat", pvt_req, 3.0);
+      chat_res = client_->send_request(
+          "createPrivateChat",
+          std::format(R"({{"user_id": {}, "force": false}})", chat_id), 3.0);
     }
 
     if (!chat_res) {
-      auto load_res =
-          client_->send_request("loadChats", R"({"limit": 100})", 5.0);
-      if (!load_res) {
+      if (auto load_res =
+              client_->send_request("loadChats", R"({"limit": 100})", 5.0);
+          !load_res) {
         grm::log::debug("loadChats: " + load_res.error());
       }
       for (int i = 0; i < 10; ++i) {
@@ -403,178 +885,15 @@ void App::ensure_chat_loaded(int64_t chat_id) {
   }
 }
 
-namespace {
-
-struct SendUpdateIds {
-  int64_t old_id{0};
-  int64_t new_id{0};
-};
-
-[[nodiscard]] SendUpdateIds extract_send_ids(const JsonValue &val) {
-  SendUpdateIds ids;
-  ids.old_id = val.get_int("old_message_id").value_or(0);
-  if (auto msg_obj = val.get_object("message")) {
-    ids.new_id = msg_obj->get_int("id").value_or(0);
-  }
-  return ids;
-}
-
-[[nodiscard]] std::string format_send_failed_error(const JsonValue &val) {
-  std::string err_msg = "Send failed";
-  int64_t code = 0;
-  if (auto err_obj = val.get_object("error")) {
-    err_msg = err_obj->get_string("message").value_or("Send failed");
-    code = err_obj->get_int("code").value_or(0);
-  }
-  return std::format("TDLib Error [{}]: {}", code, err_msg);
-}
-
-struct BatchSendState {
-  std::mutex mutex;
-  std::condition_variable cv;
-  bool finished{false};
-  bool success{false};
-  std::string error;
-  std::unordered_map<int64_t, int64_t> succeeded_ids;
-  std::unordered_map<int64_t, std::string> failed_ids;
-  std::unordered_set<int64_t> pending_ids;
-};
-
-void evaluate_batch_completion(BatchSendState &state) {
-  if (state.pending_ids.empty()) {
-    return;
-  }
-  bool any_failed = false;
-  bool all_done = true;
-  for (int64_t pid : state.pending_ids) {
-    if (auto fail_it = state.failed_ids.find(pid);
-        fail_it != state.failed_ids.end()) {
-      any_failed = true;
-      if (state.error.empty()) {
-        state.error = fail_it->second;
-      }
-    } else if (!state.succeeded_ids.contains(pid)) {
-      all_done = false;
-    }
-  }
-  if (all_done) {
-    state.success = !any_failed;
-    state.finished = true;
-    state.cv.notify_one();
-  }
-}
-
-[[nodiscard]] std::vector<int64_t> resolve_final_batch_ids(
-    const std::vector<int64_t> &returned_ids,
-    const std::unordered_map<int64_t, int64_t> &succeeded_ids) {
-  std::vector<int64_t> final_ids;
-  final_ids.reserve(returned_ids.size());
-  for (int64_t mid : returned_ids) {
-    if (auto it = succeeded_ids.find(mid); it != succeeded_ids.end()) {
-      final_ids.push_back(it->second);
-    } else {
-      final_ids.push_back(mid);
-    }
-  }
-  return final_ids;
-}
-
-using SubcmdFn =
-    std::expected<int, std::string> (App::*)(const std::vector<std::string> &);
-
-struct SubcmdRoute {
-  std::string_view name;
-  SubcmdFn handler;
-};
-
-[[nodiscard]] std::expected<int, std::string>
-dispatch_subcommand_table(App &app, const std::string &cmd_name,
-                          const std::vector<std::string> &sub_args,
-                          std::span<const SubcmdRoute> routes) {
-  if (sub_args.empty() || sub_args[0] == "-h" || sub_args[0] == "--help") {
-    App::print_command_help(cmd_name, fmt::OutputFormat::Auto);
-    return 0;
-  }
-  const std::string &sub = sub_args[0];
-  std::vector<std::string> sub_opts(sub_args.begin() + 1, sub_args.end());
-  for (const auto &route : routes) {
-    if (route.name == sub) {
-      return (app.*route.handler)(sub_opts);
-    }
-  }
-  App::print_command_help(cmd_name, fmt::OutputFormat::Auto);
-  return app.fail(ExitCode::Usage,
-                  "Unknown " + cmd_name + " subcommand: " + sub);
-}
-
-[[nodiscard]] bool wants_all_help(const std::vector<std::string> &args) {
-  return std::ranges::any_of(args,
-                             [](const std::string &arg) {
-                               return arg == "--help=all" || arg == "-H";
-                             }) ||
-         (args.size() >= 2 && (args[0] == "--help" || args[0] == "help") &&
-          args[1] == "all");
-}
-
-} // namespace
-
 std::expected<int64_t, std::string>
 App::send_message_and_wait(const std::string &payload, double timeout_seconds) {
   if (!client_) {
     return std::unexpected("TDLib client is not initialized");
   }
 
-  struct SendResult {
-    std::mutex mutex;
-    std::condition_variable cv;
-    bool finished = false;
-    bool success = false;
-    int64_t final_id = 0;
-    int64_t pending_id = 0;
-    std::string error;
-    std::unordered_map<int64_t, int64_t> succeeded_ids;
-    std::unordered_map<int64_t, std::string> failed_ids;
-  };
-
-  auto state = std::make_shared<SendResult>();
-
-  auto update_guard = client_->subscribe_update([state](const JsonValue &val) {
-    const auto type = val.get_type().value_or("");
-    if (type == "updateMessageSendSucceeded") {
-      const auto [old_id, new_id] = extract_send_ids(val);
-      std::scoped_lock lock(state->mutex);
-      if (old_id != 0) {
-        state->succeeded_ids[old_id] = (new_id != 0) ? new_id : old_id;
-      }
-      if (new_id != 0) {
-        state->succeeded_ids[new_id] = new_id;
-      }
-      if (state->pending_id != 0 &&
-          (old_id == state->pending_id || new_id == state->pending_id)) {
-        state->finished = true;
-        state->success = true;
-        state->final_id = (new_id != 0) ? new_id : old_id;
-        state->cv.notify_one();
-      }
-    } else if (type == "updateMessageSendFailed") {
-      const auto [old_id, new_id] = extract_send_ids(val);
-      const std::string err_formatted = format_send_failed_error(val);
-      std::scoped_lock lock(state->mutex);
-      if (old_id != 0) {
-        state->failed_ids[old_id] = err_formatted;
-      }
-      if (new_id != 0) {
-        state->failed_ids[new_id] = err_formatted;
-      }
-      if (state->pending_id != 0 &&
-          (old_id == state->pending_id || new_id == state->pending_id)) {
-        state->finished = true;
-        state->success = false;
-        state->error = err_formatted;
-        state->cv.notify_one();
-      }
-    }
-  });
+  auto state = std::make_shared<SingleSendState>();
+  auto update_guard = client_->subscribe_update(
+      [state](const JsonValue &val) { handle_single_send_update(state, val); });
 
   auto res = client_->send_request("sendMessage", payload, timeout_seconds);
   if (!res) {
@@ -586,76 +905,16 @@ App::send_message_and_wait(const std::string &payload, double timeout_seconds) {
     return returned_id;
   }
 
-  {
-    std::scoped_lock lock(state->mutex);
-    state->pending_id = returned_id;
-    if (auto it = state->succeeded_ids.find(returned_id);
-        it != state->succeeded_ids.end()) {
-      state->finished = true;
-      state->success = true;
-      state->final_id = it->second;
-    } else if (auto fail_it = state->failed_ids.find(returned_id);
-               fail_it != state->failed_ids.end()) {
-      state->finished = true;
-      state->success = false;
-      state->error = fail_it->second;
-    }
-    if (state->finished) {
-      if (state->success) {
-        return state->final_id;
-      }
-      return std::unexpected(state->error);
-    }
-  }
-
-  std::unique_lock<std::mutex> lock(state->mutex);
-  const bool signaled =
-      state->cv.wait_for(lock, std::chrono::duration<double>(timeout_seconds),
-                         [&] { return state->finished; });
-
-  if (!signaled) {
-    grm::log::warn("Timeout waiting for updateMessageSendSucceeded, proceeding "
-                   "with local ID: " +
-                   std::to_string(returned_id));
-    return returned_id;
-  }
-
-  if (!state->success) {
-    return std::unexpected(state->error);
-  }
-  return state->final_id;
+  return await_single_send_completion(
+      state, returned_id, std::chrono::duration<double>(timeout_seconds));
 }
 
 std::expected<std::vector<int64_t>, std::string>
 App::wait_for_batch_send(TdClient &client, const std::string &method_name,
                          const std::string &payload, double timeout_seconds) {
   auto state = std::make_shared<BatchSendState>();
-
-  auto update_guard = client.subscribe_update([state](const JsonValue &val) {
-    const auto type = val.get_type().value_or("");
-    if (type == "updateMessageSendSucceeded") {
-      const auto [old_id, new_id] = extract_send_ids(val);
-      std::scoped_lock lock(state->mutex);
-      if (old_id != 0) {
-        state->succeeded_ids[old_id] = (new_id != 0) ? new_id : old_id;
-      }
-      if (new_id != 0) {
-        state->succeeded_ids[new_id] = new_id;
-      }
-      evaluate_batch_completion(*state);
-    } else if (type == "updateMessageSendFailed") {
-      const auto [old_id, new_id] = extract_send_ids(val);
-      const std::string err_formatted = format_send_failed_error(val);
-      std::scoped_lock lock(state->mutex);
-      if (old_id != 0) {
-        state->failed_ids[old_id] = err_formatted;
-      }
-      if (new_id != 0) {
-        state->failed_ids[new_id] = err_formatted;
-      }
-      evaluate_batch_completion(*state);
-    }
-  });
+  auto update_guard = client.subscribe_update(
+      [state](const JsonValue &val) { handle_batch_send_update(state, val); });
 
   auto res = client.send_request(method_name, payload, timeout_seconds);
   if (!res) {
@@ -686,35 +945,9 @@ App::wait_for_batch_send(TdClient &client, const std::string &method_name,
   if (pending_to_wait.empty()) {
     return returned_ids;
   }
-
-  {
-    std::scoped_lock lock(state->mutex);
-    for (int64_t pid : pending_to_wait) {
-      state->pending_ids.insert(pid);
-    }
-    evaluate_batch_completion(*state);
-    if (state->finished) {
-      if (!state->success) {
-        return std::unexpected(state->error);
-      }
-      return resolve_final_batch_ids(returned_ids, state->succeeded_ids);
-    }
-  }
-
-  std::unique_lock<std::mutex> lock(state->mutex);
-  const bool signaled =
-      state->cv.wait_for(lock, std::chrono::duration<double>(timeout_seconds),
-                         [&] { return state->finished; });
-
-  if (!signaled) {
-    grm::log::warn("Timeout waiting for batch send completion (" + method_name +
-                   "), proceeding with returned IDs");
-    return returned_ids;
-  }
-  if (!state->success) {
-    return std::unexpected(state->error);
-  }
-  return resolve_final_batch_ids(returned_ids, state->succeeded_ids);
+  return await_batch_send_completion(
+      state, returned_ids, method_name, pending_to_wait,
+      std::chrono::duration<double>(timeout_seconds));
 }
 
 std::expected<std::vector<int64_t>, std::string>
@@ -794,37 +1027,29 @@ App::parse_login_args(const std::vector<std::string> &args) {
   return 0;
 }
 
-std::expected<int, std::string> App::run(const std::vector<std::string> &args) {
-  if (options_.version) {
-    print_version();
-    return 0;
-  }
-  if (args.empty()) {
-    print_usage(options_.format, options_.pretty);
-    return 0;
-  }
-  if (wants_all_help(args)) {
-    if (options_.format == fmt::OutputFormat::Json ||
-        options_.format == fmt::OutputFormat::JsonL) {
-      std::cout << CommandRegistry::get_instance().render_all_help_json(
-          options_.pretty);
-    } else {
-      std::cout << CommandRegistry::get_instance().render_all_help();
+std::expected<int, std::string>
+App::dispatch_command(const std::string &cmd,
+                      const std::vector<std::string> &sub_args) {
+  static constexpr std::array<SubcmdRoute, 14> kTopRoutes = {
+      {
+          {"auth", &App::cmd_auth},
+          {"config", &App::cmd_config},
+          {"doctor", &App::cmd_doctor},
+          {"daemon", &App::cmd_daemon},
+          {"watch", &App::cmd_watch},
+          {"member", &App::cmd_member},
+          {"invite", &App::cmd_invite},
+          {"user", &App::cmd_user},
+          {"session", &App::cmd_session},
+          {"search", &App::cmd_search},
+          {"story", &App::cmd_story},
+      },
+  };
+  for (const auto &route : kTopRoutes) {
+    if (route.name == cmd) {
+      return (this->*route.handler)(sub_args);
     }
-    return 0;
   }
-
-  const std::string &cmd = args[0];
-  if (cmd == "-h" || cmd == "--help" || cmd == "help") {
-    print_usage(options_.format, options_.pretty);
-    return 0;
-  }
-  if (cmd == "-V" || cmd == "--version" || cmd == "version") {
-    print_version();
-    return 0;
-  }
-
-  std::vector<std::string> sub_args(args.begin() + 1, args.end());
 
   if (cmd == "login") {
     if (is_help_requested(sub_args)) {
@@ -842,39 +1067,6 @@ std::expected<int, std::string> App::run(const std::vector<std::string> &args) {
       return 0;
     }
     return cmd_logout();
-  }
-  if (cmd == "auth") {
-    return cmd_auth(sub_args);
-  }
-  if (cmd == "config") {
-    return cmd_config(sub_args);
-  }
-  if (cmd == "doctor") {
-    return cmd_doctor(sub_args);
-  }
-  if (cmd == "daemon") {
-    return cmd_daemon(sub_args);
-  }
-  if (cmd == "watch") {
-    return cmd_watch(sub_args);
-  }
-  if (cmd == "member") {
-    return cmd_member(sub_args);
-  }
-  if (cmd == "invite") {
-    return cmd_invite(sub_args);
-  }
-  if (cmd == "user") {
-    return cmd_user(sub_args);
-  }
-  if (cmd == "session") {
-    return cmd_session(sub_args);
-  }
-  if (cmd == "search") {
-    return cmd_search(sub_args);
-  }
-  if (cmd == "story") {
-    return cmd_story(sub_args);
   }
   if (cmd == "completion") {
     return cmd_completion(sub_args);
@@ -894,12 +1086,10 @@ std::expected<int, std::string> App::run(const std::vector<std::string> &args) {
   }
   if (cmd == "status") {
     if (!sub_args.empty() && sub_args[0] == "current") {
-      std::vector<std::string> sub_opts(sub_args.begin() + 1, sub_args.end());
-      return cmd_status_current(sub_opts);
+      return cmd_status_current({sub_args.begin() + 1, sub_args.end()});
     }
     return cmd_status(sub_args);
   }
-
   if (cmd == "chat") {
     static constexpr std::array<SubcmdRoute, 14> kChatRoutes = {
         {
@@ -921,7 +1111,6 @@ std::expected<int, std::string> App::run(const std::vector<std::string> &args) {
     };
     return dispatch_subcommand_table(*this, "chat", sub_args, kChatRoutes);
   }
-
   if (cmd == "msg") {
     if (!sub_args.empty() && sub_args[0] == "tail") {
       std::vector<std::string> tail_args(sub_args.begin() + 1, sub_args.end());
@@ -953,7 +1142,6 @@ std::expected<int, std::string> App::run(const std::vector<std::string> &args) {
     };
     return dispatch_subcommand_table(*this, "msg", sub_args, kMsgRoutes);
   }
-
   if (cmd == "topic") {
     if (!sub_args.empty()) {
       const std::string &sub = sub_args[0];
@@ -977,7 +1165,6 @@ std::expected<int, std::string> App::run(const std::vector<std::string> &args) {
     };
     return dispatch_subcommand_table(*this, "topic", sub_args, kTopicRoutes);
   }
-
   if (cmd == "file") {
     static constexpr std::array<SubcmdRoute, 4> kFileRoutes = {
         {
@@ -992,6 +1179,40 @@ std::expected<int, std::string> App::run(const std::vector<std::string> &args) {
 
   print_usage(options_.format, options_.pretty);
   return fail(ExitCode::Usage, "Unknown command: " + cmd);
+}
+
+std::expected<int, std::string> App::run(const std::vector<std::string> &args) {
+  if (options_.version) {
+    print_version();
+    return 0;
+  }
+  if (args.empty()) {
+    print_usage(options_.format, options_.pretty);
+    return 0;
+  }
+  if (wants_all_help(args)) {
+    if (options_.format == fmt::OutputFormat::Json ||
+        options_.format == fmt::OutputFormat::JsonL) {
+      std::cout << CommandRegistry::get_instance().render_all_help_json(
+          options_.pretty);
+    } else {
+      std::cout << CommandRegistry::get_instance().render_all_help();
+    }
+    return 0;
+  }
+
+  const std::string &cmd = args[0];
+  if (cmd == "-h" || cmd == "--help" || cmd == "help") {
+    print_usage(options_.format, options_.pretty);
+    return 0;
+  }
+  if (cmd == "-V" || cmd == "--version" || cmd == "version") {
+    print_version();
+    return 0;
+  }
+
+  std::vector<std::string> sub_args(args.begin() + 1, args.end());
+  return dispatch_command(cmd, sub_args);
 }
 
 std::expected<int, std::string>
@@ -1019,7 +1240,9 @@ App::cmd_doctor(const std::vector<std::string> &args) {
     }
   }
 
+  ec.clear();
   const bool db_dir_exists = std::filesystem::exists(db_dir, ec) && !ec;
+  ec.clear();
   const bool session_exists =
       std::filesystem::exists(db_dir / "td.binlog", ec) && !ec;
   const bool credentials_ok = config_.api_id > 0 && !config_.api_hash.empty();
@@ -1067,61 +1290,29 @@ App::cmd_doctor(const std::vector<std::string> &args) {
 std::expected<JsonValue, std::string>
 App::parse_formatted_text(const std::string &text, const std::string &mode) {
   // NOLINTEND(bugprone-easily-swappable-parameters)
-  const std::string plain_payload = std::format(
-      R"({{
-        "@type": "formattedText",
-        "text": "{}",
-        "entities": []
-      }})",
-      escape_json_string(text));
-
+  const std::string plain_payload = build_plain_formatted_text(text);
   const std::string lower_mode = grm::str::to_lower_ascii(grm::trim(mode));
   if (text.empty() || lower_mode == "plain") {
     return JsonValue::parse(plain_payload);
   }
 
-  if (lower_mode == "html") {
+  if (lower_mode == "html" || lower_mode == "markdownv2" ||
+      lower_mode == "markdown_v2") {
+    const bool is_html = (lower_mode == "html");
+    const std::string_view label = is_html ? "HTML" : "MarkdownV2";
     if (!client_) {
-      return std::unexpected(
-          "TDLib client is not initialized; cannot parse HTML entities");
+      return std::unexpected(std::format(
+          "TDLib client is not initialized; cannot parse {} entities", label));
     }
-    const std::string payload = std::format(
-        R"({{
-          "@type": "parseTextEntities",
-          "text": "{}",
-          "parse_mode": {{
-            "@type": "textParseModeHTML"
-          }}
-        }})",
-        escape_json_string(text));
-
-    auto res = client_->send_request("parseTextEntities", payload, 5.0);
+    const std::string_view parse_mode_json =
+        is_html ? R"({"@type": "textParseModeHTML"})"
+                : R"({"@type": "textParseModeMarkdown", "version": 2})";
+    auto res = client_->send_request(
+        "parseTextEntities",
+        build_parse_entities_payload(text, parse_mode_json), 5.0);
     if (!res) {
-      return std::unexpected("Failed to parse HTML entities: " + res.error());
-    }
-    return *res;
-  }
-
-  if (lower_mode == "markdownv2" || lower_mode == "markdown_v2") {
-    if (!client_) {
       return std::unexpected(
-          "TDLib client is not initialized; cannot parse MarkdownV2 entities");
-    }
-    const std::string payload = std::format(
-        R"({{
-          "@type": "parseTextEntities",
-          "text": "{}",
-          "parse_mode": {{
-            "@type": "textParseModeMarkdown",
-            "version": 2
-          }}
-        }})",
-        escape_json_string(text));
-
-    auto res = client_->send_request("parseTextEntities", payload, 5.0);
-    if (!res) {
-      return std::unexpected("Failed to parse MarkdownV2 entities: " +
-                             res.error());
+          std::format("Failed to parse {} entities: {}", label, res.error()));
     }
     return *res;
   }
@@ -1133,17 +1324,7 @@ App::parse_formatted_text(const std::string &text, const std::string &mode) {
   // Default: Human-friendly Markdown (v3) matching Telegram Desktop/Mobile
   // clients. Tolerates unescaped punctuation and parses **bold**, __italic__,
   // ~~strike~~, ||spoiler||, `code`, and URLs.
-  const std::string payload = std::format(
-      R"({{
-        "@type": "parseMarkdown",
-        "text": {{
-          "@type": "formattedText",
-          "text": "{}",
-          "entities": []
-        }}
-      }})",
-      escape_json_string(text));
-
+  const std::string payload = payloads::build_parse_markdown_payload(text);
   auto res = client_->send_request("parseMarkdown", payload, 5.0);
   if (!res) {
     grm::log::debug("parseMarkdown failed: " + res.error() +
@@ -1153,88 +1334,6 @@ App::parse_formatted_text(const std::string &text, const std::string &mode) {
 
   return *res;
 }
-
-namespace {
-
-[[nodiscard]] std::string_view rpc_exit_code_name(ExitCode code) noexcept {
-  switch (code) {
-  case ExitCode::Ok:
-    return "ok";
-  case ExitCode::Error:
-    return "error";
-  case ExitCode::Usage:
-    return "usage_error";
-  case ExitCode::Auth:
-    return "auth_error";
-  case ExitCode::TdError:
-    return "tdlib_error";
-  case ExitCode::Timeout:
-    return "timeout";
-  case ExitCode::PartialBatch:
-    return "partial_batch";
-  }
-  return "error";
-}
-
-[[nodiscard]] bool
-is_daemon_disallowed_rpc(const std::vector<std::string> &argv) noexcept {
-  if (argv.empty()) {
-    return false;
-  }
-  const std::string_view cmd = argv[0];
-  if (cmd == "daemon" || cmd == "login" || cmd == "logout") {
-    return true;
-  }
-  return cmd == "auth" && argv.size() >= 2 &&
-         (argv[1] == "login" || argv[1] == "logout");
-}
-
-void emit_daemon_rpc_error(ExitCode code, const std::string &msg,
-                           const CliOptions &opts, std::ostream &err) {
-  const auto resolved = fmt::resolve_format(opts.format);
-  if (resolved == fmt::OutputFormat::Json ||
-      resolved == fmt::OutputFormat::JsonL ||
-      resolved == fmt::OutputFormat::Csv) {
-    fmt::Formatter::print_error(
-        {
-            .code = static_cast<int>(code),
-            .error_type = std::string(rpc_exit_code_name(code)),
-            .message = msg,
-            .remediation = "",
-        },
-        opts.format, opts.color_mode, err, opts.pretty);
-  } else {
-    log::error(msg);
-  }
-}
-
-[[nodiscard]] CliOptions
-cli_options_from_daemon_request(const DaemonRequest &req,
-                                bool resolve_auto_for_rpc) {
-  CliOptions opts;
-  opts.format = req.format;
-  opts.color_mode = req.color_mode;
-  if (resolve_auto_for_rpc) {
-    if (opts.format == fmt::OutputFormat::Auto) {
-      opts.format =
-          req.is_tty ? fmt::OutputFormat::Human : fmt::OutputFormat::Plain;
-    }
-    if (opts.color_mode == fmt::ColorMode::Auto) {
-      const char *no_color = std::getenv("NO_COLOR");
-      const bool no_color_set = (no_color != nullptr && no_color[0] != '\0');
-      opts.color_mode = (req.is_tty && !no_color_set) ? fmt::ColorMode::Always
-                                                      : fmt::ColorMode::Never;
-    }
-  }
-  opts.name_format = req.name_format;
-  opts.verbosity = req.verbosity;
-  opts.fields = req.fields;
-  opts.pretty = req.pretty;
-  opts.dry_run = req.dry_run;
-  return opts;
-}
-
-} // namespace
 
 AdminRuntime App::make_admin_runtime() {
   return AdminRuntime{
@@ -1293,20 +1392,24 @@ WatchCallbacks App::make_watch_callbacks() {
 int App::execute_daemon_rpc(const DaemonRequest &req, std::ostream &err) {
   const CliOptions saved_opts = options_;
   const ExitCode saved_exit = last_exit_code_;
-  const log::VerbosityLevel saved_verb = log::get_verbosity();
 
   options_ = cli_options_from_daemon_request(req, true);
   options_.profile = saved_opts.profile;
   options_.custom_config_path = saved_opts.custom_config_path;
   options_.use_test_dc = saved_opts.use_test_dc;
   last_exit_code_ = ExitCode::Ok;
-  log::set_verbosity(options_.verbosity);
+
+  // Route thread-local logs & RPC verbosity to `err` without mutating global
+  // LoggerState::verbosity or std::cerr.rdbuf() used by background TdClient.
+  log::ScopedThreadLogSink rpc_log_guard(
+      [&err](std::string_view line) { err << line << std::flush; },
+      options_.verbosity);
 
   int exit_code = 0;
   if (is_daemon_disallowed_rpc(req.argv)) {
     const std::string msg =
         "Command '" + req.argv[0] + "' must execute locally outside the daemon";
-    emit_daemon_rpc_error(ExitCode::Usage, msg, options_, err);
+    emit_error(ExitCode::Usage, msg, options_, err);
     exit_code = static_cast<int>(ExitCode::Usage);
   } else {
     auto res = run(req.argv);
@@ -1314,7 +1417,7 @@ int App::execute_daemon_rpc(const DaemonRequest &req, std::ostream &err) {
       const ExitCode code = (last_exit_code_ != ExitCode::Ok)
                                 ? last_exit_code_
                                 : classify_error(res.error());
-      emit_daemon_rpc_error(code, res.error(), options_, err);
+      emit_error(code, res.error(), options_, err);
       exit_code = static_cast<int>(code);
     } else {
       exit_code = *res;
@@ -1323,7 +1426,6 @@ int App::execute_daemon_rpc(const DaemonRequest &req, std::ostream &err) {
 
   options_ = saved_opts;
   last_exit_code_ = saved_exit;
-  log::set_verbosity(saved_verb);
   return exit_code;
 }
 
@@ -1346,53 +1448,8 @@ DaemonCallbacks App::make_daemon_callbacks() {
                  const std::function<bool(std::string_view)> &emit_out,
                  const std::function<bool(std::string_view)> &emit_err,
                  const std::function<bool()> &is_cancelled) -> int {
-        const CliOptions watch_opts =
-            cli_options_from_daemon_request(req, false);
-        if (!client_) {
-          (void)emit_err("TDLib client is not initialized\n");
-          return static_cast<int>(ExitCode::Auth);
-        }
-
-        std::vector<std::string> watch_args;
-        if (req.argv.size() >= 2 && req.argv[0] == "msg" &&
-            req.argv[1] == "tail") {
-          watch_args.assign(req.argv.begin() + 2, req.argv.end());
-        } else if (!req.argv.empty() && req.argv[0] == "watch") {
-          watch_args.assign(req.argv.begin() + 1, req.argv.end());
-        } else {
-          watch_args = req.argv;
-        }
-
-        ExitCode watch_exit = ExitCode::Ok;
-        WatchCallbacks wcb{
-            .on_output = emit_out,
-            .on_error = emit_err,
-            .poll_cancelled = is_cancelled,
-        };
-        auto res = run_watch_command(*client_, watch_opts, watch_args,
-                                     std::move(wcb), watch_exit);
-        if (!res) {
-          const auto resolved = fmt::resolve_format(watch_opts.format);
-          if (resolved == fmt::OutputFormat::Json ||
-              resolved == fmt::OutputFormat::JsonL ||
-              resolved == fmt::OutputFormat::Csv) {
-            std::ostringstream err_oss;
-            fmt::Formatter::print_error(
-                {
-                    .code = static_cast<int>(watch_exit),
-                    .error_type = std::string(rpc_exit_code_name(watch_exit)),
-                    .message = res.error(),
-                    .remediation = "",
-                },
-                watch_opts.format, watch_opts.color_mode, err_oss,
-                watch_opts.pretty);
-            (void)emit_err(err_oss.str());
-          } else {
-            (void)emit_err(std::format("[ERROR] {}\n", res.error()));
-          }
-          return static_cast<int>(watch_exit);
-        }
-        return *res;
+        return run_daemon_watch_session(client_.get(), req, emit_out, emit_err,
+                                        is_cancelled);
       },
       .executable_path = {},
   };

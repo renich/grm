@@ -1,12 +1,97 @@
+/// @file td_client.cpp
+/// @brief Thread-safe TDLib JSON client lifecycle, promise-matched request
+/// dispatch, and sensitive payload redaction.
 #include "grm/td_client.hpp"
 #include "grm/logger.hpp"
 #include <chrono>
 #include <format>
-#include <iostream>
 #include <json-c/json.h>
+#include <stdexcept>
 #include <td/telegram/td_json_client.h>
 
 namespace grm {
+
+namespace {
+
+// Redact payloads carrying 2FA passwords, auth codes, phone numbers, or DB
+// encryption keys so `-d`/`--debug` never logs secrets in plaintext.
+[[nodiscard]] bool is_sensitive_type(std::string_view type) noexcept {
+  return type == "checkAuthenticationPassword" ||
+         type == "checkAuthenticationCode" ||
+         type == "setAuthenticationPhoneNumber" ||
+         type == "checkDatabaseEncryptionKey" ||
+         type == "setDatabaseEncryptionKey" ||
+         type == "checkAuthenticationEmailCode" ||
+         type == "transferChatOwnership";
+}
+
+struct TdRequestSpec {
+  std::string_view type;
+  std::string_view payload_json;
+  std::string_view extra_id;
+};
+
+[[nodiscard]] std::expected<std::string, std::string>
+serialize_td_request(const TdRequestSpec &spec) {
+  json_object *raw_obj = nullptr;
+  if (spec.payload_json.empty() || spec.payload_json == "{}") {
+    raw_obj = json_object_new_object();
+  } else {
+    raw_obj = json_tokener_parse(std::string(spec.payload_json).c_str());
+    if (raw_obj == nullptr ||
+        json_object_is_type(raw_obj, json_type_object) == 0) {
+      if (raw_obj != nullptr) {
+        json_c_put(raw_obj);
+      }
+      return std::unexpected(std::format(
+          "Failed to parse JSON payload for request '{}'", spec.type));
+    }
+  }
+
+  json_object_object_add(
+      raw_obj, "@type", json_object_new_string(std::string(spec.type).c_str()));
+  if (!spec.extra_id.empty()) {
+    json_object_object_add(
+        raw_obj, "@extra",
+        json_object_new_string(std::string(spec.extra_id).c_str()));
+  }
+
+  const char *serialized = json_object_to_json_string_ext(
+      raw_obj, JSON_C_TO_STRING_PLAIN | JSON_C_TO_STRING_NOSLASHESCAPE);
+  std::string out = (serialized != nullptr) ? serialized : "{}";
+  json_c_put(raw_obj);
+  return out;
+}
+
+[[nodiscard]] std::expected<JsonValue, std::string>
+await_td_future(std::future<JsonValue> &fut, std::string_view type,
+                double timeout_seconds, std::string_view extra_id,
+                std::mutex &promises_mutex,
+                std::unordered_map<std::string, std::promise<JsonValue>>
+                    &pending_promises) {
+  const auto status =
+      fut.wait_for(std::chrono::duration<double>(timeout_seconds));
+  if (status == std::future_status::timeout) {
+    std::scoped_lock lock(promises_mutex);
+    pending_promises.erase(std::string(extra_id));
+    return std::unexpected("Request timed out (" + std::string(type) + ")");
+  }
+
+  try {
+    auto val = fut.get();
+    if (auto t = val.get_type(); t && *t == "error") {
+      const std::string msg =
+          val.get_string("message").value_or("Unknown TDLib error");
+      const int64_t code = val.get_int("code").value_or(0);
+      return std::unexpected(std::format("TDLib Error [{}]: {}", code, msg));
+    }
+    return val;
+  } catch (const std::exception &e) {
+    return std::unexpected(e.what());
+  }
+}
+
+} // namespace
 
 TdClient::TdClient(Config config) : config_(std::move(config)) {}
 
@@ -99,57 +184,34 @@ std::string TdClient::generate_extra_id() {
 TdClient::CallbackGuard::~CallbackGuard() { reset(); }
 
 void TdClient::CallbackGuard::reset() {
-  if (client_ && id_ != 0) {
+  if (client_ != nullptr && id_ != 0) {
     client_->unsubscribe_update(id_);
     client_ = nullptr;
     id_ = 0;
   }
 }
 
-namespace {
-bool is_sensitive_type(std::string_view type) noexcept {
-  return type == "checkAuthenticationPassword" ||
-         type == "checkAuthenticationCode" ||
-         type == "setAuthenticationPhoneNumber" ||
-         type == "checkDatabaseEncryptionKey" ||
-         type == "setDatabaseEncryptionKey" ||
-         type == "checkAuthenticationEmailCode";
-}
-} // namespace
-
 void TdClient::send_async(const std::string &type,
                           std::string_view payload_json) const {
   const int cid = client_id_.load();
-  if (cid < 0)
+  if (cid < 0) {
     return;
-
-  json_object *raw_obj = nullptr;
-  if (payload_json.empty() || payload_json == "{}") {
-    raw_obj = json_object_new_object();
-  } else {
-    raw_obj = json_tokener_parse(std::string(payload_json).c_str());
-    if (!raw_obj || !json_object_is_type(raw_obj, json_type_object)) {
-      if (raw_obj)
-        json_c_put(raw_obj);
-      grm::log::error(std::format(
-          "Failed to parse JSON payload for async request '{}'", type));
-      return;
-    }
   }
 
-  json_object_object_add(raw_obj, "@type",
-                         json_object_new_string(type.c_str()));
+  auto serialized = serialize_td_request({type, payload_json, ""});
+  if (!serialized) {
+    grm::log::error(std::format(
+        "Failed to parse JSON payload for async request '{}'", type));
+    return;
+  }
 
-  const char *str = json_object_to_json_string_ext(
-      raw_obj, JSON_C_TO_STRING_PLAIN | JSON_C_TO_STRING_NOSLASHESCAPE);
   if (is_sensitive_type(type)) {
     grm::log::debug(std::format(
         R"(TD_ASYNC_SEND: {{"@type": "{}", ... [REDACTED]}})", type));
   } else {
-    grm::log::debug("TD_ASYNC_SEND: " + std::string(str));
+    grm::log::debug("TD_ASYNC_SEND: " + *serialized);
   }
-  td_send(cid, str);
-  json_c_put(raw_obj);
+  td_send(cid, serialized->c_str());
 }
 
 std::expected<JsonValue, std::string>
@@ -162,73 +224,34 @@ TdClient::send_request(const std::string &type, std::string_view payload_json,
 
   const std::string extra_id = generate_extra_id();
   std::future<JsonValue> fut;
-
   {
     std::scoped_lock lock(promises_mutex_);
     fut = pending_promises_[extra_id].get_future();
   }
 
-  json_object *raw_obj = nullptr;
-  if (payload_json.empty() || payload_json == "{}") {
-    raw_obj = json_object_new_object();
-  } else {
-    raw_obj = json_tokener_parse(std::string(payload_json).c_str());
-    if (!raw_obj || !json_object_is_type(raw_obj, json_type_object)) {
-      if (raw_obj)
-        json_c_put(raw_obj);
-      {
-        std::scoped_lock lock(promises_mutex_);
-        pending_promises_.erase(extra_id);
-      }
-      return std::unexpected(
-          std::format("Failed to parse JSON payload for request '{}'", type));
-    }
+  auto serialized = serialize_td_request({type, payload_json, extra_id});
+  if (!serialized) {
+    std::scoped_lock lock(promises_mutex_);
+    pending_promises_.erase(extra_id);
+    return std::unexpected(serialized.error());
   }
 
-  json_object_object_add(raw_obj, "@type",
-                         json_object_new_string(type.c_str()));
-  json_object_object_add(raw_obj, "@extra",
-                         json_object_new_string(extra_id.c_str()));
-
-  const char *str = json_object_to_json_string_ext(
-      raw_obj, JSON_C_TO_STRING_PLAIN | JSON_C_TO_STRING_NOSLASHESCAPE);
   if (is_sensitive_type(type)) {
     grm::log::debug(
         std::format(R"({{"@type": "{}", "@extra": "{}", ... [REDACTED]}})",
                     type, extra_id));
   } else {
-    grm::log::debug("TD_SEND: " + std::string(str));
+    grm::log::debug("TD_SEND: " + *serialized);
   }
-  td_send(cid, str);
+  td_send(cid, serialized->c_str());
 
-  json_c_put(raw_obj);
-
-  const auto status =
-      fut.wait_for(std::chrono::duration<double>(timeout_seconds));
-
-  if (status == std::future_status::timeout) {
-    std::scoped_lock lock(promises_mutex_);
-    pending_promises_.erase(extra_id);
-    return std::unexpected("Request timed out (" + type + ")");
-  }
-
-  try {
-    auto val = fut.get();
-    if (auto t = val.get_type(); t && *t == "error") {
-      const std::string msg =
-          val.get_string("message").value_or("Unknown TDLib error");
-      const int64_t code = val.get_int("code").value_or(0);
-      return std::unexpected(std::format("TDLib Error [{}]: {}", code, msg));
-    }
-    return val;
-  } catch (const std::exception &e) {
-    return std::unexpected(e.what());
-  }
+  return await_td_future(fut, type, timeout_seconds, extra_id, promises_mutex_,
+                         pending_promises_);
 }
 
 TdClient::CallbackGuard TdClient::subscribe_update(UpdateCallback callback) {
   std::scoped_lock lock(callback_mutex_);
-  uint64_t id = next_callback_id_++;
+  const uint64_t id = next_callback_id_++;
   callbacks_[id] = std::move(callback);
   return {this, id};
 }
@@ -245,7 +268,7 @@ void TdClient::on_update(UpdateCallback callback) {
 void TdClient::receiver_loop() {
   while (is_running_) {
     const char *raw_res = td_receive(0.5);
-    if (!raw_res) {
+    if (raw_res == nullptr) {
       continue;
     }
 

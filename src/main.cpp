@@ -1,3 +1,6 @@
+/// @file main.cpp
+/// @brief CLI entrypoint, global flag parsing, TTY termios restoration, and
+/// transparent profile daemon IPC routing.
 #include "grm/app.hpp"
 #include "grm/config.hpp"
 #include "grm/daemon.hpp"
@@ -6,11 +9,12 @@
 #include "grm/string_utils.hpp"
 
 #include <csignal>
+#include <cstdlib>
 #include <filesystem>
 #include <iostream>
+#include <optional>
 #include <span>
 #include <string_view>
-#include <system_error>
 #include <termios.h>
 #include <unistd.h>
 #include <vector>
@@ -53,63 +57,6 @@ void install_signal_handlers() {
   sigaction(SIGTERM, &sa, nullptr);
 }
 
-bool parse_output_format(std::string_view fmt_val,
-                         grm::fmt::OutputFormat &out) {
-  if (fmt_val == "human") {
-    out = grm::fmt::OutputFormat::Human;
-    return true;
-  }
-  if (fmt_val == "markdown") {
-    out = grm::fmt::OutputFormat::Markdown;
-    return true;
-  }
-  if (fmt_val == "json") {
-    out = grm::fmt::OutputFormat::Json;
-    return true;
-  }
-  if (fmt_val == "jsonl" || fmt_val == "ndjson") {
-    out = grm::fmt::OutputFormat::JsonL;
-    return true;
-  }
-  if (fmt_val == "plain") {
-    out = grm::fmt::OutputFormat::Plain;
-    return true;
-  }
-  if (fmt_val == "csv") {
-    out = grm::fmt::OutputFormat::Csv;
-    return true;
-  }
-  return false;
-}
-
-bool parse_color_mode(std::string_view color_val, grm::fmt::ColorMode &out) {
-  if (color_val == "always") {
-    out = grm::fmt::ColorMode::Always;
-    return true;
-  }
-  if (color_val == "never") {
-    out = grm::fmt::ColorMode::Never;
-    return true;
-  }
-  if (color_val == "auto") {
-    out = grm::fmt::ColorMode::Auto;
-    return true;
-  }
-  return false;
-}
-
-bool parse_name_format(std::string_view nf_val, grm::NameFormat &out) {
-  if (nf_val == "fullname" || nf_val == "full_name" || nf_val == "full") {
-    out = grm::NameFormat::Fullname;
-    return true;
-  }
-  if (nf_val == "username") {
-    out = grm::NameFormat::Username;
-    return true;
-  }
-  return false;
-}
-
 void parse_fields_csv(std::string_view csv, std::vector<std::string> &out) {
   size_t start = 0;
   while (start <= csv.size()) {
@@ -128,43 +75,9 @@ void parse_fields_csv(std::string_view csv, std::vector<std::string> &out) {
   }
 }
 
-std::string_view exit_code_name(grm::ExitCode code) {
-  switch (code) {
-  case grm::ExitCode::Ok:
-    return "ok";
-  case grm::ExitCode::Error:
-    return "error";
-  case grm::ExitCode::Usage:
-    return "usage_error";
-  case grm::ExitCode::Auth:
-    return "auth_error";
-  case grm::ExitCode::TdError:
-    return "tdlib_error";
-  case grm::ExitCode::Timeout:
-    return "timeout";
-  case grm::ExitCode::PartialBatch:
-    return "partial_batch";
-  }
-  return "error";
-}
-
-int emit_cli_error(grm::ExitCode code, const std::string &msg,
-                   const grm::CliOptions &options) {
-  const auto resolved = grm::fmt::resolve_format(options.format);
-  if (resolved == grm::fmt::OutputFormat::Json ||
-      resolved == grm::fmt::OutputFormat::JsonL ||
-      resolved == grm::fmt::OutputFormat::Csv) {
-    grm::fmt::Formatter::print_error(
-        {
-            .code = static_cast<int>(code),
-            .error_type = std::string(exit_code_name(code)),
-            .message = msg,
-            .remediation = "",
-        },
-        options.format, options.color_mode, std::cerr, options.pretty);
-  } else {
-    grm::log::error(msg);
-  }
+[[nodiscard]] int emit_cli_error(grm::ExitCode code, const std::string &msg,
+                                 const grm::CliOptions &options) {
+  grm::App::emit_error(code, msg, options, std::cerr);
   return static_cast<int>(code);
 }
 
@@ -182,6 +95,69 @@ extract_arg_value(std::span<char *> args, size_t &index, std::string_view arg,
     return std::unexpected("Missing argument for " + std::string(arg));
   }
   return std::string_view(args[++index]);
+}
+
+[[nodiscard]] std::expected<void, std::string>
+parse_global_value_flag(std::span<char *> args, size_t &i, std::string_view arg,
+                        grm::CliOptions &options, bool &name_format_explicit) {
+  if (arg == "--profile" || arg.starts_with("--profile=")) {
+    auto val = extract_arg_value(args, i, arg, "--profile=");
+    if (!val) {
+      return std::unexpected(val.error());
+    }
+    options.profile = std::string(*val);
+  } else if (arg == "--fields" || arg.starts_with("--fields=")) {
+    auto val = extract_arg_value(args, i, arg, "--fields=");
+    if (!val) {
+      return std::unexpected(val.error());
+    }
+    parse_fields_csv(*val, options.fields);
+  } else if (arg == "-c" || arg == "--config" || arg.starts_with("--config=")) {
+    auto val = extract_arg_value(args, i, arg, "--config=");
+    if (!val) {
+      return std::unexpected(val.error());
+    }
+    options.custom_config_path = std::string(*val);
+  } else if (arg == "-F" || arg == "--format" || arg.starts_with("--format=")) {
+    auto val = extract_arg_value(args, i, arg, "--format=");
+    if (!val) {
+      return std::unexpected(val.error());
+    }
+    auto parsed = grm::parse_output_format(*val);
+    if (!parsed) {
+      return std::unexpected(
+          "Invalid output format: '" + std::string(*val) +
+          "' (expected: human, markdown, json, jsonl, plain, csv)");
+    }
+    options.format = *parsed;
+  } else if (arg == "--color" || arg.starts_with("--color=")) {
+    auto val = extract_arg_value(args, i, arg, "--color=");
+    if (!val) {
+      return std::unexpected(val.error());
+    }
+    auto parsed = grm::parse_color_mode(*val);
+    if (!parsed) {
+      return std::unexpected("Invalid color mode: '" + std::string(*val) +
+                             "' (expected: auto, always, never)");
+    }
+    options.color_mode = *parsed;
+  } else if (arg == "-N" || arg == "--name-format" ||
+             arg.starts_with("--name-format=")) {
+    auto val = extract_arg_value(args, i, arg, "--name-format=");
+    if (!val) {
+      return std::unexpected(val.error());
+    }
+    auto parsed = grm::parse_name_format(*val);
+    if (!parsed) {
+      return std::unexpected("Invalid name format: '" + std::string(*val) +
+                             "' (expected: username, fullname)");
+    }
+    options.name_format = *parsed;
+    name_format_explicit = true;
+  } else {
+    return std::unexpected("Unknown global option: " + std::string(arg));
+  }
+  return {};
 }
 
 [[nodiscard]] std::expected<void, std::string>
@@ -236,58 +212,10 @@ parse_global_cli_args(std::span<char *> args, grm::CliOptions &options,
     } else if (arg == "--full-name" || arg == "--fullname") {
       options.name_format = grm::NameFormat::Fullname;
       name_format_explicit = true;
-    } else if (arg == "--profile" || arg.starts_with("--profile=")) {
-      auto val = extract_arg_value(args, i, arg, "--profile=");
-      if (!val) {
-        return std::unexpected(val.error());
-      }
-      options.profile = std::string(*val);
-    } else if (arg == "--fields" || arg.starts_with("--fields=")) {
-      auto val = extract_arg_value(args, i, arg, "--fields=");
-      if (!val) {
-        return std::unexpected(val.error());
-      }
-      parse_fields_csv(*val, options.fields);
-    } else if (arg == "-c" || arg == "--config" ||
-               arg.starts_with("--config=")) {
-      auto val = extract_arg_value(args, i, arg, "--config=");
-      if (!val) {
-        return std::unexpected(val.error());
-      }
-      options.custom_config_path = std::string(*val);
-    } else if (arg == "-F" || arg == "--format" ||
-               arg.starts_with("--format=")) {
-      auto val = extract_arg_value(args, i, arg, "--format=");
-      if (!val) {
-        return std::unexpected(val.error());
-      }
-      if (!parse_output_format(*val, options.format)) {
-        return std::unexpected(
-            "Invalid output format: '" + std::string(*val) +
-            "' (expected: human, markdown, json, jsonl, plain, csv)");
-      }
-    } else if (arg == "--color" || arg.starts_with("--color=")) {
-      auto val = extract_arg_value(args, i, arg, "--color=");
-      if (!val) {
-        return std::unexpected(val.error());
-      }
-      if (!parse_color_mode(*val, options.color_mode)) {
-        return std::unexpected("Invalid color mode: '" + std::string(*val) +
-                               "' (expected: auto, always, never)");
-      }
-    } else if (arg == "-N" || arg == "--name-format" ||
-               arg.starts_with("--name-format=")) {
-      auto val = extract_arg_value(args, i, arg, "--name-format=");
-      if (!val) {
-        return std::unexpected(val.error());
-      }
-      if (!parse_name_format(*val, options.name_format)) {
-        return std::unexpected("Invalid name format: '" + std::string(*val) +
-                               "' (expected: username, fullname)");
-      }
-      name_format_explicit = true;
-    } else {
-      return std::unexpected("Unknown global option: " + std::string(arg));
+    } else if (auto v = parse_global_value_flag(args, i, arg, options,
+                                                name_format_explicit);
+               !v) {
+      return std::unexpected(v.error());
     }
   }
   if (options.force_daemon && options.no_daemon) {
@@ -316,11 +244,8 @@ is_read_only_invocation(const grm::CliOptions &options,
       (command_args[1] == "path" || command_args[1] == "get")) {
     return true;
   }
-  if (cmd == "daemon" && command_args.size() >= 2 &&
-      (command_args[1] == "status" || command_args[1] == "systemd")) {
-    return true;
-  }
-  return false;
+  return cmd == "daemon" && command_args.size() >= 2 &&
+         (command_args[1] == "status" || command_args[1] == "systemd");
 }
 
 [[nodiscard]] bool
@@ -344,20 +269,7 @@ is_local_only_command(const grm::CliOptions &options,
                         command_args[1] == "logout")) {
     return true;
   }
-  return false;
-}
-
-[[nodiscard]] std::filesystem::path
-resolve_self_executable_path(const char *argv0) {
-  std::error_code ec;
-  auto self_exe = std::filesystem::read_symlink("/proc/self/exe", ec);
-  if (!ec && !self_exe.empty()) {
-    return self_exe;
-  }
-  if (argv0 != nullptr && argv0[0] != '\0') {
-    return {argv0};
-  }
-  return "/usr/bin/grm";
+  return grm::is_interactive_or_stdin_command(command_args);
 }
 
 void apply_config_defaults(grm::CliOptions &options, const grm::Config &cfg,
@@ -374,6 +286,70 @@ void apply_config_defaults(grm::CliOptions &options, const grm::Config &cfg,
       cfg.default_name_format != grm::NameFormat::Username) {
     options.name_format = cfg.default_name_format;
   }
+}
+
+[[nodiscard]] std::optional<int>
+try_execute_via_daemon(const grm::Config &cfg, const grm::CliOptions &options,
+                       std::vector<std::string> &command_args,
+                       const char *argv0) {
+  if (options.no_daemon || is_local_only_command(options, command_args)) {
+    return std::nullopt;
+  }
+
+  auto sock_res = grm::resolve_daemon_socket_path(cfg.profile);
+  if (!sock_res) {
+    if (options.force_daemon) {
+      return emit_cli_error(grm::ExitCode::Error, sock_res.error(), options);
+    }
+    return std::nullopt;
+  }
+
+  const grm::DaemonClient client(*sock_res);
+  bool daemon_ready = client.ping(250).has_value();
+  if (!daemon_ready && (options.force_daemon || cfg.daemon_auto_start)) {
+    std::filesystem::path self_exe = grm::resolve_self_executable();
+    if (self_exe == "/usr/bin/grm" && argv0 != nullptr && argv0[0] != '\0') {
+      self_exe = argv0;
+    }
+    const grm::DaemonLaunchOptions launch_opts{
+        .custom_config_path = options.custom_config_path,
+        .use_test_dc = options.use_test_dc,
+        .verbosity = options.verbosity,
+    };
+    if (auto start_res = grm::ensure_daemon_running(cfg.profile, self_exe, 5000,
+                                                    launch_opts);
+        !start_res) {
+      return emit_cli_error(grm::ExitCode::Error,
+                            "Failed to start daemon for profile '" +
+                                cfg.profile + "': " + start_res.error(),
+                            options);
+    }
+    daemon_ready = true;
+  }
+  if (!daemon_ready) {
+    return std::nullopt;
+  }
+
+  const char *no_color_env = std::getenv("NO_COLOR");
+  grm::DaemonRequest req;
+  req.argv = std::move(command_args);
+  req.format = options.format;
+  req.color_mode = options.color_mode;
+  req.name_format = options.name_format;
+  req.verbosity = options.verbosity;
+  req.fields = options.fields;
+  req.pretty = options.pretty;
+  req.dry_run = options.dry_run;
+  req.is_tty = (::isatty(STDOUT_FILENO) != 0);
+  req.no_color = (no_color_env != nullptr && no_color_env[0] != '\0');
+
+  auto exec_res = client.execute(req, std::cout, std::cerr);
+  if (!exec_res) {
+    return emit_cli_error(grm::ExitCode::Error,
+                          "Daemon IPC execution failed: " + exec_res.error(),
+                          options);
+  }
+  return *exec_res;
 }
 
 } // namespace
@@ -405,48 +381,9 @@ int main(int argc, char *argv[]) {
   grm::Config cfg = std::move(*cfg_res);
   apply_config_defaults(options, cfg, name_format_explicit);
 
-  if (!options.no_daemon && !is_local_only_command(options, command_args)) {
-    auto sock_res = grm::resolve_daemon_socket_path(cfg.profile);
-    if (!sock_res) {
-      if (options.force_daemon) {
-        return emit_cli_error(grm::ExitCode::Error, sock_res.error(), options);
-      }
-    } else {
-      const grm::DaemonClient client(*sock_res);
-      bool daemon_ready = client.ping(250).has_value();
-      if (!daemon_ready && (options.force_daemon || cfg.daemon_auto_start)) {
-        const std::filesystem::path self_exe =
-            resolve_self_executable_path(!args.empty() ? args[0] : nullptr);
-        if (auto start_res = grm::ensure_daemon_running(cfg.profile, self_exe);
-            !start_res) {
-          return emit_cli_error(grm::ExitCode::Error,
-                                "Failed to start daemon for profile '" +
-                                    cfg.profile + "': " + start_res.error(),
-                                options);
-        }
-        daemon_ready = true;
-      }
-      if (daemon_ready) {
-        grm::DaemonRequest req;
-        req.argv = std::move(command_args);
-        req.format = options.format;
-        req.color_mode = options.color_mode;
-        req.name_format = options.name_format;
-        req.verbosity = options.verbosity;
-        req.fields = options.fields;
-        req.pretty = options.pretty;
-        req.dry_run = options.dry_run;
-        req.is_tty = (::isatty(STDOUT_FILENO) != 0);
-
-        auto exec_res = client.execute(req, std::cout, std::cerr);
-        if (!exec_res) {
-          return emit_cli_error(
-              grm::ExitCode::Error,
-              "Daemon IPC execution failed: " + exec_res.error(), options);
-        }
-        return *exec_res;
-      }
-    }
+  if (auto daemon_rc = try_execute_via_daemon(
+          cfg, options, command_args, !args.empty() ? args[0] : nullptr)) {
+    return *daemon_rc;
   }
 
   grm::App app(cfg, options);

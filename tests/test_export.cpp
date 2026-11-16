@@ -1,13 +1,16 @@
 /// @file test_export.cpp
-/// @brief Unit tests for Exporter (JSON/CSV/HTML/TXT, XSS escaping, media
-/// links) and `msg export` CLI argument validation (`[FUNC-006]`).
+/// @brief Unit tests for Exporter (JSON/CSV/HTML/TXT, strict parsing, URI
+/// allowlist, CSP header, symlink-safe media copy) and `msg export` CLI
+/// validation (`[FUNC-006]`).
 #include "grm/app.hpp"
 #include "grm/exporter.hpp"
+#include "grm/json_utils.hpp"
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <sstream>
+#include <unistd.h>
 
 static void test_assert(bool cond, const char *msg, int line) {
   if (!cond) {
@@ -20,7 +23,7 @@ static void test_assert(bool cond, const char *msg, int line) {
 
 void test_export_json() {
   std::vector<grm::MessageRecord> msgs = {
-      {101, 1001, 1600000000, "Alice", "Hello World", "", ""},
+      {101, 1001, 1600000000, "Alice", "Hello \"World\"\nLine2", "", ""},
       {102, 1001, 1600000005, "Bob", "Hi Alice!", "media/102_pic.jpg", "photo"},
   };
 
@@ -32,10 +35,18 @@ void test_export_json() {
   std::ifstream infile(out_file);
   const std::string content((std::istreambuf_iterator<char>(infile)),
                             std::istreambuf_iterator<char>());
-  TEST_ASSERT(content.contains("Hello World"));
-  TEST_ASSERT(content.contains("Alice"));
-  TEST_ASSERT(content.contains("\"media_path\": \"media/102_pic.jpg\""));
-  TEST_ASSERT(content.contains("\"media_type\": \"photo\""));
+  auto parsed = grm::JsonValue::parse(content);
+  TEST_ASSERT(parsed.has_value());
+  TEST_ASSERT(parsed->is_array());
+  const auto items = parsed->as_array();
+  TEST_ASSERT(items.size() == 2);
+  TEST_ASSERT(items[0].get_int("id") == 101);
+  TEST_ASSERT(items[0].get_string("sender") == "Alice");
+  TEST_ASSERT(items[0].get_string("text") == "Hello \"World\"\nLine2");
+  TEST_ASSERT(!items[0].get_string("media_path").has_value());
+  TEST_ASSERT(items[1].get_int("id") == 102);
+  TEST_ASSERT(items[1].get_string("media_path") == "media/102_pic.jpg");
+  TEST_ASSERT(items[1].get_string("media_type") == "photo");
 
   std::filesystem::remove(out_file);
   std::cout << "[PASS] test_export_json\n";
@@ -63,15 +74,38 @@ void test_export_csv() {
   std::ifstream infile(out_file);
   const std::string content((std::istreambuf_iterator<char>(infile)),
                             std::istreambuf_iterator<char>());
-  TEST_ASSERT(content.contains("id,chat_id,date,sender,text"));
-  TEST_ASSERT(content.contains("Alice"));
-  TEST_ASSERT(content.contains("media/102_doc.pdf"));
+  const std::string expected =
+      "id,chat_id,date,sender,text,media_path,media_type\n"
+      "101,1001,1600000000,Alice,\"Hello World, \"\"quoted\"\"\",,\n"
+      "102,1001,1600000005,Bob,\"Line1\nLine2\",media/102_doc.pdf,document\n";
+  TEST_ASSERT(content == expected);
 
   std::filesystem::remove(out_file);
   std::cout << "[PASS] test_export_csv\n";
 }
 
 void test_export_html_and_xss_escaping() {
+  TEST_ASSERT(grm::Exporter::is_safe_media_href("media/201_photo.png"));
+  TEST_ASSERT(grm::Exporter::is_safe_media_href("sub/dir/report_1.pdf"));
+  for (const auto *unsafe : {
+           "",
+           "javascript:alert(1)",
+           "  JaVaScRiPt:alert(1)",
+           "vbscript:msgbox(1)",
+           "data:text/html,<script>alert(1)</script>",
+           "//evil.com/pixel.png",
+           "https://evil.com/pixel.png",
+           "http://127.0.0.1/secret",
+           "file:///etc/passwd",
+           "../secret.png",
+           "media/../secret.png",
+           "/etc/passwd",
+           "media\\pic.png",
+           "media/a\nb.png",
+       }) {
+    TEST_ASSERT(!grm::Exporter::is_safe_media_href(unsafe));
+  }
+
   std::vector<grm::MessageRecord> msgs = {
       {
           201,
@@ -100,6 +134,24 @@ void test_export_html_and_xss_escaping() {
           "javascript:alert(1)",
           "document",
       },
+      {
+          204,
+          -100999,
+          1700000180,
+          "Mallory",
+          "Bypass link test",
+          "//evil.com/tracker.png",
+          "photo",
+      },
+      {
+          205,
+          -100999,
+          1700000240,
+          "Mallory",
+          "Mixed case scheme",
+          "  VbScRiPt:msgbox(1)",
+          "document",
+      },
   };
 
   std::ostringstream oss;
@@ -108,10 +160,14 @@ void test_export_html_and_xss_escaping() {
 
   TEST_ASSERT(html.contains("<!DOCTYPE html>"));
   TEST_ASSERT(html.contains("<html lang=\"en\">"));
+  TEST_ASSERT(html.contains("http-equiv=\"Content-Security-Policy\""));
+  TEST_ASSERT(html.contains("default-src 'none'"));
   TEST_ASSERT(html.contains("<style>"));
   TEST_ASSERT(!html.contains("<script>alert"));
   TEST_ASSERT(!html.contains("<img src=x onerror=alert(1)>"));
-  TEST_ASSERT(!html.contains("href=\"javascript:alert(1)\""));
+  TEST_ASSERT(!html.contains("javascript:"));
+  TEST_ASSERT(!html.contains("//evil.com/tracker.png"));
+  TEST_ASSERT(!html.contains("VbScRiPt:"));
   TEST_ASSERT(
       html.contains("&lt;script&gt;alert(&#39;xss&#39;)&lt;/script&gt;"));
   TEST_ASSERT(html.contains("Tom &amp; Jerry &quot;quoted&quot; &lt;img "
@@ -165,6 +221,63 @@ void test_export_txt() {
   std::filesystem::remove(out_file);
 
   std::cout << "[PASS] test_export_txt\n";
+}
+
+void test_export_media_symlink_safety() {
+  const auto temp_dir = std::filesystem::temp_directory_path() /
+                        ("grm_export_sym_" + std::to_string(::getpid()));
+  std::filesystem::remove_all(temp_dir);
+  std::filesystem::create_directories(temp_dir);
+
+  const auto src_file = temp_dir / "source.bin";
+  {
+    std::ofstream out(src_file);
+    out << "NEW_MEDIA_BYTES";
+  }
+  const auto victim_file = temp_dir / "victim.txt";
+  {
+    std::ofstream out(victim_file);
+    out << "ORIGINAL_VICTIM";
+  }
+
+  const auto media_dir = temp_dir / "media";
+  std::filesystem::create_directories(media_dir);
+  const auto dest_symlink = media_dir / "1_photo.jpg";
+  std::filesystem::create_symlink(victim_file, dest_symlink);
+
+  // 1. Pre-existing symlink at destination must be rejected; victim untouched
+  auto sym_res =
+      grm::Exporter::copy_media_safely(src_file, media_dir, "1_photo.jpg");
+  TEST_ASSERT(!sym_res.has_value());
+  TEST_ASSERT(sym_res.error().contains("symlink"));
+  {
+    std::ifstream in(victim_file);
+    const std::string body((std::istreambuf_iterator<char>(in)),
+                           std::istreambuf_iterator<char>());
+    TEST_ASSERT(body == "ORIGINAL_VICTIM");
+  }
+
+  // 2. Symlink media directory must be rejected
+  const auto sym_dir = temp_dir / "sym_media";
+  std::filesystem::create_directory_symlink(media_dir, sym_dir);
+  auto dir_res =
+      grm::Exporter::copy_media_safely(src_file, sym_dir, "2_photo.jpg");
+  TEST_ASSERT(!dir_res.has_value());
+  TEST_ASSERT(dir_res.error().contains("symlink"));
+
+  // 3. Traversal filename rejected
+  auto trav_res =
+      grm::Exporter::copy_media_safely(src_file, media_dir, "../escape.jpg");
+  TEST_ASSERT(!trav_res.has_value());
+
+  // 4. Clean regular destination succeeds
+  auto ok_res =
+      grm::Exporter::copy_media_safely(src_file, media_dir, "3_photo.jpg");
+  TEST_ASSERT(ok_res.has_value());
+  TEST_ASSERT(std::filesystem::exists(*ok_res));
+
+  std::filesystem::remove_all(temp_dir);
+  std::cout << "[PASS] test_export_media_symlink_safety\n";
 }
 
 void test_export_cli_validation_and_dry_run() {
@@ -230,6 +343,7 @@ void test_export_cli_validation_and_dry_run() {
        }) {
     auto res = app.run(valid_args);
     TEST_ASSERT(!res.has_value());
+    TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Auth);
     TEST_ASSERT(res.error().contains("api_id") ||
                 res.error().contains("credentials"));
   }
@@ -274,6 +388,7 @@ int main() {
   test_export_csv();
   test_export_html_and_xss_escaping();
   test_export_txt();
+  test_export_media_symlink_safety();
   test_export_cli_validation_and_dry_run();
   std::cout << "All Exporter tests passed successfully.\n";
   return 0;

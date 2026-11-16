@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <expected>
 #include <filesystem>
+#include <iostream>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -23,6 +24,21 @@ namespace grm {
 struct AdminRuntime;
 struct DaemonCallbacks;
 struct WatchCallbacks;
+
+/// Extracts the forum, thread, direct-message, or saved-messages topic ID
+/// from a TDLib `message` JSON object, or `0` if absent.
+[[nodiscard]] int64_t extract_message_topic_id(const JsonValue &msg);
+
+/// Replaces ASCII control characters (`< 0x20` or `0x7F`) with spaces for
+/// single-line terminal/table/CSV rendering.
+[[nodiscard]] std::string sanitize_single_line(std::string_view input);
+
+/// Returns true if `argv` invokes a command requiring caller stdin, TTY, or
+/// local subprocess execution (`watch --exec`, `msg tail --exec`,
+/// `member transfer-owner`, `transferChatOwnership`, or stdin
+/// `user import-contacts`).
+[[nodiscard]] bool
+is_interactive_or_stdin_command(const std::vector<std::string> &argv) noexcept;
 
 /// Structured process exit codes surfaced via `App::last_exit_code()`.
 enum class ExitCode : std::uint8_t {
@@ -59,6 +75,10 @@ public:
     return last_exit_code_;
   }
   [[nodiscard]] static ExitCode classify_error(std::string_view msg) noexcept;
+  [[nodiscard]] static std::string_view exit_code_name(ExitCode code) noexcept;
+  static void emit_error(ExitCode code, const std::string &msg,
+                         const CliOptions &options,
+                         std::ostream &err = std::cerr);
 
   /// Records `code` into `last_exit_code_` and returns `std::unexpected(msg)`.
   /// Prefer this over bare `std::unexpected(...)` so CLI exit codes stay
@@ -143,6 +163,9 @@ public:
                        const std::string &mode = "markdown");
 
 private:
+  [[nodiscard]] std::expected<int, std::string>
+  dispatch_command(const std::string &cmd,
+                   const std::vector<std::string> &sub_args);
   [[nodiscard]] std::expected<int, std::string>
   parse_login_args(const std::vector<std::string> &args);
   [[nodiscard]] std::expected<int, std::string> cmd_login();

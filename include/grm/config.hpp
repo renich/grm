@@ -1,6 +1,6 @@
 /// @file config.hpp
-/// @brief XDG-compliant configuration loader, profile validation, and runtime
-/// paths.
+/// @brief XDG-compliant configuration loader, profile validation, enum
+/// converters, and runtime paths.
 #pragma once
 
 #include "grm/formatter.hpp"
@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <expected>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -15,6 +16,29 @@
 namespace grm {
 
 enum class NameFormat : std::uint8_t { Username, Fullname };
+
+/// Parses explicit output format names (`human`, `markdown`, `json`, `jsonl`,
+/// `ndjson`, `plain`, `csv`). Returns `std::nullopt` for `auto` or unknown.
+[[nodiscard]] std::optional<fmt::OutputFormat>
+parse_output_format(std::string_view str) noexcept;
+
+/// Serializes `OutputFormat` to its canonical CLI/config/wire token.
+[[nodiscard]] std::string_view
+output_format_name(fmt::OutputFormat fmt) noexcept;
+
+/// Parses color mode names (`auto`, `always`, `never`).
+[[nodiscard]] std::optional<fmt::ColorMode>
+parse_color_mode(std::string_view str) noexcept;
+
+/// Serializes `ColorMode` to its canonical CLI/config/wire token.
+[[nodiscard]] std::string_view color_mode_name(fmt::ColorMode mode) noexcept;
+
+/// Parses sender name format (`username`, `fullname`, `full_name`, `full`).
+[[nodiscard]] std::optional<NameFormat>
+parse_name_format(std::string_view str) noexcept;
+
+/// Serializes `NameFormat` to its canonical CLI/config/wire token.
+[[nodiscard]] std::string_view name_format_name(NameFormat nf) noexcept;
 
 struct CliOptions {
   std::string phone;
