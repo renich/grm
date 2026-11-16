@@ -818,7 +818,8 @@ grm member promote [rights...] <chat_id> <user_id>
    ``--anonymous``).
 
 grm member restrict [permissions...] [--until <ts|duration>] <chat_id> <user_id>
-   Restrict member permissions (e.g. ``--no-send-messages``, ``--no-send-photos``, ``--until 24h``).
+   Restrict member permissions (e.g. ``--no-send-messages``, ``--no-send-photos``, ``--until 24h``). Positive flags define an
+   allowlist; negative-only ``--no-*`` flags merge onto existing member/chat permissions during live execution.
 
 grm member tag [--clear] <chat_id> <user_id> [<tag>]
    Assign or clear a member custom tag.
@@ -865,8 +866,8 @@ User, Contacts, Blocklist & Saved Tags
 grm user contacts
    List address-book contacts.
 
-grm user add-contact --phone <number> --first-name <name> [--last-name <name>] [--note <text>] [--share-phone] [<user_id>]
-   Add or update a contact.
+grm user add-contact [--phone <number>] --first-name <name> [--last-name <name>] [--note <text>] [--share-phone] [<user_id>]
+   Add or update a contact (``--phone`` is optional when ``<user_id>`` is supplied).
 
 grm user rm-contact <user_ids...>
    Remove contacts by user ID.
@@ -892,7 +893,7 @@ grm user blocked [--stories] [-o|--offset <N>] [-n|--limit <N>]
 grm user saved-tags [-t|--topic <saved_topic_id>]
    List Saved Messages reaction tags.
 
-grm user saved-tag-label [--custom-emoji-id <id>] [--clear] <emoji> [<label>]
+grm user saved-tag-label [--custom-emoji-id <id>] [--clear] [<emoji>] [<label>]
    Set or clear a Saved Messages tag label.
 
 grm user saved-search [-t|--topic <saved_topic_id>] [--tag <emoji>] [--custom-emoji-id <id>] [-q|--query <text>] [--from-message <id>] [-o|--offset <N>] [-n|--limit <N>]

@@ -250,18 +250,62 @@ int main() {
   TEST_ASSERT(config_help.contains("daemon_auto_start"));
 
   const std::string member_help = registry.render_command_help("member");
+  TEST_ASSERT(member_help.contains("grm member ls"));
+  TEST_ASSERT(member_help.contains("grm member info"));
+  TEST_ASSERT(member_help.contains("grm member add"));
+  TEST_ASSERT(member_help.contains("grm member ban"));
+  TEST_ASSERT(member_help.contains("grm member unban"));
+  TEST_ASSERT(member_help.contains("grm member kick"));
+  TEST_ASSERT(member_help.contains("grm member promote"));
+  TEST_ASSERT(member_help.contains("grm member restrict"));
+  TEST_ASSERT(member_help.contains("grm member tag"));
   TEST_ASSERT(member_help.contains("transfer-owner"));
   TEST_ASSERT(member_help.contains("audit-log"));
+  TEST_ASSERT(
+      registry.render_subcommand_help("member", "ls").contains("--topic"));
+  TEST_ASSERT(
+      registry.render_subcommand_help("member", "tag").contains("--clear"));
+  TEST_ASSERT(registry.render_subcommand_help("member", "transfer-owner")
+                  .contains("--password-stdin"));
 
   const std::string invite_help = registry.render_command_help("invite");
-  TEST_ASSERT(invite_help.contains("approve"));
+  TEST_ASSERT(invite_help.contains("grm invite ls"));
+  TEST_ASSERT(invite_help.contains("grm invite create"));
+  TEST_ASSERT(invite_help.contains("grm invite edit"));
+  TEST_ASSERT(invite_help.contains("grm invite revoke"));
+  TEST_ASSERT(invite_help.contains("grm invite check"));
+  TEST_ASSERT(invite_help.contains("grm invite join"));
   TEST_ASSERT(invite_help.contains("requests"));
+  TEST_ASSERT(invite_help.contains("approve"));
+  TEST_ASSERT(invite_help.contains("deny"));
+  TEST_ASSERT(
+      registry.render_subcommand_help("invite", "ls").contains("--creator"));
+  TEST_ASSERT(registry.render_subcommand_help("invite", "edit")
+                  .contains("--no-request"));
 
   const std::string user_help = registry.render_command_help("user");
+  TEST_ASSERT(user_help.contains("grm user contacts"));
+  TEST_ASSERT(user_help.contains("add-contact"));
+  TEST_ASSERT(user_help.contains("[--phone <number>]"));
+  TEST_ASSERT(user_help.contains("rm-contact"));
   TEST_ASSERT(user_help.contains("import-contacts"));
+  TEST_ASSERT(user_help.contains("grm user info"));
+  TEST_ASSERT(user_help.contains("grm user photos"));
+  TEST_ASSERT(user_help.contains("grm user block"));
+  TEST_ASSERT(user_help.contains("grm user unblock"));
+  TEST_ASSERT(user_help.contains("grm user blocked"));
+  TEST_ASSERT(user_help.contains("saved-tags"));
+  TEST_ASSERT(user_help.contains("saved-tag-label"));
+  TEST_ASSERT(user_help.contains("[<emoji>] [<label>]"));
   TEST_ASSERT(user_help.contains("saved-search"));
+  TEST_ASSERT(
+      registry.render_subcommand_help("user", "block").contains("--stories"));
+  TEST_ASSERT(registry.render_subcommand_help("user", "saved-search")
+                  .contains("--from-message"));
 
   const std::string session_help = registry.render_command_help("session");
+  TEST_ASSERT(session_help.contains("grm session ls"));
+  TEST_ASSERT(session_help.contains("grm session terminate"));
   TEST_ASSERT(session_help.contains("terminate-others"));
 
   std::cout << "All CommandRegistry unit tests passed successfully!" << '\n';

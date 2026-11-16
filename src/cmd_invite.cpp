@@ -1,3 +1,6 @@
+/// @file cmd_invite.cpp
+/// @brief Chat invite link lifecycle and pending join-request management
+/// commands.
 #include "grm/cmd_invite.hpp"
 #include "grm/json_utils.hpp"
 #include "grm/payloads.hpp"
@@ -11,18 +14,12 @@ namespace grm {
 
 namespace {
 
-[[nodiscard]] bool is_flag_token(std::string_view token) noexcept {
-  return token.starts_with('-') && !parse_int64(token).has_value();
-}
-
-[[nodiscard]] std::expected<int64_t, std::string>
-parse_nonzero_id(std::string_view token, std::string_view label) {
-  auto val = parse_int64(token);
-  if (!val || *val == 0) {
-    return std::unexpected(std::format("Invalid {}: '{}'", label, token));
-  }
-  return *val;
-}
+struct ResolvedInviteEdit {
+  std::string name;
+  int32_t expiration_date{0};
+  int32_t member_limit{0};
+  bool creates_join_request{false};
+};
 
 [[nodiscard]] std::expected<int, AdminError>
 handle_invite_ls(AdminRuntime &rt, const std::vector<std::string> &args) {
@@ -35,10 +32,8 @@ handle_invite_ls(AdminRuntime &rt, const std::vector<std::string> &args) {
   if (!parse_invite_ls_args(args, opts, err)) {
     return std::unexpected(AdminError{ExitCode::Usage, std::move(err)});
   }
-
-  auto client_res = admin_detail::require_authenticated(rt);
-  if (!client_res) {
-    return std::unexpected(client_res.error());
+  if (auto auth = admin_detail::ensure_runtime_ready(rt); !auth) {
+    return std::unexpected(auth.error());
   }
   if (rt.ensure_chat_loaded) {
     rt.ensure_chat_loaded(opts.chat_id);
@@ -47,7 +42,8 @@ handle_invite_ls(AdminRuntime &rt, const std::vector<std::string> &args) {
   int64_t creator_id = opts.creator_user_id;
   if (creator_id == 0) {
     auto me_res = admin_detail::send_tdlib_admin(
-        **client_res, "getMe", "{}", 5.0, "Failed to resolve current user");
+        rt, "getMe", payloads::build_get_me_payload(), 5.0,
+        "Failed to resolve current user");
     if (!me_res) {
       return std::unexpected(me_res.error());
     }
@@ -62,9 +58,8 @@ handle_invite_ls(AdminRuntime &rt, const std::vector<std::string> &args) {
       .offset_invite_link = "",
       .limit = opts.limit,
   });
-  auto res =
-      admin_detail::send_tdlib_admin(**client_res, "getChatInviteLinks", req,
-                                     10.0, "Failed to list invite links");
+  auto res = admin_detail::send_tdlib_admin(rt, "getChatInviteLinks", req, 10.0,
+                                            "Failed to list invite links");
   if (!res) {
     return std::unexpected(res.error());
   }
@@ -91,41 +86,33 @@ handle_invite_create(AdminRuntime &rt, const std::vector<std::string> &args) {
       .member_limit = opts.member_limit,
       .creates_join_request = opts.creates_join_request,
   });
+  const std::string req_str = opts.creates_join_request ? "true" : "false";
   std::vector<fmt::MutationField> details = {
       {"chat_id", std::to_string(opts.chat_id), true},
       {"name", opts.name, false},
       {"expiration_date", std::to_string(opts.expiration_date), true},
       {"member_limit", std::to_string(opts.member_limit), true},
-      {
-          "creates_join_request",
-          opts.creates_join_request ? "true" : "false",
-          true,
-      },
+      {"creates_join_request", req_str, true},
   };
-
-  if (admin_detail::runtime_options(rt).dry_run) {
-    details.push_back({"payload", payload, true});
-    admin_detail::emit_mutation(
-        admin_detail::runtime_options(rt), "invite.create",
-        std::format("Would create invite link for chat {}", opts.chat_id),
-        std::move(details), true);
+  if (admin_detail::maybe_emit_dry_run(
+          rt, "invite.create",
+          std::format("Would create invite link for chat {}", opts.chat_id),
+          details, payload)) {
     return 0;
   }
 
-  auto client_res = admin_detail::require_authenticated(rt);
-  if (!client_res) {
-    return std::unexpected(client_res.error());
+  if (auto auth = admin_detail::ensure_runtime_ready(rt); !auth) {
+    return std::unexpected(auth.error());
   }
   if (rt.ensure_chat_loaded) {
     rt.ensure_chat_loaded(opts.chat_id);
   }
-  auto res = admin_detail::send_tdlib_admin(
-      **client_res, "createChatInviteLink", payload, 15.0,
-      "Failed to create invite link");
+  auto res =
+      admin_detail::send_tdlib_admin(rt, "createChatInviteLink", payload, 15.0,
+                                     "Failed to create invite link");
   if (!res) {
     return std::unexpected(res.error());
   }
-
   const std::string link = res->get_string("invite_link").value_or("");
   if (!link.empty()) {
     details.insert(details.begin(), {"invite_link", link, false});
@@ -137,6 +124,62 @@ handle_invite_create(AdminRuntime &rt, const std::vector<std::string> &args) {
           : std::format("Created invite link: {}", link),
       std::move(details), false);
   return 0;
+}
+
+[[nodiscard]] std::expected<ResolvedInviteEdit, AdminError>
+resolve_invite_edit_fields(const AdminRuntime &rt,
+                           const InviteEditOptions &opts) {
+  ResolvedInviteEdit resolved{
+      .name = opts.name.value_or(""),
+      .expiration_date = opts.expiration_date.value_or(0),
+      .member_limit = opts.member_limit.value_or(0),
+      .creates_join_request = opts.creates_join_request.value_or(false),
+  };
+  const bool all_explicit =
+      opts.name.has_value() && opts.expiration_date.has_value() &&
+      opts.member_limit.has_value() && opts.creates_join_request.has_value();
+  if (all_explicit) {
+    return resolved;
+  }
+
+  // Pre-fetch existing link metadata so partial edits do not reset omitted
+  // fields to empty/zero; fail loudly if pre-fetch errors to prevent data loss.
+  const std::string fetch_req = payloads::build_get_chat_invite_link_payload(
+      opts.chat_id, opts.invite_link);
+  auto existing = admin_detail::send_tdlib_admin(
+      rt, "getChatInviteLink", fetch_req, 5.0,
+      "Failed to fetch existing invite link before edit");
+  if (!existing) {
+    return std::unexpected(existing.error());
+  }
+  if (!opts.name.has_value()) {
+    resolved.name = existing->get_string("name").value_or("");
+  }
+  if (!opts.expiration_date.has_value()) {
+    resolved.expiration_date =
+        static_cast<int32_t>(existing->get_int("expiration_date").value_or(0));
+  }
+  if (!opts.member_limit.has_value()) {
+    resolved.member_limit =
+        static_cast<int32_t>(existing->get_int("member_limit").value_or(0));
+  }
+  if (!opts.creates_join_request.has_value()) {
+    resolved.creates_join_request =
+        existing->get_bool("creates_join_request").value_or(false);
+  }
+  return resolved;
+}
+
+[[nodiscard]] std::string build_edit_payload(const InviteEditOptions &opts,
+                                             const ResolvedInviteEdit &fields) {
+  return payloads::build_edit_chat_invite_link_payload({
+      .chat_id = opts.chat_id,
+      .invite_link = opts.invite_link,
+      .name = fields.name,
+      .expiration_date = fields.expiration_date,
+      .member_limit = fields.member_limit,
+      .creates_join_request = fields.creates_join_request,
+  });
 }
 
 [[nodiscard]] std::expected<int, AdminError>
@@ -151,104 +194,65 @@ handle_invite_edit(AdminRuntime &rt, const std::vector<std::string> &args) {
     return std::unexpected(AdminError{ExitCode::Usage, std::move(err)});
   }
 
-  auto build_edit_payload = [&](const std::string &name, int32_t exp,
-                                int32_t lim, bool req) {
-    return payloads::build_edit_chat_invite_link_payload({
-        .chat_id = opts.chat_id,
-        .invite_link = opts.invite_link,
-        .name = name,
-        .expiration_date = exp,
-        .member_limit = lim,
-        .creates_join_request = req,
-    });
-  };
-
   if (admin_detail::runtime_options(rt).dry_run) {
-    const std::string name = opts.name.value_or("");
-    const int32_t exp = opts.expiration_date.value_or(0);
-    const int32_t lim = opts.member_limit.value_or(0);
-    const bool req = opts.creates_join_request.value_or(false);
+    const ResolvedInviteEdit dry_fields{
+        .name = opts.name.value_or(""),
+        .expiration_date = opts.expiration_date.value_or(0),
+        .member_limit = opts.member_limit.value_or(0),
+        .creates_join_request = opts.creates_join_request.value_or(false),
+    };
+    const std::string dry_req_str =
+        dry_fields.creates_join_request ? "true" : "false";
     std::vector<fmt::MutationField> details = {
         {"chat_id", std::to_string(opts.chat_id), true},
         {"invite_link", opts.invite_link, false},
-        {"name", name, false},
-        {"expiration_date", std::to_string(exp), true},
-        {"member_limit", std::to_string(lim), true},
-        {"creates_join_request", req ? "true" : "false", true},
-        {"payload", build_edit_payload(name, exp, lim, req), true},
+        {"name", dry_fields.name, false},
+        {"expiration_date", std::to_string(dry_fields.expiration_date), true},
+        {"member_limit", std::to_string(dry_fields.member_limit), true},
+        {"creates_join_request", dry_req_str, true},
     };
-    admin_detail::emit_mutation(
-        admin_detail::runtime_options(rt), "invite.edit",
+    (void)admin_detail::maybe_emit_dry_run(
+        rt, "invite.edit",
         std::format("Would edit invite link {} in chat {}", opts.invite_link,
                     opts.chat_id),
-        std::move(details), true);
+        std::move(details), build_edit_payload(opts, dry_fields));
     return 0;
   }
 
-  auto client_res = admin_detail::require_authenticated(rt);
-  if (!client_res) {
-    return std::unexpected(client_res.error());
+  if (auto auth = admin_detail::ensure_runtime_ready(rt); !auth) {
+    return std::unexpected(auth.error());
   }
   if (rt.ensure_chat_loaded) {
     rt.ensure_chat_loaded(opts.chat_id);
   }
-
-  std::string name = opts.name.value_or("");
-  int32_t exp = opts.expiration_date.value_or(0);
-  int32_t lim = opts.member_limit.value_or(0);
-  bool req = opts.creates_join_request.value_or(false);
-
-  if (!opts.name.has_value() || !opts.expiration_date.has_value() ||
-      !opts.member_limit.has_value() ||
-      !opts.creates_join_request.has_value()) {
-    const std::string fetch_req =
-        std::format(R"({{"chat_id": {}, "invite_link": "{}"}})", opts.chat_id,
-                    escape_json_string(opts.invite_link));
-    if (auto existing =
-            (*client_res)->send_request("getChatInviteLink", fetch_req, 5.0);
-        existing && existing->get_type().value_or("") != "error") {
-      if (!opts.name.has_value()) {
-        name = existing->get_string("name").value_or("");
-      }
-      if (!opts.expiration_date.has_value()) {
-        exp = static_cast<int32_t>(
-            existing->get_int("expiration_date").value_or(0));
-      }
-      if (!opts.member_limit.has_value()) {
-        lim =
-            static_cast<int32_t>(existing->get_int("member_limit").value_or(0));
-      }
-      if (!opts.creates_join_request.has_value()) {
-        req = existing->get_bool("creates_join_request").value_or(false);
-      }
-    }
+  auto fields = resolve_invite_edit_fields(rt, opts);
+  if (!fields) {
+    return std::unexpected(fields.error());
   }
-  if (lim > 0 && req) {
+  if (fields->member_limit > 0 && fields->creates_join_request) {
     return std::unexpected(AdminError{
         .code = ExitCode::Usage,
         .message = "Cannot combine member_limit > 0 with creates_join_request",
     });
   }
 
-  const std::string payload = build_edit_payload(name, exp, lim, req);
-  auto res = admin_detail::send_tdlib_admin(**client_res, "editChatInviteLink",
-                                            payload, 15.0,
-                                            "Failed to edit invite link");
+  auto res = admin_detail::send_tdlib_admin(rt, "editChatInviteLink",
+                                            build_edit_payload(opts, *fields),
+                                            15.0, "Failed to edit invite link");
   if (!res) {
     return std::unexpected(res.error());
   }
-
+  const std::string res_link =
+      res->get_string("invite_link").value_or(opts.invite_link);
+  const std::string res_req_str =
+      fields->creates_join_request ? "true" : "false";
   std::vector<fmt::MutationField> details = {
       {"chat_id", std::to_string(opts.chat_id), true},
-      {
-          "invite_link",
-          res->get_string("invite_link").value_or(opts.invite_link),
-          false,
-      },
-      {"name", res->get_string("name").value_or(name), false},
-      {"expiration_date", std::to_string(exp), true},
-      {"member_limit", std::to_string(lim), true},
-      {"creates_join_request", req ? "true" : "false", true},
+      {"invite_link", res_link, false},
+      {"name", res->get_string("name").value_or(fields->name), false},
+      {"expiration_date", std::to_string(fields->expiration_date), true},
+      {"member_limit", std::to_string(fields->member_limit), true},
+      {"creates_join_request", res_req_str, true},
   };
   admin_detail::emit_mutation(admin_detail::runtime_options(rt), "invite.edit",
                               std::format("Updated invite link {} in chat {}",
@@ -268,42 +272,26 @@ handle_invite_revoke(AdminRuntime &rt, const std::vector<std::string> &args) {
   if (!parse_invite_revoke_args(args, opts, err)) {
     return std::unexpected(AdminError{ExitCode::Usage, std::move(err)});
   }
-
-  const std::string payload = payloads::build_revoke_chat_invite_link_payload(
-      opts.chat_id, opts.invite_link);
-  std::vector<fmt::MutationField> details = {
-      {"chat_id", std::to_string(opts.chat_id), true},
-      {"invite_link", opts.invite_link, false},
-  };
-  if (admin_detail::runtime_options(rt).dry_run) {
-    details.push_back({"payload", payload, true});
-    admin_detail::emit_mutation(
-        admin_detail::runtime_options(rt), "invite.revoke",
-        std::format("Would revoke invite link {} in chat {}", opts.invite_link,
-                    opts.chat_id),
-        std::move(details), true);
-    return 0;
-  }
-
-  auto client_res = admin_detail::require_authenticated(rt);
-  if (!client_res) {
-    return std::unexpected(client_res.error());
-  }
-  if (rt.ensure_chat_loaded) {
-    rt.ensure_chat_loaded(opts.chat_id);
-  }
-  auto res = admin_detail::send_tdlib_admin(
-      **client_res, "revokeChatInviteLink", payload, 15.0,
-      "Failed to revoke invite link");
-  if (!res) {
-    return std::unexpected(res.error());
-  }
-  admin_detail::emit_mutation(admin_detail::runtime_options(rt),
-                              "invite.revoke",
-                              std::format("Revoked invite link {} in chat {}",
-                                          opts.invite_link, opts.chat_id),
-                              std::move(details), false);
-  return 0;
+  return admin_detail::execute_tdlib_mutation(
+      rt,
+      {
+          .action = "invite.revoke",
+          .method = "revokeChatInviteLink",
+          .payload = payloads::build_revoke_chat_invite_link_payload(
+              opts.chat_id, opts.invite_link),
+          .details =
+              {
+                  {"chat_id", std::to_string(opts.chat_id), true},
+                  {"invite_link", opts.invite_link, false},
+              },
+          .dry_run_message =
+              std::format("Would revoke invite link {} in chat {}",
+                          opts.invite_link, opts.chat_id),
+          .success_message = std::format("Revoked invite link {} in chat {}",
+                                         opts.invite_link, opts.chat_id),
+          .error_context = "Failed to revoke invite link",
+          .chat_id = opts.chat_id,
+      });
 }
 
 [[nodiscard]] std::expected<int, AdminError>
@@ -317,20 +305,59 @@ handle_invite_check(AdminRuntime &rt, const std::vector<std::string> &args) {
   if (!parse_invite_link_target_args(args, opts, err)) {
     return std::unexpected(AdminError{ExitCode::Usage, std::move(err)});
   }
-  auto client_res = admin_detail::require_authenticated(rt);
-  if (!client_res) {
-    return std::unexpected(client_res.error());
+  if (auto auth = admin_detail::ensure_runtime_ready(rt); !auth) {
+    return std::unexpected(auth.error());
   }
   const std::string payload =
       payloads::build_check_chat_invite_link_payload(opts.invite_link);
-  auto res = admin_detail::send_tdlib_admin(**client_res, "checkChatInviteLink",
-                                            payload, 10.0,
-                                            "Failed to check invite link");
+  auto res = admin_detail::send_tdlib_admin(
+      rt, "checkChatInviteLink", payload, 10.0, "Failed to check invite link");
   if (!res) {
     return std::unexpected(res.error());
   }
   format_invite_check_output(*res, rt, std::cout);
   return 0;
+}
+
+[[nodiscard]] std::expected<std::string, AdminError>
+populate_chat_join_result_details(const JsonValue &res, std::string_view link,
+                                  std::vector<fmt::MutationField> &details) {
+  const std::string result_type = res.get_type().value_or("");
+  if (result_type == "chatJoinResultDeclined") {
+    return std::unexpected(AdminError{
+        .code = ExitCode::TdError,
+        .message = std::format(
+            "Join via invite link '{}' was declined by guard bot", link),
+    });
+  }
+  if (result_type == "chatJoinResultSuccess") {
+    const int64_t chat_id = res.get_int("chat_id").value_or(0);
+    details.push_back({"result", "joined", false});
+    details.push_back({"chat_id", std::to_string(chat_id), true});
+    return std::format("Joined chat {} via invite link {}", chat_id, link);
+  }
+  if (result_type == "chatJoinResultRequestSent") {
+    details.push_back({"result", "request_sent", false});
+    return std::format("Sent join request via invite link {}", link);
+  }
+  if (result_type == "chatJoinResultGuardBotApprovalRequired") {
+    const int64_t bot_id = res.get_int("bot_user_id").value_or(0);
+    std::string query_id = res.get_string("query_id").value_or("");
+    if (query_id.empty()) {
+      if (auto qid_int = res.get_int("query_id")) {
+        query_id = std::to_string(*qid_int);
+      }
+    }
+    details.push_back({"result", "guard_bot_approval_required", false});
+    details.push_back({"bot_user_id", std::to_string(bot_id), true});
+    details.push_back({"query_id", query_id, false});
+    return std::format(
+        "Guard bot approval required (bot_user_id={}, query_id={}) for {}",
+        bot_id, query_id, link);
+  }
+  details.push_back(
+      {"result", result_type.empty() ? "unknown" : result_type, false});
+  return std::format("Processed invite link {}", link);
 }
 
 [[nodiscard]] std::expected<int, AdminError>
@@ -350,35 +377,28 @@ handle_invite_join(AdminRuntime &rt, const std::vector<std::string> &args) {
   std::vector<fmt::MutationField> details = {
       {"invite_link", opts.invite_link, false},
   };
-  if (admin_detail::runtime_options(rt).dry_run) {
-    details.push_back({"payload", payload, true});
-    admin_detail::emit_mutation(
-        admin_detail::runtime_options(rt), "invite.join",
-        std::format("Would join chat via invite link {}", opts.invite_link),
-        std::move(details), true);
+  if (admin_detail::maybe_emit_dry_run(
+          rt, "invite.join",
+          std::format("Would join chat via invite link {}", opts.invite_link),
+          details, payload)) {
     return 0;
   }
 
-  auto client_res = admin_detail::require_authenticated(rt);
-  if (!client_res) {
-    return std::unexpected(client_res.error());
+  if (auto auth = admin_detail::ensure_runtime_ready(rt); !auth) {
+    return std::unexpected(auth.error());
   }
-  auto res = admin_detail::send_tdlib_admin(
-      **client_res, "joinChatByInviteLink", payload, 15.0,
-      "Failed to join chat via invite link");
+  auto res =
+      admin_detail::send_tdlib_admin(rt, "joinChatByInviteLink", payload, 15.0,
+                                     "Failed to join chat via invite link");
   if (!res) {
     return std::unexpected(res.error());
   }
-  if (auto cid = res->get_int("id")) {
-    details.push_back({"chat_id", std::to_string(*cid), true});
+  auto msg = populate_chat_join_result_details(*res, opts.invite_link, details);
+  if (!msg) {
+    return std::unexpected(msg.error());
   }
-  if (auto title = res->get_string("title"); title && !title->empty()) {
-    details.push_back({"title", *title, false});
-  }
-  admin_detail::emit_mutation(
-      admin_detail::runtime_options(rt), "invite.join",
-      std::format("Processed invite link {}", opts.invite_link),
-      std::move(details), false);
+  admin_detail::emit_mutation(admin_detail::runtime_options(rt), "invite.join",
+                              std::move(*msg), std::move(details), false);
   return 0;
 }
 
@@ -393,10 +413,8 @@ handle_invite_requests(AdminRuntime &rt, const std::vector<std::string> &args) {
   if (!parse_invite_requests_args(args, opts, err)) {
     return std::unexpected(AdminError{ExitCode::Usage, std::move(err)});
   }
-
-  auto client_res = admin_detail::require_authenticated(rt);
-  if (!client_res) {
-    return std::unexpected(client_res.error());
+  if (auto auth = admin_detail::ensure_runtime_ready(rt); !auth) {
+    return std::unexpected(auth.error());
   }
   if (rt.ensure_chat_loaded) {
     rt.ensure_chat_loaded(opts.chat_id);
@@ -407,9 +425,9 @@ handle_invite_requests(AdminRuntime &rt, const std::vector<std::string> &args) {
       .query = opts.query,
       .limit = opts.limit,
   });
-  auto res = admin_detail::send_tdlib_admin(
-      **client_res, "getChatJoinRequests", payload, 10.0,
-      "Failed to fetch chat join requests");
+  auto res =
+      admin_detail::send_tdlib_admin(rt, "getChatJoinRequests", payload, 10.0,
+                                     "Failed to fetch chat join requests");
   if (!res) {
     return std::unexpected(res.error());
   }
@@ -431,15 +449,6 @@ handle_invite_process(AdminRuntime &rt, const std::vector<std::string> &args,
     return std::unexpected(AdminError{ExitCode::Usage, std::move(err)});
   }
 
-  const std::string method =
-      opts.all ? "processChatJoinRequests" : "processChatJoinRequest";
-  const std::string payload =
-      opts.all ? payloads::build_process_chat_join_requests_payload(
-                     opts.chat_id, opts.invite_link, approve)
-               : payloads::build_process_chat_join_request_payload(
-                     opts.chat_id, opts.user_id, approve);
-
-  const std::string action = approve ? "invite.approve" : "invite.deny";
   std::vector<fmt::MutationField> details = {
       {"chat_id", std::to_string(opts.chat_id), true},
       {"all", opts.all ? "true" : "false", true},
@@ -451,40 +460,34 @@ handle_invite_process(AdminRuntime &rt, const std::vector<std::string> &args,
     details.push_back({"user_id", std::to_string(opts.user_id), true});
   }
 
-  if (admin_detail::runtime_options(rt).dry_run) {
-    details.push_back({"payload", payload, true});
-    admin_detail::emit_mutation(
-        admin_detail::runtime_options(rt), action,
-        opts.all ? std::format("Would {} all join requests for chat {}", sub,
-                               opts.chat_id)
-                 : std::format("Would {} join request from user {} in chat {}",
-                               sub, opts.user_id, opts.chat_id),
-        std::move(details), true);
-    return 0;
-  }
-
-  auto client_res = admin_detail::require_authenticated(rt);
-  if (!client_res) {
-    return std::unexpected(client_res.error());
-  }
-  if (rt.ensure_chat_loaded) {
-    rt.ensure_chat_loaded(opts.chat_id);
-  }
-  auto res = admin_detail::send_tdlib_admin(
-      **client_res, method, payload, 15.0,
-      std::format("Failed to {} join request(s)", sub));
-  if (!res) {
-    return std::unexpected(res.error());
-  }
-  admin_detail::emit_mutation(
-      admin_detail::runtime_options(rt), action,
-      opts.all ? std::format("{} all join requests for chat {}",
-                             approve ? "Approved" : "Denied", opts.chat_id)
-               : std::format("{} join request from user {} in chat {}",
-                             approve ? "Approved" : "Denied", opts.user_id,
-                             opts.chat_id),
-      std::move(details), false);
-  return 0;
+  return admin_detail::execute_tdlib_mutation(
+      rt,
+      {
+          .action = approve ? "invite.approve" : "invite.deny",
+          .method =
+              opts.all ? "processChatJoinRequests" : "processChatJoinRequest",
+          .payload = opts.all
+                         ? payloads::build_process_chat_join_requests_payload(
+                               opts.chat_id, opts.invite_link, approve)
+                         : payloads::build_process_chat_join_request_payload(
+                               opts.chat_id, opts.user_id, approve),
+          .details = std::move(details),
+          .dry_run_message =
+              opts.all
+                  ? std::format("Would {} all join requests for chat {}", sub,
+                                opts.chat_id)
+                  : std::format("Would {} join request from user {} in chat {}",
+                                sub, opts.user_id, opts.chat_id),
+          .success_message =
+              opts.all
+                  ? std::format("{} all join requests for chat {}",
+                                approve ? "Approved" : "Denied", opts.chat_id)
+                  : std::format("{} join request from user {} in chat {}",
+                                approve ? "Approved" : "Denied", opts.user_id,
+                                opts.chat_id),
+          .error_context = std::format("Failed to {} join request(s)", sub),
+          .chat_id = opts.chat_id,
+      });
 }
 
 } // namespace
@@ -706,36 +709,26 @@ bool parse_invite_ls_args(const std::vector<std::string> &args,
   std::vector<std::string> pos;
   for (size_t i = 0; i < args.size(); ++i) {
     const std::string &arg = args[i];
-    std::string val;
     if (arg == "--revoked") {
       opts.is_revoked = true;
     } else if (arg == "--creator" || arg.starts_with("--creator=")) {
-      auto parsed_val = admin_detail::extract_flag_value(args, i, "--creator");
-      if (!parsed_val) {
-        err = parsed_val.error();
-        return false;
-      }
-      val = *parsed_val;
-      auto uid = parse_nonzero_id(val, "creator user ID");
+      auto uid = admin_detail::parse_flag_positive_id(
+          args, i, {.long_flag = "--creator", .label = "creator user ID"});
       if (!uid) {
         err = uid.error();
         return false;
       }
       opts.creator_user_id = *uid;
     } else if (arg == "-n" || arg == "--limit" || arg.starts_with("--limit=")) {
-      auto parsed_val = admin_detail::extract_flag_value(args, i, "--limit");
-      if (!parsed_val) {
-        err = parsed_val.error();
-        return false;
-      }
-      val = *parsed_val;
-      auto lim = parse_int32(val);
-      if (!lim || *lim <= 0 || *lim > 100) {
-        err = "Limit must be between 1 and 100";
+      auto lim = admin_detail::parse_flag_int32(
+          args, i, "--limit", {.min = 1, .max = 100},
+          "Limit must be between 1 and 100");
+      if (!lim) {
+        err = lim.error();
         return false;
       }
       opts.limit = *lim;
-    } else if (is_flag_token(arg)) {
+    } else if (admin_detail::is_flag_token(arg)) {
       err = "Unknown option: " + arg;
       return false;
     } else {
@@ -746,7 +739,7 @@ bool parse_invite_ls_args(const std::vector<std::string> &args,
     err = "Usage: grm invite ls [options] <chat_id>";
     return false;
   }
-  auto cid = parse_nonzero_id(pos[0], "chat ID");
+  auto cid = admin_detail::parse_nonzero_id(pos[0], "chat ID");
   if (!cid) {
     err = cid.error();
     return false;
@@ -761,44 +754,33 @@ bool parse_invite_create_args(const std::vector<std::string> &args,
   std::vector<std::string> pos;
   for (size_t i = 0; i < args.size(); ++i) {
     const std::string &arg = args[i];
-    std::string val;
     if (arg == "--name" || arg.starts_with("--name=")) {
-      auto parsed_val = admin_detail::extract_flag_value(args, i, "--name");
-      if (!parsed_val) {
-        err = parsed_val.error();
+      auto val = admin_detail::extract_flag_value(args, i, "--name");
+      if (!val) {
+        err = val.error();
         return false;
       }
-      val = *parsed_val;
-      opts.name = val;
+      opts.name = *val;
     } else if (arg == "--expire" || arg.starts_with("--expire=")) {
-      auto parsed_val = admin_detail::extract_flag_value(args, i, "--expire");
-      if (!parsed_val) {
-        err = parsed_val.error();
-        return false;
-      }
-      val = *parsed_val;
-      auto ts = admin_detail::parse_future_timestamp(val, now_sec);
+      auto ts =
+          admin_detail::parse_flag_timestamp(args, i, "--expire", now_sec);
       if (!ts) {
         err = ts.error();
         return false;
       }
       opts.expiration_date = *ts;
     } else if (arg == "--limit" || arg.starts_with("--limit=")) {
-      auto parsed_val = admin_detail::extract_flag_value(args, i, "--limit");
-      if (!parsed_val) {
-        err = parsed_val.error();
-        return false;
-      }
-      val = *parsed_val;
-      auto lim = parse_int32(val);
-      if (!lim || *lim < 0 || *lim > 99999) {
-        err = "Member limit must be between 0 and 99999";
+      auto lim = admin_detail::parse_flag_int32(
+          args, i, "--limit", {.min = 0, .max = 99999},
+          "Member limit must be between 0 and 99999");
+      if (!lim) {
+        err = lim.error();
         return false;
       }
       opts.member_limit = *lim;
     } else if (arg == "--request") {
       opts.creates_join_request = true;
-    } else if (is_flag_token(arg)) {
+    } else if (admin_detail::is_flag_token(arg)) {
       err = "Unknown option: " + arg;
       return false;
     } else {
@@ -813,7 +795,7 @@ bool parse_invite_create_args(const std::vector<std::string> &args,
     err = "Usage: grm invite create [options] <chat_id>";
     return false;
   }
-  auto cid = parse_nonzero_id(pos[0], "chat ID");
+  auto cid = admin_detail::parse_nonzero_id(pos[0], "chat ID");
   if (!cid) {
     err = cid.error();
     return false;
@@ -822,66 +804,89 @@ bool parse_invite_create_args(const std::vector<std::string> &args,
   return true;
 }
 
+namespace {
+
+struct InviteEditFlagState {
+  InviteEditOptions opts{};
+  bool seen_request{false};
+  bool seen_no_request{false};
+};
+
+[[nodiscard]] bool parse_invite_edit_flag(const std::vector<std::string> &args,
+                                          size_t &i, InviteEditFlagState &state,
+                                          int64_t now_sec, std::string &err) {
+  const std::string &arg = args[i];
+  if (arg == "--name" || arg.starts_with("--name=")) {
+    auto val = admin_detail::extract_flag_value(args, i, "--name");
+    if (!val) {
+      err = val.error();
+      return false;
+    }
+    state.opts.name = *val;
+    return true;
+  }
+  if (arg == "--expire" || arg.starts_with("--expire=")) {
+    auto ts = admin_detail::parse_flag_timestamp(args, i, "--expire", now_sec);
+    if (!ts) {
+      err = ts.error();
+      return false;
+    }
+    state.opts.expiration_date = *ts;
+    return true;
+  }
+  if (arg == "--limit" || arg.starts_with("--limit=")) {
+    auto lim = admin_detail::parse_flag_int32(
+        args, i, "--limit", {.min = 0, .max = 99999},
+        "Member limit must be between 0 and 99999");
+    if (!lim) {
+      err = lim.error();
+      return false;
+    }
+    state.opts.member_limit = *lim;
+    return true;
+  }
+  if (arg == "--request") {
+    state.seen_request = true;
+    state.opts.creates_join_request = true;
+    return true;
+  }
+  if (arg == "--no-request") {
+    state.seen_no_request = true;
+    state.opts.creates_join_request = false;
+    return true;
+  }
+  err = "Unknown option: " + arg;
+  return false;
+}
+
+} // namespace
+
 bool parse_invite_edit_args(const std::vector<std::string> &args,
                             InviteEditOptions &opts, std::string &err,
                             int64_t now_sec) {
   std::vector<std::string> pos;
-  bool seen_request = false;
-  bool seen_no_request = false;
+  InviteEditFlagState state;
   for (size_t i = 0; i < args.size(); ++i) {
     const std::string &arg = args[i];
-    std::string val;
-    if (arg == "--name" || arg.starts_with("--name=")) {
-      auto parsed_val = admin_detail::extract_flag_value(args, i, "--name");
-      if (!parsed_val) {
-        err = parsed_val.error();
+    if (arg == "--name" || arg.starts_with("--name=") || arg == "--expire" ||
+        arg.starts_with("--expire=") || arg == "--limit" ||
+        arg.starts_with("--limit=") || arg == "--request" ||
+        arg == "--no-request") {
+      if (!parse_invite_edit_flag(args, i, state, now_sec, err)) {
         return false;
       }
-      val = *parsed_val;
-      opts.name = val;
-    } else if (arg == "--expire" || arg.starts_with("--expire=")) {
-      auto parsed_val = admin_detail::extract_flag_value(args, i, "--expire");
-      if (!parsed_val) {
-        err = parsed_val.error();
-        return false;
-      }
-      val = *parsed_val;
-      auto ts = admin_detail::parse_future_timestamp(val, now_sec);
-      if (!ts) {
-        err = ts.error();
-        return false;
-      }
-      opts.expiration_date = *ts;
-    } else if (arg == "--limit" || arg.starts_with("--limit=")) {
-      auto parsed_val = admin_detail::extract_flag_value(args, i, "--limit");
-      if (!parsed_val) {
-        err = parsed_val.error();
-        return false;
-      }
-      val = *parsed_val;
-      auto lim = parse_int32(val);
-      if (!lim || *lim < 0 || *lim > 99999) {
-        err = "Member limit must be between 0 and 99999";
-        return false;
-      }
-      opts.member_limit = *lim;
-    } else if (arg == "--request") {
-      seen_request = true;
-      opts.creates_join_request = true;
-    } else if (arg == "--no-request") {
-      seen_no_request = true;
-      opts.creates_join_request = false;
-    } else if (is_flag_token(arg)) {
+    } else if (admin_detail::is_flag_token(arg)) {
       err = "Unknown option: " + arg;
       return false;
     } else {
       pos.push_back(arg);
     }
   }
-  if (seen_request && seen_no_request) {
+  if (state.seen_request && state.seen_no_request) {
     err = "Cannot specify both --request and --no-request";
     return false;
   }
+  opts = state.opts;
   if (opts.member_limit.value_or(0) > 0 &&
       opts.creates_join_request.value_or(false)) {
     err = "Cannot combine --limit and --request on an invite link";
@@ -891,7 +896,7 @@ bool parse_invite_edit_args(const std::vector<std::string> &args,
     err = "Usage: grm invite edit [options] <chat_id> <invite_link>";
     return false;
   }
-  auto cid = parse_nonzero_id(pos[0], "chat ID");
+  auto cid = admin_detail::parse_nonzero_id(pos[0], "chat ID");
   if (!cid) {
     err = cid.error();
     return false;
@@ -909,7 +914,7 @@ bool parse_invite_revoke_args(const std::vector<std::string> &args,
                               InviteRevokeOptions &opts, std::string &err) {
   std::vector<std::string> pos;
   for (const auto &arg : args) {
-    if (is_flag_token(arg)) {
+    if (admin_detail::is_flag_token(arg)) {
       err = "Unknown option: " + arg;
       return false;
     }
@@ -919,7 +924,7 @@ bool parse_invite_revoke_args(const std::vector<std::string> &args,
     err = "Usage: grm invite revoke <chat_id> <invite_link>";
     return false;
   }
-  auto cid = parse_nonzero_id(pos[0], "chat ID");
+  auto cid = admin_detail::parse_nonzero_id(pos[0], "chat ID");
   if (!cid) {
     err = cid.error();
     return false;
@@ -938,7 +943,7 @@ bool parse_invite_link_target_args(const std::vector<std::string> &args,
                                    std::string &err) {
   std::vector<std::string> pos;
   for (const auto &arg : args) {
-    if (is_flag_token(arg)) {
+    if (admin_detail::is_flag_token(arg)) {
       err = "Unknown option: " + arg;
       return false;
     }
@@ -957,37 +962,30 @@ bool parse_invite_requests_args(const std::vector<std::string> &args,
   std::vector<std::string> pos;
   for (size_t i = 0; i < args.size(); ++i) {
     const std::string &arg = args[i];
-    std::string val;
     if (arg == "-l" || arg == "--link" || arg.starts_with("--link=")) {
-      auto parsed_val = admin_detail::extract_flag_value(args, i, "--link");
-      if (!parsed_val) {
-        err = parsed_val.error();
+      auto val = admin_detail::extract_flag_value(args, i, "--link");
+      if (!val) {
+        err = val.error();
         return false;
       }
-      val = *parsed_val;
-      opts.invite_link = val;
+      opts.invite_link = *val;
     } else if (arg == "-q" || arg == "--query" || arg.starts_with("--query=")) {
-      auto parsed_val = admin_detail::extract_flag_value(args, i, "--query");
-      if (!parsed_val) {
-        err = parsed_val.error();
+      auto val = admin_detail::extract_flag_value(args, i, "--query");
+      if (!val) {
+        err = val.error();
         return false;
       }
-      val = *parsed_val;
-      opts.query = val;
+      opts.query = *val;
     } else if (arg == "-n" || arg == "--limit" || arg.starts_with("--limit=")) {
-      auto parsed_val = admin_detail::extract_flag_value(args, i, "--limit");
-      if (!parsed_val) {
-        err = parsed_val.error();
-        return false;
-      }
-      val = *parsed_val;
-      auto lim = parse_int32(val);
-      if (!lim || *lim <= 0 || *lim > 100) {
-        err = "Limit must be between 1 and 100";
+      auto lim = admin_detail::parse_flag_int32(
+          args, i, "--limit", {.min = 1, .max = 100},
+          "Limit must be between 1 and 100");
+      if (!lim) {
+        err = lim.error();
         return false;
       }
       opts.limit = *lim;
-    } else if (is_flag_token(arg)) {
+    } else if (admin_detail::is_flag_token(arg)) {
       err = "Unknown option: " + arg;
       return false;
     } else {
@@ -998,7 +996,7 @@ bool parse_invite_requests_args(const std::vector<std::string> &args,
     err = "Usage: grm invite requests [options] <chat_id>";
     return false;
   }
-  auto cid = parse_nonzero_id(pos[0], "chat ID");
+  auto cid = admin_detail::parse_nonzero_id(pos[0], "chat ID");
   if (!cid) {
     err = cid.error();
     return false;
@@ -1014,18 +1012,16 @@ bool parse_invite_process_args(const std::vector<std::string> &args,
   std::vector<std::string> pos;
   for (size_t i = 0; i < args.size(); ++i) {
     const std::string &arg = args[i];
-    std::string val;
     if (arg == "--all") {
       opts.all = true;
     } else if (arg == "-l" || arg == "--link" || arg.starts_with("--link=")) {
-      auto parsed_val = admin_detail::extract_flag_value(args, i, "--link");
-      if (!parsed_val) {
-        err = parsed_val.error();
+      auto val = admin_detail::extract_flag_value(args, i, "--link");
+      if (!val) {
+        err = val.error();
         return false;
       }
-      val = *parsed_val;
-      opts.invite_link = val;
-    } else if (is_flag_token(arg)) {
+      opts.invite_link = *val;
+    } else if (admin_detail::is_flag_token(arg)) {
       err = "Unknown option: " + arg;
       return false;
     } else {
@@ -1033,14 +1029,15 @@ bool parse_invite_process_args(const std::vector<std::string> &args,
     }
   }
 
+  const std::string_view verb = approve ? "approve" : "deny";
   if (opts.all) {
     if (pos.size() != 1) {
       err = std::format("Usage: grm invite {} --all [-l|--link <invite_link>] "
                         "<chat_id>",
-                        approve ? "approve" : "deny");
+                        verb);
       return false;
     }
-    auto cid = parse_nonzero_id(pos[0], "chat ID");
+    auto cid = admin_detail::parse_nonzero_id(pos[0], "chat ID");
     if (!cid) {
       err = cid.error();
       return false;
@@ -1054,16 +1051,15 @@ bool parse_invite_process_args(const std::vector<std::string> &args,
     return false;
   }
   if (pos.size() != 2) {
-    err = std::format("Usage: grm invite {} <chat_id> <user_id>",
-                      approve ? "approve" : "deny");
+    err = std::format("Usage: grm invite {} <chat_id> <user_id>", verb);
     return false;
   }
-  auto cid = parse_nonzero_id(pos[0], "chat ID");
+  auto cid = admin_detail::parse_nonzero_id(pos[0], "chat ID");
   if (!cid) {
     err = cid.error();
     return false;
   }
-  auto uid = parse_nonzero_id(pos[1], "user ID");
+  auto uid = admin_detail::parse_positive_id(pos[1], "user ID");
   if (!uid) {
     err = uid.error();
     return false;
@@ -1114,46 +1110,27 @@ void format_invite_check_output(const JsonValue &info_json,
   const auto type_obj = info_json.get_object("type");
   const std::string type_name =
       type_obj ? type_obj->get_type().value_or("unknown") : "unknown";
+  const std::string cid_str =
+      std::to_string(info_json.get_int("chat_id").value_or(0));
+  const std::string mem_str =
+      std::to_string(info_json.get_int("member_count").value_or(0));
+  const std::string acc_str =
+      std::to_string(info_json.get_int("accessible_for").value_or(0));
+  const std::string req_str =
+      info_json.get_bool("creates_join_request").value_or(false) ? "true"
+                                                                 : "false";
+  const std::string pub_str =
+      info_json.get_bool("is_public").value_or(false) ? "true" : "false";
+  const std::string desc_str = info_json.get_string("description").value_or("");
   const std::vector<fmt::InfoField> fields = {
-      {
-          "chat_id",
-          "Chat ID",
-          std::to_string(info_json.get_int("chat_id").value_or(0)),
-          true,
-      },
+      {"chat_id", "Chat ID", cid_str, true},
       {"title", "Title", info_json.get_string("title").value_or(""), false},
       {"type", "Type", type_name, false},
-      {
-          "member_count",
-          "Members",
-          std::to_string(info_json.get_int("member_count").value_or(0)),
-          true,
-      },
-      {
-          "accessible_for",
-          "Accessible For (s)",
-          std::to_string(info_json.get_int("accessible_for").value_or(0)),
-          true,
-      },
-      {
-          "creates_join_request",
-          "Requires Approval",
-          info_json.get_bool("creates_join_request").value_or(false) ? "true"
-                                                                     : "false",
-          true,
-      },
-      {
-          "is_public",
-          "Public",
-          info_json.get_bool("is_public").value_or(false) ? "true" : "false",
-          true,
-      },
-      {
-          "description",
-          "Description",
-          info_json.get_string("description").value_or(""),
-          false,
-      },
+      {"member_count", "Members", mem_str, true},
+      {"accessible_for", "Accessible For (s)", acc_str, true},
+      {"creates_join_request", "Requires Approval", req_str, true},
+      {"is_public", "Public", pub_str, true},
+      {"description", "Description", desc_str, false},
   };
   fmt::Formatter::print_key_value(
       fields,
@@ -1173,8 +1150,8 @@ void format_join_requests_output(const JsonValue &requests_json,
     const int64_t uid = r.get_int("user_id").value_or(0);
     SenderInfo sender;
     if (uid > 0) {
-      if (auto s_obj = JsonValue::parse(std::format(
-              R"({{"@type": "messageSenderUser", "user_id": {}}})", uid))) {
+      if (auto s_obj =
+              JsonValue::parse(payloads::build_message_sender_json(uid))) {
         sender = admin_detail::resolve_sender_object(rt, *s_obj);
       }
     }

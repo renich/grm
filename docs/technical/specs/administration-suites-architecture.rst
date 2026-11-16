@@ -12,19 +12,21 @@ moderation, invite links and join requests, user/contact/blocklist/saved-tag man
 Modular Translation Unit Boundaries
 ===================================
 
-Each administrative domain is isolated into a dedicated implementation unit declared via ``include/grm/app.hpp`` and
-``include/grm/command_specs.hpp``:
+Each administrative domain is isolated into a decoupled unit wired through ``include/grm/cmd_admin_runtime.hpp``
+(``AdminRuntime``, ``AdminError``, ``admin_detail``), ``include/grm/app.hpp``, and ``include/grm/command_specs.hpp``:
 
-* ``src/cmd_member.cpp`` (``get_member_spec()``, ``App::cmd_member*``): Chat member discovery, moderation, granular admin
+* ``src/cmd_member.cpp`` (``get_member_spec()``, ``grm::cmd_member``): Chat member discovery, moderation, granular admin
   promotion, permission restriction, member tags, ownership transfer, and audit-log querying.
-* ``src/cmd_invite.cpp`` (``get_invite_spec()``, ``App::cmd_invite*``): Chat invite link lifecycle and pending join request
-  inspection/approval/denial.
-* ``src/cmd_user.cpp`` (``get_user_spec()``, ``App::cmd_user*``): Address-book contacts, batch contact import, user profile
+* ``src/cmd_invite.cpp`` (``get_invite_spec()``, ``grm::cmd_invite``): Chat invite link lifecycle, ``ChatJoinResult``
+  handling, and pending join request inspection/approval/denial.
+* ``src/cmd_user.cpp`` (``get_user_spec()``, ``grm::cmd_user``): Address-book contacts, batch contact import, user profile
   inspection, profile photos, blocklist management, and Saved Messages tag labels/search.
-* ``src/cmd_session.cpp`` (``get_session_spec()``, ``App::cmd_session*``): Active session inspection and single/bulk session
+* ``src/cmd_session.cpp`` (``get_session_spec()``, ``grm::cmd_session``): Active session inspection and single/bulk session
   termination.
-* ``include/grm/payloads.hpp`` & ``src/payloads.cpp``: Centralized JSON payload construction using ``escape_json_string()``,
-  keeping all ``cmd_*.cpp`` files free of raw inline JSON formatting.
+* ``include/grm/payloads.hpp`` & ``src/payloads.cpp``: Centralized JSON payload construction (including ``build_get_chat_payload``,
+  ``build_get_me_payload``, ``build_get_chat_invite_link_payload``, ``build_search_public_chat_payload``,
+  ``build_sender_id_wrapper_json``, and ``build_message_sender_json``) using ``escape_json_string()``, keeping all
+  ``cmd_*.cpp`` files and ``cmd_admin_runtime.hpp`` free of raw inline JSON literals.
 
 TDLib 1.8.70 Payload Contracts (``grm::payloads``)
 ==================================================
@@ -44,7 +46,8 @@ All field names below are verified against TDLib ``1.8.70`` (``td_api.h``):
      ``forward_limit``.
    * ``build_ban_chat_member_payload`` (``banChatMember``): ``chat_id``, ``member_id``, ``banned_until_date``,
      ``revoke_messages``.
-   * ``build_set_chat_member_status_payload`` (``setChatMemberStatus``): ``chat_id``, ``member_id``, ``status`` supporting:
+   * ``build_promote_chat_member_payload``, ``build_restrict_chat_member_payload``, ``build_unban_chat_member_payload``, and
+     ``build_set_chat_member_regular_payload`` (``setChatMemberStatus``): ``chat_id``, ``member_id``, ``status`` supporting:
 
      * ``chatMemberStatusAdministrator`` with ``can_be_edited`` and ``rights`` (``chatAdministratorRights``:
        ``can_manage_chat``, ``can_change_info``, ``can_post_messages``, ``can_edit_messages``, ``can_delete_messages``,
@@ -87,7 +90,7 @@ All field names below are verified against TDLib ``1.8.70`` (``td_api.h``):
      TDLib ``1.8.70`` ``note`` field as ``formattedText``), ``share_phone_number``.
    * ``getUser`` (``user_id``), ``getUserFullInfo`` (``user_id``), ``getUserProfilePhotos`` (``user_id``, ``offset``,
      ``limit``).
-   * ``setMessageSenderBlockList`` (``sender_id``, ``block_list``: ``blockListMain`` or ``null``) and
+   * ``setMessageSenderBlockList`` (``sender_id``, ``block_list``: ``blockListMain``, ``blockListStories``, or ``null``) and
      ``getBlockedMessageSenders`` (``block_list``, ``offset``, ``limit``).
    * ``getSavedMessagesTags`` (``saved_messages_topic_id``), ``setSavedMessagesTagLabel`` (``tag``, ``label``),
      ``searchSavedMessages`` (``saved_messages_topic_id``, ``tag``, ``query``, ``from_message_id``, ``offset``, ``limit``).

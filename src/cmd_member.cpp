@@ -1,5 +1,9 @@
+/// @file cmd_member.cpp
+/// @brief Chat member listing, moderation, rights, permissions, tags,
+/// ownership transfer, and audit-log commands.
 #include "grm/cmd_member.hpp"
 #include "grm/json_utils.hpp"
+#include "grm/payloads.hpp"
 #include "grm/string_utils.hpp"
 #include <algorithm>
 #include <array>
@@ -19,10 +23,6 @@ using payloads::ChatEventLogFiltersOptions;
 using payloads::ChatMemberFilterKind;
 using payloads::ChatPermissionsOptions;
 using payloads::SupergroupMemberFilterKind;
-
-[[nodiscard]] bool is_flag_token(std::string_view token) noexcept {
-  return token.starts_with('-') && !parse_int64(token).has_value();
-}
 
 struct AdminRightFlagEntry {
   std::string_view name;
@@ -59,37 +59,128 @@ constexpr std::array<AdminRightFlagEntry, 20> ADMIN_RIGHT_FLAGS = {
 
 struct PermissionFlagEntry {
   std::string_view name;
+  std::string_view json_key;
   bool ChatPermissionsOptions::*field;
+  uint8_t bit_index;
 };
 
 constexpr std::array<PermissionFlagEntry, 20> PERMISSION_FLAGS = {
     {
-        {"send-messages", &ChatPermissionsOptions::can_send_basic_messages},
+        {
+            "send-messages",
+            "can_send_basic_messages",
+            &ChatPermissionsOptions::can_send_basic_messages,
+            0,
+        },
         {
             "send-basic-messages",
+            "can_send_basic_messages",
             &ChatPermissionsOptions::can_send_basic_messages,
+            0,
         },
-        {"send-audios", &ChatPermissionsOptions::can_send_audios},
-        {"send-documents", &ChatPermissionsOptions::can_send_documents},
-        {"send-photos", &ChatPermissionsOptions::can_send_photos},
-        {"send-videos", &ChatPermissionsOptions::can_send_videos},
-        {"send-video-notes", &ChatPermissionsOptions::can_send_video_notes},
-        {"send-voice-notes", &ChatPermissionsOptions::can_send_voice_notes},
-        {"send-polls", &ChatPermissionsOptions::can_send_polls},
-        {"send-other", &ChatPermissionsOptions::can_send_other_messages},
+        {
+            "send-audios",
+            "can_send_audios",
+            &ChatPermissionsOptions::can_send_audios,
+            1,
+        },
+        {
+            "send-documents",
+            "can_send_documents",
+            &ChatPermissionsOptions::can_send_documents,
+            2,
+        },
+        {
+            "send-photos",
+            "can_send_photos",
+            &ChatPermissionsOptions::can_send_photos,
+            3,
+        },
+        {
+            "send-videos",
+            "can_send_videos",
+            &ChatPermissionsOptions::can_send_videos,
+            4,
+        },
+        {
+            "send-video-notes",
+            "can_send_video_notes",
+            &ChatPermissionsOptions::can_send_video_notes,
+            5,
+        },
+        {
+            "send-voice-notes",
+            "can_send_voice_notes",
+            &ChatPermissionsOptions::can_send_voice_notes,
+            6,
+        },
+        {
+            "send-polls",
+            "can_send_polls",
+            &ChatPermissionsOptions::can_send_polls,
+            7,
+        },
+        {
+            "send-other",
+            "can_send_other_messages",
+            &ChatPermissionsOptions::can_send_other_messages,
+            8,
+        },
         {
             "send-other-messages",
+            "can_send_other_messages",
             &ChatPermissionsOptions::can_send_other_messages,
+            8,
         },
-        {"add-previews", &ChatPermissionsOptions::can_add_link_previews},
-        {"add-link-previews", &ChatPermissionsOptions::can_add_link_previews},
-        {"react", &ChatPermissionsOptions::can_react_to_messages},
-        {"react-to-messages", &ChatPermissionsOptions::can_react_to_messages},
-        {"edit-tag", &ChatPermissionsOptions::can_edit_tag},
-        {"change-info", &ChatPermissionsOptions::can_change_info},
-        {"invite-users", &ChatPermissionsOptions::can_invite_users},
-        {"pin-messages", &ChatPermissionsOptions::can_pin_messages},
-        {"create-topics", &ChatPermissionsOptions::can_create_topics},
+        {
+            "add-previews",
+            "can_add_link_previews",
+            &ChatPermissionsOptions::can_add_link_previews,
+            9,
+        },
+        {
+            "add-link-previews",
+            "can_add_link_previews",
+            &ChatPermissionsOptions::can_add_link_previews,
+            9,
+        },
+        {
+            "react",
+            "can_react_to_messages",
+            &ChatPermissionsOptions::can_react_to_messages,
+            10,
+        },
+        {
+            "react-to-messages",
+            "can_react_to_messages",
+            &ChatPermissionsOptions::can_react_to_messages,
+            10,
+        },
+        {"edit-tag", "can_edit_tag", &ChatPermissionsOptions::can_edit_tag, 11},
+        {
+            "change-info",
+            "can_change_info",
+            &ChatPermissionsOptions::can_change_info,
+            12,
+        },
+        {
+            "invite-users",
+            "can_invite_users",
+            &ChatPermissionsOptions::can_invite_users,
+            13,
+        },
+        {
+            "pin-messages",
+            "can_pin_messages",
+            &ChatPermissionsOptions::can_pin_messages,
+            14,
+        },
+        {
+            "create-topics",
+            "can_create_topics",
+            &ChatPermissionsOptions::can_create_topics,
+            15,
+        },
     },
 };
 
@@ -142,36 +233,71 @@ constexpr std::array<AuditFilterEntry, 30> AUDIT_FILTER_ENTRIES = {
     },
 };
 
-template <typename Target, size_t N>
-[[nodiscard]] bool try_apply_boolean_flag(
-    std::string_view arg, Target &target,
-    const std::array<
-        std::conditional_t<std::is_same_v<Target, ChatAdminRights>,
-                           AdminRightFlagEntry, PermissionFlagEntry>,
-        N> &table,
-    bool &matched, std::string &err) {
-  matched = false;
+struct FailedAddMemberEntry {
+  int64_t user_id{0};
+  std::string reason;
+};
+
+[[nodiscard]] bool parse_bool_flag_token(std::string_view arg,
+                                         std::string_view &flag_name,
+                                         bool &value, std::string &err) {
   if (!arg.starts_with("--")) {
-    return true;
+    return false;
   }
-  std::string_view rest = arg.substr(2);
-  bool value = true;
-  if (const size_t eq = rest.find('='); eq != std::string_view::npos) {
-    auto parsed = admin_detail::parse_bool_flag(rest.substr(eq + 1));
+  flag_name = arg.substr(2);
+  value = true;
+  if (const size_t eq = flag_name.find('='); eq != std::string_view::npos) {
+    auto parsed = admin_detail::parse_bool_flag(flag_name.substr(eq + 1));
     if (!parsed) {
       err = parsed.error();
       return false;
     }
     value = *parsed;
-    rest = rest.substr(0, eq);
-  } else if (rest.starts_with("no-")) {
+    flag_name = flag_name.substr(0, eq);
+  } else if (flag_name.starts_with("no-")) {
     value = false;
-    rest.remove_prefix(3);
+    flag_name.remove_prefix(3);
   }
+  return true;
+}
 
-  for (const auto &entry : table) {
-    if (entry.name == rest) {
-      target.*entry.field = value;
+[[nodiscard]] bool try_apply_admin_right_flag(std::string_view arg,
+                                              ChatAdminRights &rights,
+                                              bool &matched, std::string &err) {
+  matched = false;
+  std::string_view name;
+  bool value = true;
+  if (!parse_bool_flag_token(arg, name, value, err)) {
+    return err.empty();
+  }
+  for (const auto &entry : ADMIN_RIGHT_FLAGS) {
+    if (entry.name == name) {
+      rights.*entry.field = value;
+      matched = true;
+      return true;
+    }
+  }
+  return true;
+}
+
+[[nodiscard]] bool try_apply_permission_flag(std::string_view arg,
+                                             MemberRestrictOptions &opts,
+                                             bool &matched, std::string &err) {
+  matched = false;
+  std::string_view name;
+  bool value = true;
+  if (!parse_bool_flag_token(arg, name, value, err)) {
+    return err.empty();
+  }
+  for (const auto &entry : PERMISSION_FLAGS) {
+    if (entry.name == name) {
+      opts.permissions.*entry.field = value;
+      opts.explicit_mask |= (uint32_t{1} << entry.bit_index);
+      if (value) {
+        opts.has_positive_flag = true;
+      } else {
+        opts.has_negative_flag = true;
+      }
       matched = true;
       return true;
     }
@@ -292,6 +418,22 @@ apply_audit_filter_tokens(std::string_view raw, ChatEventLogFiltersOptions &f) {
   return type;
 }
 
+template <size_t N>
+[[nodiscard]] std::string
+join_true_bool_keys(const JsonValue &obj,
+                    const std::array<std::string_view, N> &keys) {
+  std::string out;
+  for (std::string_view key : keys) {
+    if (obj.get_bool(std::string(key)).value_or(false)) {
+      if (!out.empty()) {
+        out += ", ";
+      }
+      out += key;
+    }
+  }
+  return out.empty() ? "none" : out;
+}
+
 [[nodiscard]] std::string format_admin_rights_summary(const JsonValue &rights) {
   static constexpr std::array<std::string_view, 18> RIGHT_KEYS = {
       "can_manage_chat",
@@ -313,16 +455,7 @@ apply_audit_filter_tokens(std::string_view raw, ChatEventLogFiltersOptions &f) {
       "can_send_welcome_messages",
       "is_anonymous",
   };
-  std::string out;
-  for (std::string_view key : RIGHT_KEYS) {
-    if (rights.get_bool(std::string(key)).value_or(false)) {
-      if (!out.empty()) {
-        out += ", ";
-      }
-      out += key;
-    }
-  }
-  return out.empty() ? "none" : out;
+  return join_true_bool_keys(rights, RIGHT_KEYS);
 }
 
 [[nodiscard]] std::string format_permissions_summary(const JsonValue &perms) {
@@ -336,16 +469,7 @@ apply_audit_filter_tokens(std::string_view raw, ChatEventLogFiltersOptions &f) {
       "can_change_info",         "can_invite_users",
       "can_pin_messages",        "can_create_topics",
   };
-  std::string out;
-  for (std::string_view key : PERM_KEYS) {
-    if (perms.get_bool(std::string(key)).value_or(false)) {
-      if (!out.empty()) {
-        out += ", ";
-      }
-      out += key;
-    }
-  }
-  return out.empty() ? "none" : out;
+  return join_true_bool_keys(perms, PERM_KEYS);
 }
 
 [[nodiscard]] std::string format_event_action_summary(const JsonValue &action) {
@@ -387,19 +511,32 @@ apply_audit_filter_tokens(std::string_view raw, ChatEventLogFiltersOptions &f) {
   return joined;
 }
 
-[[nodiscard]] std::expected<int64_t, std::string>
-parse_nonzero_id(std::string_view token, std::string_view label) {
-  auto val = parse_int64(token);
-  if (!val || *val == 0) {
-    return std::unexpected(std::format("Invalid {}: '{}'", label, token));
+struct MemberPairTokens {
+  std::string_view chat_tok;
+  std::string_view member_tok;
+};
+
+[[nodiscard]] std::expected<MemberPairOptions, std::string>
+parse_chat_and_member_pair(MemberPairTokens tokens,
+                           bool require_positive_user) {
+  auto cid = admin_detail::parse_nonzero_id(tokens.chat_tok, "chat ID");
+  if (!cid) {
+    return std::unexpected(cid.error());
   }
-  return *val;
+  auto uid = require_positive_user
+                 ? admin_detail::parse_positive_id(tokens.member_tok, "user ID")
+                 : admin_detail::parse_nonzero_id(tokens.member_tok, "user ID");
+  if (!uid) {
+    return std::unexpected(uid.error());
+  }
+  return MemberPairOptions{.chat_id = *cid, .user_id = *uid};
 }
 
 [[nodiscard]] std::expected<JsonValue, AdminError>
-fetch_chat_members_response(TdClient &client, const MemberListOptions &opts) {
+fetch_chat_members_response(const AdminRuntime &rt,
+                            const MemberListOptions &opts) {
   auto chat_res = admin_detail::send_tdlib_admin(
-      client, "getChat", std::format(R"({{"chat_id": {}}})", opts.chat_id), 5.0,
+      rt, "getChat", payloads::build_get_chat_payload(opts.chat_id), 5.0,
       "Failed to inspect chat type");
   if (!chat_res) {
     return std::unexpected(chat_res.error());
@@ -418,28 +555,17 @@ fetch_chat_members_response(TdClient &client, const MemberListOptions &opts) {
         .offset = opts.offset,
         .limit = opts.limit,
     });
-    return admin_detail::send_tdlib_admin(client, "getSupergroupMembers", req,
-                                          10.0, "Failed to list members");
+    return admin_detail::send_tdlib_admin(rt, "getSupergroupMembers", req, 10.0,
+                                          "Failed to list members");
   }
 
-  if (chat_type && kind == "chatTypeBasicGroup") {
+  if (chat_type && kind == "chatTypeBasicGroup" &&
+      opts.filter == SupergroupMemberFilterKind::Recent && opts.query.empty()) {
     const int64_t bg_id = chat_type->get_int("basic_group_id").value_or(0);
-    if (opts.filter == SupergroupMemberFilterKind::Recent &&
-        opts.query.empty()) {
-      return admin_detail::send_tdlib_admin(
-          client, "getBasicGroupFullInfo",
-          payloads::build_get_basic_group_full_info_payload(bg_id), 10.0,
-          "Failed to fetch basic group members");
-    }
-    const std::string req = payloads::build_search_chat_members_payload({
-        .chat_id = opts.chat_id,
-        .query = opts.query,
-        .limit = opts.limit,
-        .filter = to_chat_member_filter(opts.filter),
-        .topic_id = opts.topic_id,
-    });
-    return admin_detail::send_tdlib_admin(client, "searchChatMembers", req,
-                                          10.0, "Failed to search members");
+    return admin_detail::send_tdlib_admin(
+        rt, "getBasicGroupFullInfo",
+        payloads::build_get_basic_group_full_info_payload(bg_id), 10.0,
+        "Failed to fetch basic group members");
   }
 
   const std::string req = payloads::build_search_chat_members_payload({
@@ -449,7 +575,7 @@ fetch_chat_members_response(TdClient &client, const MemberListOptions &opts) {
       .filter = to_chat_member_filter(opts.filter),
       .topic_id = opts.topic_id,
   });
-  return admin_detail::send_tdlib_admin(client, "searchChatMembers", req, 10.0,
+  return admin_detail::send_tdlib_admin(rt, "searchChatMembers", req, 10.0,
                                         "Failed to search chat members");
 }
 
@@ -464,14 +590,13 @@ handle_member_ls(AdminRuntime &rt, const std::vector<std::string> &args) {
   if (!parse_member_ls_args(args, opts, err)) {
     return std::unexpected(AdminError{ExitCode::Usage, std::move(err)});
   }
-  auto client_res = admin_detail::require_authenticated(rt);
-  if (!client_res) {
-    return std::unexpected(client_res.error());
+  if (auto auth = admin_detail::ensure_runtime_ready(rt); !auth) {
+    return std::unexpected(auth.error());
   }
   if (rt.ensure_chat_loaded) {
     rt.ensure_chat_loaded(opts.chat_id);
   }
-  auto res = fetch_chat_members_response(**client_res, opts);
+  auto res = fetch_chat_members_response(rt, opts);
   if (!res) {
     return std::unexpected(res.error());
   }
@@ -490,21 +615,127 @@ handle_member_info(AdminRuntime &rt, const std::vector<std::string> &args) {
   if (!parse_member_pair_args(args, opts, err)) {
     return std::unexpected(AdminError{ExitCode::Usage, std::move(err)});
   }
-  auto client_res = admin_detail::require_authenticated(rt);
-  if (!client_res) {
-    return std::unexpected(client_res.error());
+  if (auto auth = admin_detail::ensure_runtime_ready(rt); !auth) {
+    return std::unexpected(auth.error());
   }
   if (rt.ensure_chat_loaded) {
     rt.ensure_chat_loaded(opts.chat_id);
   }
   const std::string req =
       payloads::build_get_chat_member_payload(opts.chat_id, opts.user_id);
-  auto res = admin_detail::send_tdlib_admin(**client_res, "getChatMember", req,
-                                            10.0, "Failed to get chat member");
+  auto res = admin_detail::send_tdlib_admin(rt, "getChatMember", req, 10.0,
+                                            "Failed to get chat member");
   if (!res) {
     return std::unexpected(res.error());
   }
   format_chat_member_info_output(opts.chat_id, *res, rt, std::cout);
+  return 0;
+}
+
+[[nodiscard]] std::string
+build_member_add_dry_run_payloads(const MemberAddOptions &opts,
+                                  bool &is_multi_payload) {
+  if (opts.user_ids.size() > 1 && opts.forward_limit == 0) {
+    is_multi_payload = false;
+    return payloads::build_add_chat_members_payload(opts.chat_id,
+                                                    opts.user_ids);
+  }
+  if (opts.user_ids.size() == 1) {
+    is_multi_payload = false;
+    return payloads::build_add_chat_member_payload(
+        opts.chat_id, opts.user_ids.front(), opts.forward_limit);
+  }
+  is_multi_payload = true;
+  std::string arr = "[";
+  for (size_t i = 0; i < opts.user_ids.size(); ++i) {
+    if (i > 0) {
+      arr += ", ";
+    }
+    arr += payloads::build_add_chat_member_payload(
+        opts.chat_id, opts.user_ids[i], opts.forward_limit);
+  }
+  arr += ']';
+  return arr;
+}
+
+void collect_failed_add_members(const JsonValue &res, int64_t fallback_uid,
+                                std::vector<FailedAddMemberEntry> &failed) {
+  for (const auto &item : res.get_array("failed_to_add_members")) {
+    const int64_t uid = item.get_int("user_id").value_or(fallback_uid);
+    std::string reason = "rejected";
+    if (item.get_bool("premium_would_allow_invite").value_or(false)) {
+      reason = "premium_required_to_invite";
+    } else if (item.get_bool("premium_required_to_send_messages")
+                   .value_or(false)) {
+      reason = "premium_required_to_send_messages";
+    }
+    failed.push_back({uid, std::move(reason)});
+  }
+}
+
+[[nodiscard]] std::string
+format_failed_add_members_error(const std::vector<FailedAddMemberEntry> &failed,
+                                size_t total_count) {
+  std::string ids;
+  for (size_t i = 0; i < failed.size(); ++i) {
+    if (i > 0) {
+      ids += ", ";
+    }
+    ids += std::format("{} ({})", failed[i].user_id, failed[i].reason);
+  }
+  const size_t succeeded =
+      total_count > failed.size() ? total_count - failed.size() : 0;
+  return std::format("Failed to add {} of {} user(s) ({} succeeded): [{}]",
+                     failed.size(), total_count, succeeded, ids);
+}
+
+[[nodiscard]] std::expected<int, AdminError>
+execute_member_add_live(const AdminRuntime &rt, const MemberAddOptions &opts,
+                        std::vector<fmt::MutationField> details) {
+  std::vector<FailedAddMemberEntry> failed;
+  const bool use_batch = (opts.user_ids.size() > 1 && opts.forward_limit == 0);
+  if (use_batch) {
+    const std::string payload =
+        payloads::build_add_chat_members_payload(opts.chat_id, opts.user_ids);
+    auto res = admin_detail::send_tdlib_admin(
+        rt, "addChatMembers", payload, 15.0, "Failed to add chat members");
+    if (!res) {
+      return std::unexpected(res.error());
+    }
+    collect_failed_add_members(*res, 0, failed);
+  } else {
+    for (int64_t uid : opts.user_ids) {
+      const std::string single_req = payloads::build_add_chat_member_payload(
+          opts.chat_id, uid, opts.forward_limit);
+      auto res = admin_detail::send_tdlib_admin(
+          rt, "addChatMember", single_req, 15.0,
+          std::format("Failed to add member {}", uid));
+      if (!res) {
+        if (opts.user_ids.size() == 1) {
+          return std::unexpected(res.error());
+        }
+        failed.push_back({uid, res.error().message});
+      } else {
+        collect_failed_add_members(*res, uid, failed);
+      }
+    }
+  }
+
+  if (!failed.empty()) {
+    const ExitCode code = (failed.size() < opts.user_ids.size())
+                              ? ExitCode::PartialBatch
+                              : ExitCode::TdError;
+    return std::unexpected(AdminError{
+        .code = code,
+        .message =
+            format_failed_add_members_error(failed, opts.user_ids.size()),
+    });
+  }
+
+  admin_detail::emit_mutation(admin_detail::runtime_options(rt), "member.add",
+                              std::format("Added {} user(s) to chat {}",
+                                          opts.user_ids.size(), opts.chat_id),
+                              std::move(details), false);
   return 0;
 }
 
@@ -520,20 +751,17 @@ handle_member_add(AdminRuntime &rt, const std::vector<std::string> &args) {
     return std::unexpected(AdminError{ExitCode::Usage, std::move(err)});
   }
 
-  const bool use_batch = (opts.user_ids.size() > 1 && opts.forward_limit == 0);
-  const std::string payload =
-      use_batch ? payloads::build_add_chat_members_payload(opts.chat_id,
-                                                           opts.user_ids)
-                : payloads::build_add_chat_member_payload(
-                      opts.chat_id, opts.user_ids.front(), opts.forward_limit);
-
   std::vector<fmt::MutationField> details = {
       {"chat_id", std::to_string(opts.chat_id), true},
       {"user_count", std::to_string(opts.user_ids.size()), true},
       {"forward_limit", std::to_string(opts.forward_limit), true},
   };
   if (admin_detail::runtime_options(rt).dry_run) {
-    details.push_back({"payload", payload, true});
+    bool is_multi_payload = false;
+    const std::string preview =
+        build_member_add_dry_run_payloads(opts, is_multi_payload);
+    details.push_back(
+        {is_multi_payload ? "payloads" : "payload", preview, true});
     admin_detail::emit_mutation(admin_detail::runtime_options(rt), "member.add",
                                 std::format("Would add {} user(s) to chat {}",
                                             opts.user_ids.size(), opts.chat_id),
@@ -541,39 +769,13 @@ handle_member_add(AdminRuntime &rt, const std::vector<std::string> &args) {
     return 0;
   }
 
-  auto client_res = admin_detail::require_authenticated(rt);
-  if (!client_res) {
-    return std::unexpected(client_res.error());
+  if (auto auth = admin_detail::ensure_runtime_ready(rt); !auth) {
+    return std::unexpected(auth.error());
   }
   if (rt.ensure_chat_loaded) {
     rt.ensure_chat_loaded(opts.chat_id);
   }
-
-  if (use_batch) {
-    auto res =
-        admin_detail::send_tdlib_admin(**client_res, "addChatMembers", payload,
-                                       15.0, "Failed to add chat members");
-    if (!res) {
-      return std::unexpected(res.error());
-    }
-  } else {
-    for (int64_t uid : opts.user_ids) {
-      const std::string single_req = payloads::build_add_chat_member_payload(
-          opts.chat_id, uid, opts.forward_limit);
-      auto res = admin_detail::send_tdlib_admin(
-          **client_res, "addChatMember", single_req, 15.0,
-          std::format("Failed to add member {}", uid));
-      if (!res) {
-        return std::unexpected(res.error());
-      }
-    }
-  }
-
-  admin_detail::emit_mutation(admin_detail::runtime_options(rt), "member.add",
-                              std::format("Added {} user(s) to chat {}",
-                                          opts.user_ids.size(), opts.chat_id),
-                              std::move(details), false);
-  return 0;
+  return execute_member_add_live(rt, opts, std::move(details));
 }
 
 [[nodiscard]] std::expected<int, AdminError>
@@ -588,41 +790,29 @@ handle_member_ban(AdminRuntime &rt, const std::vector<std::string> &args) {
     return std::unexpected(AdminError{ExitCode::Usage, std::move(err)});
   }
 
-  const std::string payload = payloads::build_ban_chat_member_payload(
-      opts.chat_id, opts.user_id, opts.banned_until_date, opts.revoke_messages);
-  std::vector<fmt::MutationField> details = {
-      {"chat_id", std::to_string(opts.chat_id), true},
-      {"user_id", std::to_string(opts.user_id), true},
-      {"banned_until_date", std::to_string(opts.banned_until_date), true},
-      {"revoke_messages", opts.revoke_messages ? "true" : "false", true},
-  };
-  if (admin_detail::runtime_options(rt).dry_run) {
-    details.push_back({"payload", payload, true});
-    admin_detail::emit_mutation(admin_detail::runtime_options(rt), "member.ban",
-                                std::format("Would ban user {} from chat {}",
-                                            opts.user_id, opts.chat_id),
-                                std::move(details), true);
-    return 0;
-  }
-
-  auto client_res = admin_detail::require_authenticated(rt);
-  if (!client_res) {
-    return std::unexpected(client_res.error());
-  }
-  if (rt.ensure_chat_loaded) {
-    rt.ensure_chat_loaded(opts.chat_id);
-  }
-  auto res =
-      admin_detail::send_tdlib_admin(**client_res, "banChatMember", payload,
-                                     15.0, "Failed to ban chat member");
-  if (!res) {
-    return std::unexpected(res.error());
-  }
-  admin_detail::emit_mutation(
-      admin_detail::runtime_options(rt), "member.ban",
-      std::format("Banned user {} from chat {}", opts.user_id, opts.chat_id),
-      std::move(details), false);
-  return 0;
+  const std::string until_str = std::to_string(opts.banned_until_date);
+  const std::string revoke_str = opts.revoke_messages ? "true" : "false";
+  return admin_detail::execute_tdlib_mutation(
+      rt, {
+              .action = "member.ban",
+              .method = "banChatMember",
+              .payload = payloads::build_ban_chat_member_payload(
+                  opts.chat_id, opts.user_id, opts.banned_until_date,
+                  opts.revoke_messages),
+              .details =
+                  {
+                      {"chat_id", std::to_string(opts.chat_id), true},
+                      {"user_id", std::to_string(opts.user_id), true},
+                      {"banned_until_date", until_str, true},
+                      {"revoke_messages", revoke_str, true},
+                  },
+              .dry_run_message = std::format("Would ban user {} from chat {}",
+                                             opts.user_id, opts.chat_id),
+              .success_message = std::format("Banned user {} from chat {}",
+                                             opts.user_id, opts.chat_id),
+              .error_context = "Failed to ban chat member",
+              .chat_id = opts.chat_id,
+          });
 }
 
 [[nodiscard]] std::expected<int, AdminError> handle_member_unban_or_kick(
@@ -640,17 +830,18 @@ handle_member_ban(AdminRuntime &rt, const std::vector<std::string> &args) {
 
   const std::string unban_payload =
       payloads::build_unban_chat_member_payload(opts.chat_id, opts.user_id);
+  const std::string ban_payload = payloads::build_ban_chat_member_payload(
+      opts.chat_id, opts.user_id, 0, false);
   const std::string action = is_kick ? "member.kick" : "member.unban";
   std::vector<fmt::MutationField> details = {
       {"chat_id", std::to_string(opts.chat_id), true},
       {"user_id", std::to_string(opts.user_id), true},
   };
   if (admin_detail::runtime_options(rt).dry_run) {
-    const std::string dry_payload =
-        is_kick ? payloads::build_ban_chat_member_payload(
-                      opts.chat_id, opts.user_id, 0, false)
-                : unban_payload;
-    details.push_back({"payload", dry_payload, true});
+    details.push_back({"payload", is_kick ? ban_payload : unban_payload, true});
+    if (is_kick) {
+      details.push_back({"follow_up_payload", unban_payload, true});
+    }
     admin_detail::emit_mutation(admin_detail::runtime_options(rt), action,
                                 std::format("Would {} user {} in chat {}", sub,
                                             opts.user_id, opts.chat_id),
@@ -658,32 +849,25 @@ handle_member_ban(AdminRuntime &rt, const std::vector<std::string> &args) {
     return 0;
   }
 
-  auto client_res = admin_detail::require_authenticated(rt);
-  if (!client_res) {
-    return std::unexpected(client_res.error());
+  if (auto auth = admin_detail::ensure_runtime_ready(rt); !auth) {
+    return std::unexpected(auth.error());
   }
   if (rt.ensure_chat_loaded) {
     rt.ensure_chat_loaded(opts.chat_id);
   }
-
   if (is_kick) {
-    const std::string ban_req = payloads::build_ban_chat_member_payload(
-        opts.chat_id, opts.user_id, 0, false);
-    auto ban_res =
-        admin_detail::send_tdlib_admin(**client_res, "banChatMember", ban_req,
-                                       15.0, "Failed to remove chat member");
+    auto ban_res = admin_detail::send_tdlib_admin(
+        rt, "banChatMember", ban_payload, 15.0, "Failed to remove chat member");
     if (!ban_res) {
       return std::unexpected(ban_res.error());
     }
   }
-
   auto unban_res = admin_detail::send_tdlib_admin(
-      **client_res, "setChatMemberStatus", unban_payload, 15.0,
+      rt, "setChatMemberStatus", unban_payload, 15.0,
       is_kick ? "Failed to clear ban after kick" : "Failed to unban member");
   if (!unban_res) {
     return std::unexpected(unban_res.error());
   }
-
   admin_detail::emit_mutation(admin_detail::runtime_options(rt), action,
                               std::format("{} user {} in chat {}",
                                           is_kick ? "Kicked" : "Unbanned",
@@ -704,42 +888,81 @@ handle_member_promote(AdminRuntime &rt, const std::vector<std::string> &args) {
     return std::unexpected(AdminError{ExitCode::Usage, std::move(err)});
   }
 
-  const std::string payload = payloads::build_promote_chat_member_payload(
-      opts.chat_id, opts.user_id, opts.rights, opts.can_be_edited);
-  std::vector<fmt::MutationField> details = {
-      {"chat_id", std::to_string(opts.chat_id), true},
-      {"user_id", std::to_string(opts.user_id), true},
-      {"can_be_edited", opts.can_be_edited ? "true" : "false", true},
-  };
-  if (admin_detail::runtime_options(rt).dry_run) {
-    details.push_back({"payload", payload, true});
-    admin_detail::emit_mutation(admin_detail::runtime_options(rt),
-                                "member.promote",
-                                std::format("Would promote user {} in chat {}",
-                                            opts.user_id, opts.chat_id),
-                                std::move(details), true);
-    return 0;
+  const std::string editable_str = opts.can_be_edited ? "true" : "false";
+  return admin_detail::execute_tdlib_mutation(
+      rt, {
+              .action = "member.promote",
+              .method = "setChatMemberStatus",
+              .payload = payloads::build_promote_chat_member_payload(
+                  opts.chat_id, opts.user_id, opts.rights, opts.can_be_edited),
+              .details =
+                  {
+                      {"chat_id", std::to_string(opts.chat_id), true},
+                      {"user_id", std::to_string(opts.user_id), true},
+                      {"can_be_edited", editable_str, true},
+                  },
+              .dry_run_message = std::format("Would promote user {} in chat {}",
+                                             opts.user_id, opts.chat_id),
+              .success_message = std::format(
+                  "Updated administrator rights for user {} in chat {}",
+                  opts.user_id, opts.chat_id),
+              .error_context = "Failed to promote chat member",
+              .chat_id = opts.chat_id,
+          });
+}
+
+[[nodiscard]] ChatPermissionsOptions
+parse_chat_permissions_json(const JsonValue &perms_obj) {
+  ChatPermissionsOptions out{};
+  for (const auto &entry : PERMISSION_FLAGS) {
+    out.*entry.field =
+        perms_obj.get_bool(std::string(entry.json_key)).value_or(false);
+  }
+  return out;
+}
+
+[[nodiscard]] std::expected<ChatPermissionsOptions, AdminError>
+resolve_effective_restrict_permissions(const AdminRuntime &rt,
+                                       const MemberRestrictOptions &opts) {
+  // Negative-only flags (e.g., `--no-send-messages`) intend to revoke specific
+  // rights from the member/chat baseline rather than zeroing all 16 fields.
+  if (opts.has_positive_flag || !opts.has_negative_flag) {
+    return opts.permissions;
   }
 
-  auto client_res = admin_detail::require_authenticated(rt);
-  if (!client_res) {
-    return std::unexpected(client_res.error());
+  ChatPermissionsOptions base{};
+  bool loaded_base = false;
+  if (auto member_res = admin_detail::send_tdlib_raw(
+          rt, "getChatMember",
+          payloads::build_get_chat_member_payload(opts.chat_id, opts.user_id),
+          5.0);
+      member_res && member_res->get_type().value_or("") != "error") {
+    if (auto st = member_res->get_object("status");
+        st && st->get_type().value_or("") == "chatMemberStatusRestricted") {
+      if (auto perms = st->get_object("permissions")) {
+        base = parse_chat_permissions_json(*perms);
+        loaded_base = true;
+      }
+    }
   }
-  if (rt.ensure_chat_loaded) {
-    rt.ensure_chat_loaded(opts.chat_id);
+  if (!loaded_base) {
+    auto chat_res = admin_detail::send_tdlib_admin(
+        rt, "getChat", payloads::build_get_chat_payload(opts.chat_id), 5.0,
+        "Failed to inspect existing chat permissions");
+    if (!chat_res) {
+      return std::unexpected(chat_res.error());
+    }
+    if (auto perms = chat_res->get_object("permissions")) {
+      base = parse_chat_permissions_json(*perms);
+    }
   }
-  auto res = admin_detail::send_tdlib_admin(**client_res, "setChatMemberStatus",
-                                            payload, 15.0,
-                                            "Failed to promote chat member");
-  if (!res) {
-    return std::unexpected(res.error());
+
+  for (const auto &entry : PERMISSION_FLAGS) {
+    if ((opts.explicit_mask & (uint32_t{1} << entry.bit_index)) != 0) {
+      base.*entry.field = opts.permissions.*entry.field;
+    }
   }
-  admin_detail::emit_mutation(
-      admin_detail::runtime_options(rt), "member.promote",
-      std::format("Updated administrator rights for user {} in chat {}",
-                  opts.user_id, opts.chat_id),
-      std::move(details), false);
-  return 0;
+  return base;
 }
 
 [[nodiscard]] std::expected<int, AdminError>
@@ -754,20 +977,22 @@ handle_member_restrict(AdminRuntime &rt, const std::vector<std::string> &args) {
     return std::unexpected(AdminError{ExitCode::Usage, std::move(err)});
   }
 
-  const std::string payload = payloads::build_restrict_chat_member_payload(
-      opts.chat_id, opts.user_id, opts.permissions, opts.restricted_until_date,
-      true);
+  const std::string mode_str =
+      (!opts.has_positive_flag && opts.has_negative_flag)
+          ? "merge_existing"
+          : "explicit_allowlist";
+  const std::string until_str = std::to_string(opts.restricted_until_date);
   std::vector<fmt::MutationField> details = {
       {"chat_id", std::to_string(opts.chat_id), true},
       {"user_id", std::to_string(opts.user_id), true},
-      {
-          "restricted_until_date",
-          std::to_string(opts.restricted_until_date),
-          true,
-      },
+      {"restricted_until_date", until_str, true},
+      {"permissions_mode", mode_str, false},
   };
   if (admin_detail::runtime_options(rt).dry_run) {
-    details.push_back({"payload", payload, true});
+    const std::string preview = payloads::build_restrict_chat_member_payload(
+        opts.chat_id, opts.user_id, opts.permissions,
+        opts.restricted_until_date, true);
+    details.push_back({"payload", preview, true});
     admin_detail::emit_mutation(admin_detail::runtime_options(rt),
                                 "member.restrict",
                                 std::format("Would restrict user {} in chat {}",
@@ -776,16 +1001,22 @@ handle_member_restrict(AdminRuntime &rt, const std::vector<std::string> &args) {
     return 0;
   }
 
-  auto client_res = admin_detail::require_authenticated(rt);
-  if (!client_res) {
-    return std::unexpected(client_res.error());
+  if (auto auth = admin_detail::ensure_runtime_ready(rt); !auth) {
+    return std::unexpected(auth.error());
   }
   if (rt.ensure_chat_loaded) {
     rt.ensure_chat_loaded(opts.chat_id);
   }
-  auto res = admin_detail::send_tdlib_admin(**client_res, "setChatMemberStatus",
-                                            payload, 15.0,
-                                            "Failed to restrict chat member");
+  auto resolved_perms = resolve_effective_restrict_permissions(rt, opts);
+  if (!resolved_perms) {
+    return std::unexpected(resolved_perms.error());
+  }
+  const std::string payload = payloads::build_restrict_chat_member_payload(
+      opts.chat_id, opts.user_id, *resolved_perms, opts.restricted_until_date,
+      true);
+  auto res =
+      admin_detail::send_tdlib_admin(rt, "setChatMemberStatus", payload, 15.0,
+                                     "Failed to restrict chat member");
   if (!res) {
     return std::unexpected(res.error());
   }
@@ -809,47 +1040,50 @@ handle_member_tag(AdminRuntime &rt, const std::vector<std::string> &args) {
     return std::unexpected(AdminError{ExitCode::Usage, std::move(err)});
   }
 
-  const std::string payload = payloads::build_set_chat_member_tag_payload(
-      opts.chat_id, opts.user_id, opts.tag);
-  std::vector<fmt::MutationField> details = {
-      {"chat_id", std::to_string(opts.chat_id), true},
-      {"user_id", std::to_string(opts.user_id), true},
-      {"tag", opts.tag, false},
-  };
-  if (admin_detail::runtime_options(rt).dry_run) {
-    details.push_back({"payload", payload, true});
-    admin_detail::emit_mutation(
-        admin_detail::runtime_options(rt), "member.tag",
-        opts.tag.empty()
-            ? std::format("Would clear tag for user {} in chat {}",
-                          opts.user_id, opts.chat_id)
-            : std::format("Would set tag '{}' for user {} in chat {}", opts.tag,
-                          opts.user_id, opts.chat_id),
-        std::move(details), true);
-    return 0;
-  }
+  return admin_detail::execute_tdlib_mutation(
+      rt, {
+              .action = "member.tag",
+              .method = "setChatMemberTag",
+              .payload = payloads::build_set_chat_member_tag_payload(
+                  opts.chat_id, opts.user_id, opts.tag),
+              .details =
+                  {
+                      {"chat_id", std::to_string(opts.chat_id), true},
+                      {"user_id", std::to_string(opts.user_id), true},
+                      {"tag", opts.tag, false},
+                  },
+              .dry_run_message =
+                  opts.tag.empty()
+                      ? std::format("Would clear tag for user {} in chat {}",
+                                    opts.user_id, opts.chat_id)
+                      : std::format("Would set tag '{}' for user {} in chat {}",
+                                    opts.tag, opts.user_id, opts.chat_id),
+              .success_message =
+                  opts.tag.empty()
+                      ? std::format("Cleared tag for user {} in chat {}",
+                                    opts.user_id, opts.chat_id)
+                      : std::format("Set tag '{}' for user {} in chat {}",
+                                    opts.tag, opts.user_id, opts.chat_id),
+              .error_context = "Failed to update member tag",
+              .chat_id = opts.chat_id,
+          });
+}
 
-  auto client_res = admin_detail::require_authenticated(rt);
-  if (!client_res) {
-    return std::unexpected(client_res.error());
+[[nodiscard]] std::expected<std::string, AdminError>
+acquire_transfer_password(const AdminRuntime &rt,
+                          const std::string &effective_file,
+                          bool effective_stdin) {
+  if (!effective_file.empty() || effective_stdin) {
+    return admin_detail::read_password_file_or_stdin(effective_file,
+                                                     effective_stdin);
   }
-  if (rt.ensure_chat_loaded) {
-    rt.ensure_chat_loaded(opts.chat_id);
+  if (rt.read_password) {
+    return rt.read_password("Enter 2FA cloud password: ");
   }
-  auto res =
-      admin_detail::send_tdlib_admin(**client_res, "setChatMemberTag", payload,
-                                     15.0, "Failed to update member tag");
-  if (!res) {
-    return std::unexpected(res.error());
-  }
-  admin_detail::emit_mutation(
-      admin_detail::runtime_options(rt), "member.tag",
-      opts.tag.empty() ? std::format("Cleared tag for user {} in chat {}",
-                                     opts.user_id, opts.chat_id)
-                       : std::format("Set tag '{}' for user {} in chat {}",
-                                     opts.tag, opts.user_id, opts.chat_id),
-      std::move(details), false);
-  return 0;
+  return std::unexpected(AdminError{
+      .code = ExitCode::Auth,
+      .message = "Password required; pass --password-file or --password-stdin",
+  });
 }
 
 [[nodiscard]] std::expected<int, AdminError>
@@ -865,12 +1099,10 @@ handle_member_transfer_owner(AdminRuntime &rt,
     return std::unexpected(AdminError{ExitCode::Usage, std::move(err)});
   }
 
+  const CliOptions &cli_opts = admin_detail::runtime_options(rt);
   const std::string effective_file =
-      opts.password_file.empty()
-          ? admin_detail::runtime_options(rt).password_file
-          : opts.password_file;
-  const bool effective_stdin =
-      opts.password_stdin || admin_detail::runtime_options(rt).password_stdin;
+      opts.password_file.empty() ? cli_opts.password_file : opts.password_file;
+  const bool effective_stdin = opts.password_stdin || cli_opts.password_stdin;
   if (!effective_file.empty() && effective_stdin) {
     return std::unexpected(AdminError{
         .code = ExitCode::Usage,
@@ -889,56 +1121,36 @@ handle_member_transfer_owner(AdminRuntime &rt,
       {"user_id", std::to_string(opts.user_id), true},
       {"password_source", pw_source, false},
   };
-  if (admin_detail::runtime_options(rt).dry_run) {
-    details.push_back({
-        "payload",
-        payloads::build_transfer_chat_ownership_payload(
-            opts.chat_id, opts.user_id, "[REDACTED]"),
-        true,
-    });
-    admin_detail::emit_mutation(
-        admin_detail::runtime_options(rt), "member.transfer_owner",
-        std::format("Would transfer ownership of chat {} to user {}",
-                    opts.chat_id, opts.user_id),
-        std::move(details), true);
+  if (admin_detail::maybe_emit_dry_run(
+          rt, "member.transfer_owner",
+          std::format("Would transfer ownership of chat {} to user {}",
+                      opts.chat_id, opts.user_id),
+          details,
+          payloads::build_transfer_chat_ownership_payload(
+              opts.chat_id, opts.user_id, "[REDACTED]"))) {
     return 0;
   }
 
-  auto client_res = admin_detail::require_authenticated(rt);
-  if (!client_res) {
-    return std::unexpected(client_res.error());
+  if (auto auth = admin_detail::ensure_runtime_ready(rt); !auth) {
+    return std::unexpected(auth.error());
   }
-
-  std::expected<std::string, AdminError> pw_res;
-  if (!effective_file.empty() || effective_stdin) {
-    pw_res = admin_detail::read_password_file_or_stdin(effective_file,
-                                                       effective_stdin);
-  } else if (rt.read_password) {
-    pw_res = rt.read_password("Enter 2FA cloud password: ");
-  } else {
-    pw_res = std::unexpected(AdminError{
-        .code = ExitCode::Auth,
-        .message = "Password required; pass --password-file or "
-                   "--password-stdin",
-    });
-  }
+  auto pw_res = acquire_transfer_password(rt, effective_file, effective_stdin);
   if (!pw_res) {
     return std::unexpected(pw_res.error());
   }
-
   if (rt.ensure_chat_loaded) {
     rt.ensure_chat_loaded(opts.chat_id);
   }
   const std::string payload = payloads::build_transfer_chat_ownership_payload(
       opts.chat_id, opts.user_id, *pw_res);
-  auto res = admin_detail::send_tdlib_admin(
-      **client_res, "transferChatOwnership", payload, 15.0,
-      "Failed to transfer chat ownership");
+  auto res =
+      admin_detail::send_tdlib_admin(rt, "transferChatOwnership", payload, 15.0,
+                                     "Failed to transfer chat ownership");
   if (!res) {
     return std::unexpected(res.error());
   }
   admin_detail::emit_mutation(
-      admin_detail::runtime_options(rt), "member.transfer_owner",
+      cli_opts, "member.transfer_owner",
       std::format("Transferred ownership of chat {} to user {}", opts.chat_id,
                   opts.user_id),
       std::move(details), false);
@@ -957,10 +1169,8 @@ handle_member_audit_log(AdminRuntime &rt,
   if (!parse_member_audit_log_args(args, opts, err)) {
     return std::unexpected(AdminError{ExitCode::Usage, std::move(err)});
   }
-
-  auto client_res = admin_detail::require_authenticated(rt);
-  if (!client_res) {
-    return std::unexpected(client_res.error());
+  if (auto auth = admin_detail::ensure_runtime_ready(rt); !auth) {
+    return std::unexpected(auth.error());
   }
   if (rt.ensure_chat_loaded) {
     rt.ensure_chat_loaded(opts.chat_id);
@@ -974,14 +1184,44 @@ handle_member_audit_log(AdminRuntime &rt,
       .filters = opts.filters,
       .user_ids = opts.user_ids,
   });
-  auto res =
-      admin_detail::send_tdlib_admin(**client_res, "getChatEventLog", payload,
-                                     15.0, "Failed to fetch chat audit log");
+  auto res = admin_detail::send_tdlib_admin(
+      rt, "getChatEventLog", payload, 15.0, "Failed to fetch chat audit log");
   if (!res) {
     return std::unexpected(res.error());
   }
   format_chat_event_log_output(*res, rt, std::cout);
   return 0;
+}
+
+void append_member_status_details(const JsonValue &status_obj,
+                                  std::vector<fmt::InfoField> &fields) {
+  const std::string status_type = status_obj.get_type().value_or("unknown");
+  if (status_type == "chatMemberStatusAdministrator") {
+    if (auto rights = status_obj.get_object("rights")) {
+      const std::string summary = format_admin_rights_summary(*rights);
+      fields.push_back({"rights", "Admin Rights", summary, false});
+    }
+    return;
+  }
+  if (status_type == "chatMemberStatusRestricted") {
+    const int64_t until =
+        status_obj.get_int("restricted_until_date").value_or(0);
+    const std::string until_str =
+        until > 0 ? fmt::format_iso8601(until) : "forever";
+    fields.push_back(
+        {"restricted_until", "Restricted Until", until_str, false});
+    if (auto perms = status_obj.get_object("permissions")) {
+      const std::string summary = format_permissions_summary(*perms);
+      fields.push_back({"permissions", "Permissions", summary, false});
+    }
+    return;
+  }
+  if (status_type == "chatMemberStatusBanned") {
+    const int64_t until = status_obj.get_int("banned_until_date").value_or(0);
+    const std::string until_str =
+        until > 0 ? fmt::format_iso8601(until) : "forever";
+    fields.push_back({"banned_until", "Banned Until", until_str, false});
+  }
 }
 
 } // namespace
@@ -1044,7 +1284,7 @@ CommandSpec get_member_spec() {
                       "-f",
                       "--forward-limit",
                       "<N>",
-                      "Messages to forward to new member",
+                      "Messages to forward to new member (0-100)",
                       {},
                   },
                   OptionSpec{"-h", "--help", "", "Show member add help", {}},
@@ -1369,87 +1609,98 @@ CommandSpec get_member_spec() {
   };
 }
 
+namespace {
+
+[[nodiscard]] bool parse_member_ls_flag(const std::vector<std::string> &args,
+                                        size_t &i, MemberListOptions &opts,
+                                        std::string &err) {
+  const std::string &arg = args[i];
+  if (arg == "-f" || arg == "--filter" || arg.starts_with("--filter=")) {
+    auto val = admin_detail::extract_flag_value(args, i, "--filter");
+    if (!val) {
+      err = val.error();
+      return false;
+    }
+    auto fk = parse_supergroup_filter_name(*val);
+    if (!fk) {
+      err = std::format("Invalid member filter: '{}'", *val);
+      return false;
+    }
+    opts.filter = *fk;
+    opts.filter_name = str::to_lower_ascii(*val);
+    return true;
+  }
+  if (arg == "-q" || arg == "--query" || arg.starts_with("--query=")) {
+    auto val = admin_detail::extract_flag_value(args, i, "--query");
+    if (!val) {
+      err = val.error();
+      return false;
+    }
+    opts.query = *val;
+    return true;
+  }
+  if (arg == "-t" || arg == "--topic" || arg.starts_with("--topic=")) {
+    auto tid = admin_detail::parse_flag_positive_id(
+        args, i, {.long_flag = "--topic", .label = "topic ID"});
+    if (!tid) {
+      err = tid.error();
+      return false;
+    }
+    opts.topic_id = *tid;
+    return true;
+  }
+  if (arg == "-o" || arg == "--offset" || arg.starts_with("--offset=")) {
+    auto off = admin_detail::parse_flag_int32(args, i, "--offset", {.min = 0},
+                                              "Invalid offset");
+    if (!off) {
+      err = off.error();
+      return false;
+    }
+    opts.offset = *off;
+    return true;
+  }
+  if (arg == "-n" || arg == "--limit" || arg.starts_with("--limit=")) {
+    auto lim = admin_detail::parse_flag_int32(
+        args, i, "--limit", {.min = 1, .max = 200},
+        "Limit must be between 1 and 200");
+    if (!lim) {
+      err = lim.error();
+      return false;
+    }
+    opts.limit = *lim;
+    return true;
+  }
+  err = "Unknown option: " + arg;
+  return false;
+}
+
+} // namespace
+
 bool parse_member_ls_args(const std::vector<std::string> &args,
                           MemberListOptions &opts, std::string &err) {
   std::vector<std::string> pos;
   for (size_t i = 0; i < args.size(); ++i) {
     const std::string &arg = args[i];
-    std::string val;
-    if (arg == "-f" || arg == "--filter" || arg.starts_with("--filter=")) {
-      auto parsed_val = admin_detail::extract_flag_value(args, i, "--filter");
-      if (!parsed_val) {
-        err = parsed_val.error();
+    if (arg == "-f" || arg == "--filter" || arg.starts_with("--filter=") ||
+        arg == "-q" || arg == "--query" || arg.starts_with("--query=") ||
+        arg == "-t" || arg == "--topic" || arg.starts_with("--topic=") ||
+        arg == "-o" || arg == "--offset" || arg.starts_with("--offset=") ||
+        arg == "-n" || arg == "--limit" || arg.starts_with("--limit=")) {
+      if (!parse_member_ls_flag(args, i, opts, err)) {
         return false;
       }
-      val = *parsed_val;
-      auto fk = parse_supergroup_filter_name(val);
-      if (!fk) {
-        err = std::format("Invalid member filter: '{}'", val);
-        return false;
-      }
-      opts.filter = *fk;
-      opts.filter_name = str::to_lower_ascii(val);
-    } else if (arg == "-q" || arg == "--query" || arg.starts_with("--query=")) {
-      auto parsed_val = admin_detail::extract_flag_value(args, i, "--query");
-      if (!parsed_val) {
-        err = parsed_val.error();
-        return false;
-      }
-      val = *parsed_val;
-      opts.query = val;
-    } else if (arg == "-t" || arg == "--topic" || arg.starts_with("--topic=")) {
-      auto parsed_val = admin_detail::extract_flag_value(args, i, "--topic");
-      if (!parsed_val) {
-        err = parsed_val.error();
-        return false;
-      }
-      val = *parsed_val;
-      auto tid = parse_int64(val);
-      if (!tid || *tid <= 0) {
-        err = std::format("Invalid topic ID: '{}'", val);
-        return false;
-      }
-      opts.topic_id = *tid;
-    } else if (arg == "-o" || arg == "--offset" ||
-               arg.starts_with("--offset=")) {
-      auto parsed_val = admin_detail::extract_flag_value(args, i, "--offset");
-      if (!parsed_val) {
-        err = parsed_val.error();
-        return false;
-      }
-      val = *parsed_val;
-      auto off = parse_int32(val);
-      if (!off || *off < 0) {
-        err = std::format("Invalid offset: '{}'", val);
-        return false;
-      }
-      opts.offset = *off;
-    } else if (arg == "-n" || arg == "--limit" || arg.starts_with("--limit=")) {
-      auto parsed_val = admin_detail::extract_flag_value(args, i, "--limit");
-      if (!parsed_val) {
-        err = parsed_val.error();
-        return false;
-      }
-      val = *parsed_val;
-      auto lim = parse_int32(val);
-      if (!lim || *lim <= 0 || *lim > 200) {
-        err = "Limit must be between 1 and 200";
-        return false;
-      }
-      opts.limit = *lim;
-    } else if (is_flag_token(arg)) {
+    } else if (admin_detail::is_flag_token(arg)) {
       err = "Unknown option: " + arg;
       return false;
     } else {
       pos.push_back(arg);
     }
   }
-
   if (pos.size() != 1) {
     err = "Usage: grm member ls [options] <chat_id>";
     return false;
   }
-  auto cid = parse_nonzero_id(pos[0], "chat ID");
+  auto cid = admin_detail::parse_nonzero_id(pos[0], "chat ID");
   if (!cid) {
     err = cid.error();
     return false;
@@ -1462,7 +1713,7 @@ bool parse_member_pair_args(const std::vector<std::string> &args,
                             MemberPairOptions &opts, std::string &err) {
   std::vector<std::string> pos;
   for (const auto &arg : args) {
-    if (is_flag_token(arg)) {
+    if (admin_detail::is_flag_token(arg)) {
       err = "Unknown option: " + arg;
       return false;
     }
@@ -1472,18 +1723,12 @@ bool parse_member_pair_args(const std::vector<std::string> &args,
     err = "Expected <chat_id> <user_id>";
     return false;
   }
-  auto cid = parse_nonzero_id(pos[0], "chat ID");
-  if (!cid) {
-    err = cid.error();
+  auto pair = parse_chat_and_member_pair({pos[0], pos[1]}, false);
+  if (!pair) {
+    err = pair.error();
     return false;
   }
-  auto uid = parse_nonzero_id(pos[1], "user ID");
-  if (!uid) {
-    err = uid.error();
-    return false;
-  }
-  opts.chat_id = *cid;
-  opts.user_id = *uid;
+  opts = *pair;
   return true;
 }
 
@@ -1492,44 +1737,36 @@ bool parse_member_add_args(const std::vector<std::string> &args,
   std::vector<std::string> pos;
   for (size_t i = 0; i < args.size(); ++i) {
     const std::string &arg = args[i];
-    std::string val;
     if (arg == "-f" || arg == "--forward-limit" ||
         arg.starts_with("--forward-limit=")) {
-      auto parsed_val =
-          admin_detail::extract_flag_value(args, i, "--forward-limit");
-      if (!parsed_val) {
-        err = parsed_val.error();
+      auto fl = admin_detail::parse_flag_int32(
+          args, i, "--forward-limit", {.min = 0}, "Invalid forward-limit");
+      if (!fl) {
+        err = fl.error();
         return false;
       }
-      val = *parsed_val;
-      auto fl = parse_int32(val);
-      if (!fl || *fl < 0) {
-        err = std::format("Invalid forward-limit: '{}'", val);
-        return false;
-      }
-      opts.forward_limit = *fl;
-    } else if (is_flag_token(arg)) {
+      opts.forward_limit = std::min(*fl, 100);
+    } else if (admin_detail::is_flag_token(arg)) {
       err = "Unknown option: " + arg;
       return false;
     } else {
       pos.push_back(arg);
     }
   }
-
   if (pos.size() < 2) {
     err = "Usage: grm member add [-f|--forward-limit <N>] <chat_id> "
           "<user_ids...>";
     return false;
   }
-  auto cid = parse_nonzero_id(pos[0], "chat ID");
+  auto cid = admin_detail::parse_nonzero_id(pos[0], "chat ID");
   if (!cid) {
     err = cid.error();
     return false;
   }
   opts.chat_id = *cid;
   for (size_t i = 1; i < pos.size(); ++i) {
-    auto res =
-        admin_detail::append_csv_int64_tokens(pos[i], opts.user_ids, "user ID");
+    auto res = admin_detail::append_csv_int64_tokens(pos[i], opts.user_ids,
+                                                     "user ID", true);
     if (!res) {
       err = res.error();
       return false;
@@ -1548,15 +1785,8 @@ bool parse_member_ban_args(const std::vector<std::string> &args,
   std::vector<std::string> pos;
   for (size_t i = 0; i < args.size(); ++i) {
     const std::string &arg = args[i];
-    std::string val;
     if (arg == "--until" || arg.starts_with("--until=")) {
-      auto parsed_val = admin_detail::extract_flag_value(args, i, "--until");
-      if (!parsed_val) {
-        err = parsed_val.error();
-        return false;
-      }
-      val = *parsed_val;
-      auto ts = admin_detail::parse_future_timestamp(val, now_sec);
+      auto ts = admin_detail::parse_flag_timestamp(args, i, "--until", now_sec);
       if (!ts) {
         err = ts.error();
         return false;
@@ -1566,31 +1796,25 @@ bool parse_member_ban_args(const std::vector<std::string> &args,
       opts.revoke_messages = true;
     } else if (arg == "--no-revoke") {
       opts.revoke_messages = false;
-    } else if (is_flag_token(arg)) {
+    } else if (admin_detail::is_flag_token(arg)) {
       err = "Unknown option: " + arg;
       return false;
     } else {
       pos.push_back(arg);
     }
   }
-
   if (pos.size() != 2) {
     err = "Usage: grm member ban [--until <ts|duration>] [--revoke] <chat_id> "
           "<user_id>";
     return false;
   }
-  auto cid = parse_nonzero_id(pos[0], "chat ID");
-  if (!cid) {
-    err = cid.error();
+  auto pair = parse_chat_and_member_pair({pos[0], pos[1]}, false);
+  if (!pair) {
+    err = pair.error();
     return false;
   }
-  auto uid = parse_nonzero_id(pos[1], "user ID");
-  if (!uid) {
-    err = uid.error();
-    return false;
-  }
-  opts.chat_id = *cid;
-  opts.user_id = *uid;
+  opts.chat_id = pair->chat_id;
+  opts.user_id = pair->user_id;
   return true;
 }
 
@@ -1605,20 +1829,13 @@ bool parse_member_promote_args(const std::vector<std::string> &args,
         }
       }
       opts.any_right_explicit = true;
-      continue;
-    }
-    if (arg == "--can-be-edited") {
+    } else if (arg == "--can-be-edited") {
       opts.can_be_edited = true;
-      continue;
-    }
-    if (arg == "--no-can-be-edited") {
+    } else if (arg == "--no-can-be-edited") {
       opts.can_be_edited = false;
-      continue;
-    }
-    if (is_flag_token(arg)) {
+    } else if (admin_detail::is_flag_token(arg)) {
       bool matched = false;
-      if (!try_apply_boolean_flag(arg, opts.rights, ADMIN_RIGHT_FLAGS, matched,
-                                  err)) {
+      if (!try_apply_admin_right_flag(arg, opts.rights, matched, err)) {
         return false;
       }
       if (!matched) {
@@ -1630,23 +1847,17 @@ bool parse_member_promote_args(const std::vector<std::string> &args,
       pos.push_back(arg);
     }
   }
-
   if (pos.size() != 2) {
     err = "Usage: grm member promote [rights...] <chat_id> <user_id>";
     return false;
   }
-  auto cid = parse_nonzero_id(pos[0], "chat ID");
-  if (!cid) {
-    err = cid.error();
+  auto pair = parse_chat_and_member_pair({pos[0], pos[1]}, false);
+  if (!pair) {
+    err = pair.error();
     return false;
   }
-  auto uid = parse_nonzero_id(pos[1], "user ID");
-  if (!uid) {
-    err = uid.error();
-    return false;
-  }
-  opts.chat_id = *cid;
-  opts.user_id = *uid;
+  opts.chat_id = pair->chat_id;
+  opts.user_id = pair->user_id;
   if (!opts.any_right_explicit) {
     opts.rights.can_manage_chat = true;
   }
@@ -1659,26 +1870,16 @@ bool parse_member_restrict_args(const std::vector<std::string> &args,
   std::vector<std::string> pos;
   for (size_t i = 0; i < args.size(); ++i) {
     const std::string &arg = args[i];
-    std::string val;
     if (arg == "--until" || arg.starts_with("--until=")) {
-      auto parsed_val = admin_detail::extract_flag_value(args, i, "--until");
-      if (!parsed_val) {
-        err = parsed_val.error();
-        return false;
-      }
-      val = *parsed_val;
-      auto ts = admin_detail::parse_future_timestamp(val, now_sec);
+      auto ts = admin_detail::parse_flag_timestamp(args, i, "--until", now_sec);
       if (!ts) {
         err = ts.error();
         return false;
       }
       opts.restricted_until_date = *ts;
-      continue;
-    }
-    if (is_flag_token(arg)) {
+    } else if (admin_detail::is_flag_token(arg)) {
       bool matched = false;
-      if (!try_apply_boolean_flag(arg, opts.permissions, PERMISSION_FLAGS,
-                                  matched, err)) {
+      if (!try_apply_permission_flag(arg, opts, matched, err)) {
         return false;
       }
       if (!matched) {
@@ -1689,24 +1890,18 @@ bool parse_member_restrict_args(const std::vector<std::string> &args,
       pos.push_back(arg);
     }
   }
-
   if (pos.size() != 2) {
     err = "Usage: grm member restrict [permissions...] [--until <ts|duration>] "
           "<chat_id> <user_id>";
     return false;
   }
-  auto cid = parse_nonzero_id(pos[0], "chat ID");
-  if (!cid) {
-    err = cid.error();
+  auto pair = parse_chat_and_member_pair({pos[0], pos[1]}, false);
+  if (!pair) {
+    err = pair.error();
     return false;
   }
-  auto uid = parse_nonzero_id(pos[1], "user ID");
-  if (!uid) {
-    err = uid.error();
-    return false;
-  }
-  opts.chat_id = *cid;
-  opts.user_id = *uid;
+  opts.chat_id = pair->chat_id;
+  opts.user_id = pair->user_id;
   return true;
 }
 
@@ -1716,30 +1911,24 @@ bool parse_member_tag_args(const std::vector<std::string> &args,
   for (const auto &arg : args) {
     if (arg == "--clear") {
       opts.clear = true;
-    } else if (is_flag_token(arg)) {
+    } else if (admin_detail::is_flag_token(arg)) {
       err = "Unknown option: " + arg;
       return false;
     } else {
       pos.push_back(arg);
     }
   }
-
   if (pos.size() < 2 || pos.size() > 3) {
-    err = "Usage: grm member tag <chat_id> <user_id> [<tag>]";
+    err = "Usage: grm member tag [--clear] <chat_id> <user_id> [<tag>]";
     return false;
   }
-  auto cid = parse_nonzero_id(pos[0], "chat ID");
-  if (!cid) {
-    err = cid.error();
+  auto pair = parse_chat_and_member_pair({pos[0], pos[1]}, true);
+  if (!pair) {
+    err = pair.error();
     return false;
   }
-  auto uid = parse_nonzero_id(pos[1], "user ID");
-  if (!uid) {
-    err = uid.error();
-    return false;
-  }
-  opts.chat_id = *cid;
-  opts.user_id = *uid;
+  opts.chat_id = pair->chat_id;
+  opts.user_id = pair->user_id;
   if (pos.size() == 3) {
     if (opts.clear && !pos[2].empty()) {
       err = "Cannot specify both --clear and a non-empty tag";
@@ -1756,23 +1945,20 @@ bool parse_member_transfer_owner_args(const std::vector<std::string> &args,
   std::vector<std::string> pos;
   for (size_t i = 0; i < args.size(); ++i) {
     const std::string &arg = args[i];
-    std::string val;
     if (arg == "--password-file" || arg.starts_with("--password-file=")) {
-      auto parsed_val =
-          admin_detail::extract_flag_value(args, i, "--password-file");
-      if (!parsed_val) {
-        err = parsed_val.error();
+      auto val = admin_detail::extract_flag_value(args, i, "--password-file");
+      if (!val) {
+        err = val.error();
         return false;
       }
-      val = *parsed_val;
-      if (val.empty()) {
+      if (val->empty()) {
         err = "Password file path cannot be empty";
         return false;
       }
-      opts.password_file = val;
+      opts.password_file = *val;
     } else if (arg == "--password-stdin") {
       opts.password_stdin = true;
-    } else if (is_flag_token(arg)) {
+    } else if (admin_detail::is_flag_token(arg)) {
       err = "Unknown option: " + arg;
       return false;
     } else {
@@ -1788,20 +1974,85 @@ bool parse_member_transfer_owner_args(const std::vector<std::string> &args,
           "--password-stdin] <chat_id> <user_id>";
     return false;
   }
-  auto cid = parse_nonzero_id(pos[0], "chat ID");
-  if (!cid) {
-    err = cid.error();
+  auto pair = parse_chat_and_member_pair({pos[0], pos[1]}, true);
+  if (!pair) {
+    err = pair.error();
     return false;
   }
-  auto uid = parse_nonzero_id(pos[1], "user ID");
-  if (!uid) {
-    err = uid.error();
-    return false;
-  }
-  opts.chat_id = *cid;
-  opts.user_id = *uid;
+  opts.chat_id = pair->chat_id;
+  opts.user_id = pair->user_id;
   return true;
 }
+
+namespace {
+
+[[nodiscard]] bool parse_audit_log_flag(const std::vector<std::string> &args,
+                                        size_t &i, MemberAuditLogOptions &opts,
+                                        std::string &err) {
+  const std::string &arg = args[i];
+  if (arg == "-q" || arg == "--query" || arg.starts_with("--query=")) {
+    auto val = admin_detail::extract_flag_value(args, i, "--query");
+    if (!val) {
+      err = val.error();
+      return false;
+    }
+    opts.query = *val;
+    return true;
+  }
+  if (arg == "-f" || arg == "--filter" || arg.starts_with("--filter=")) {
+    auto val = admin_detail::extract_flag_value(args, i, "--filter");
+    if (!val) {
+      err = val.error();
+      return false;
+    }
+    auto res = apply_audit_filter_tokens(*val, opts.filters);
+    if (!res) {
+      err = res.error();
+      return false;
+    }
+    opts.has_filters = true;
+    return true;
+  }
+  if (arg == "-u" || arg == "--user" || arg.starts_with("--user=")) {
+    auto val = admin_detail::extract_flag_value(args, i, "--user");
+    if (!val) {
+      err = val.error();
+      return false;
+    }
+    auto res = admin_detail::append_csv_int64_tokens(*val, opts.user_ids,
+                                                     "user ID", true);
+    if (!res) {
+      err = res.error();
+      return false;
+    }
+    return true;
+  }
+  if (arg == "--from-event" || arg.starts_with("--from-event=")) {
+    auto ev =
+        admin_detail::parse_flag_int64(args, i, "--from-event", 0, "event ID");
+    if (!ev) {
+      err = ev.error();
+      return false;
+    }
+    opts.from_event_id = *ev;
+    return true;
+  }
+  if (arg == "-n" || arg == "--limit" || arg.starts_with("--limit=")) {
+    auto lim = admin_detail::parse_flag_int32(
+        args, i, "--limit", {.min = 1, .max = 100},
+        "Audit-log limit must be between 1 and 100");
+    if (!lim) {
+      err = lim.error();
+      return false;
+    }
+    opts.limit = *lim;
+    return true;
+  }
+  err = "Unknown option: " + arg;
+  return false;
+}
+
+} // namespace
 
 bool parse_member_audit_log_args(const std::vector<std::string> &args,
                                  MemberAuditLogOptions &opts,
@@ -1809,82 +2060,26 @@ bool parse_member_audit_log_args(const std::vector<std::string> &args,
   std::vector<std::string> pos;
   for (size_t i = 0; i < args.size(); ++i) {
     const std::string &arg = args[i];
-    std::string val;
-    if (arg == "-q" || arg == "--query" || arg.starts_with("--query=")) {
-      auto parsed_val = admin_detail::extract_flag_value(args, i, "--query");
-      if (!parsed_val) {
-        err = parsed_val.error();
+    if (arg == "-q" || arg == "--query" || arg.starts_with("--query=") ||
+        arg == "-f" || arg == "--filter" || arg.starts_with("--filter=") ||
+        arg == "-u" || arg == "--user" || arg.starts_with("--user=") ||
+        arg == "--from-event" || arg.starts_with("--from-event=") ||
+        arg == "-n" || arg == "--limit" || arg.starts_with("--limit=")) {
+      if (!parse_audit_log_flag(args, i, opts, err)) {
         return false;
       }
-      val = *parsed_val;
-      opts.query = val;
-    } else if (arg == "-f" || arg == "--filter" ||
-               arg.starts_with("--filter=")) {
-      auto parsed_val = admin_detail::extract_flag_value(args, i, "--filter");
-      if (!parsed_val) {
-        err = parsed_val.error();
-        return false;
-      }
-      val = *parsed_val;
-      auto res = apply_audit_filter_tokens(val, opts.filters);
-      if (!res) {
-        err = res.error();
-        return false;
-      }
-      opts.has_filters = true;
-    } else if (arg == "-u" || arg == "--user" || arg.starts_with("--user=")) {
-      auto parsed_val = admin_detail::extract_flag_value(args, i, "--user");
-      if (!parsed_val) {
-        err = parsed_val.error();
-        return false;
-      }
-      val = *parsed_val;
-      auto res =
-          admin_detail::append_csv_int64_tokens(val, opts.user_ids, "user ID");
-      if (!res) {
-        err = res.error();
-        return false;
-      }
-    } else if (arg == "--from-event" || arg.starts_with("--from-event=")) {
-      auto parsed_val =
-          admin_detail::extract_flag_value(args, i, "--from-event");
-      if (!parsed_val) {
-        err = parsed_val.error();
-        return false;
-      }
-      val = *parsed_val;
-      auto ev = parse_int64(val);
-      if (!ev || *ev < 0) {
-        err = std::format("Invalid event ID: '{}'", val);
-        return false;
-      }
-      opts.from_event_id = *ev;
-    } else if (arg == "-n" || arg == "--limit" || arg.starts_with("--limit=")) {
-      auto parsed_val = admin_detail::extract_flag_value(args, i, "--limit");
-      if (!parsed_val) {
-        err = parsed_val.error();
-        return false;
-      }
-      val = *parsed_val;
-      auto lim = parse_int32(val);
-      if (!lim || *lim <= 0 || *lim > 100) {
-        err = "Audit-log limit must be between 1 and 100";
-        return false;
-      }
-      opts.limit = *lim;
-    } else if (is_flag_token(arg)) {
+    } else if (admin_detail::is_flag_token(arg)) {
       err = "Unknown option: " + arg;
       return false;
     } else {
       pos.push_back(arg);
     }
   }
-
   if (pos.size() != 1) {
     err = "Usage: grm member audit-log [options] <chat_id>";
     return false;
   }
-  auto cid = parse_nonzero_id(pos[0], "chat ID");
+  auto cid = admin_detail::parse_nonzero_id(pos[0], "chat ID");
   if (!cid) {
     err = cid.error();
     return false;
@@ -1910,16 +2105,12 @@ void format_chat_members_output(const JsonValue &members_json,
       sender = admin_detail::resolve_sender_object(rt, *mid);
     }
     const auto status_obj = m.get_object("status");
-    const std::string status_str =
-        status_obj ? humanize_member_status(*status_obj) : "unknown";
     const int64_t joined_ts = m.get_int("joined_chat_date").value_or(0);
-    const std::string uname =
-        sender.username.empty() ? "" : "@" + sender.username;
     rows.push_back({
         std::to_string(sender.id),
         sender.full_name.empty() ? sender.chosen_name : sender.full_name,
-        uname,
-        status_str,
+        sender.username.empty() ? "" : "@" + sender.username,
+        status_obj ? humanize_member_status(*status_obj) : "unknown",
         m.get_string("tag").value_or(""),
         joined_ts > 0 ? fmt::format_iso8601(joined_ts) : "-",
     });
@@ -1938,78 +2129,30 @@ void format_chat_member_info_output(int64_t chat_id,
     sender = admin_detail::resolve_sender_object(rt, *mid);
   }
   const auto status_obj = member_json.get_object("status");
-  const std::string status_type =
-      status_obj ? status_obj->get_type().value_or("unknown") : "unknown";
   const int64_t inviter = member_json.get_int("inviter_user_id").value_or(0);
   const int64_t joined = member_json.get_int("joined_chat_date").value_or(0);
+
+  const std::string display_name =
+      sender.full_name.empty() ? sender.chosen_name : sender.full_name;
+  const std::string handle =
+      sender.username.empty() ? "" : "@" + sender.username;
+  const std::string status_str =
+      status_obj ? humanize_member_status(*status_obj) : "unknown";
+  const std::string joined_str = joined > 0 ? fmt::format_iso8601(joined) : "-";
 
   std::vector<fmt::InfoField> fields = {
       {"chat_id", "Chat ID", std::to_string(chat_id), true},
       {"user_id", "User ID", std::to_string(sender.id), true},
-      {
-          "name",
-          "Name",
-          sender.full_name.empty() ? sender.chosen_name : sender.full_name,
-          false,
-      },
-      {
-          "username",
-          "Username",
-          sender.username.empty() ? "" : "@" + sender.username,
-          false,
-      },
-      {
-          "status",
-          "Status",
-          status_obj ? humanize_member_status(*status_obj) : "unknown",
-          false,
-      },
+      {"name", "Name", display_name, false},
+      {"username", "Username", handle, false},
+      {"status", "Status", status_str, false},
       {"tag", "Tag", member_json.get_string("tag").value_or(""), false},
       {"inviter_user_id", "Inviter ID", std::to_string(inviter), true},
-      {
-          "joined_date",
-          "Joined Date",
-          joined > 0 ? fmt::format_iso8601(joined) : "-",
-          false,
-      },
+      {"joined_date", "Joined Date", joined_str, false},
   };
-
-  if (status_obj && status_type == "chatMemberStatusAdministrator") {
-    if (auto rights = status_obj->get_object("rights")) {
-      fields.push_back({
-          "rights",
-          "Admin Rights",
-          format_admin_rights_summary(*rights),
-          false,
-      });
-    }
-  } else if (status_obj && status_type == "chatMemberStatusRestricted") {
-    const int64_t until =
-        status_obj->get_int("restricted_until_date").value_or(0);
-    fields.push_back({
-        "restricted_until",
-        "Restricted Until",
-        until > 0 ? fmt::format_iso8601(until) : "forever",
-        false,
-    });
-    if (auto perms = status_obj->get_object("permissions")) {
-      fields.push_back({
-          "permissions",
-          "Permissions",
-          format_permissions_summary(*perms),
-          false,
-      });
-    }
-  } else if (status_obj && status_type == "chatMemberStatusBanned") {
-    const int64_t until = status_obj->get_int("banned_until_date").value_or(0);
-    fields.push_back({
-        "banned_until",
-        "Banned Until",
-        until > 0 ? fmt::format_iso8601(until) : "forever",
-        false,
-    });
+  if (status_obj) {
+    append_member_status_details(*status_obj, fields);
   }
-
   fmt::Formatter::print_key_value(
       fields,
       admin_detail::make_render_options(admin_detail::runtime_options(rt)),

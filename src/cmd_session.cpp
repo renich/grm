@@ -1,3 +1,5 @@
+/// @file cmd_session.cpp
+/// @brief Active Telegram session inspection and termination suite.
 #include "grm/cmd_session.hpp"
 #include "grm/json_utils.hpp"
 #include "grm/payloads.hpp"
@@ -11,10 +13,6 @@ namespace grm {
 
 namespace {
 
-[[nodiscard]] bool is_flag_token(std::string_view token) noexcept {
-  return token.starts_with('-') && !parse_int64(token).has_value();
-}
-
 [[nodiscard]] std::expected<int, AdminError>
 handle_session_ls(AdminRuntime &rt, const std::vector<std::string> &args) {
   if (admin_detail::is_help_arg(args)) {
@@ -27,15 +25,12 @@ handle_session_ls(AdminRuntime &rt, const std::vector<std::string> &args) {
         .message = "Unexpected argument for 'session ls': " + args[0],
     });
   }
-
-  auto client_res = admin_detail::require_authenticated(rt);
-  if (!client_res) {
-    return std::unexpected(client_res.error());
+  if (auto auth = admin_detail::ensure_runtime_ready(rt); !auth) {
+    return std::unexpected(auth.error());
   }
   auto res = admin_detail::send_tdlib_admin(
-      **client_res, "getActiveSessions",
-      payloads::build_get_active_sessions_payload(), 10.0,
-      "Failed to fetch active sessions");
+      rt, "getActiveSessions", payloads::build_get_active_sessions_payload(),
+      10.0, "Failed to fetch active sessions");
   if (!res) {
     return std::unexpected(res.error());
   }
@@ -55,37 +50,19 @@ handle_session_terminate(AdminRuntime &rt,
   if (!parse_session_terminate_args(args, opts, err)) {
     return std::unexpected(AdminError{ExitCode::Usage, std::move(err)});
   }
-
-  const std::string payload =
-      payloads::build_terminate_session_payload(opts.session_id);
-  std::vector<fmt::MutationField> details = {
-      {"session_id", std::to_string(opts.session_id), false},
-  };
-  const CliOptions &cli_opts = admin_detail::runtime_options(rt);
-  if (cli_opts.dry_run) {
-    details.push_back({"payload", payload, true});
-    admin_detail::emit_mutation(
-        cli_opts, "session.terminate",
-        std::format("Would terminate session {}", opts.session_id),
-        std::move(details), true);
-    return 0;
-  }
-
-  auto client_res = admin_detail::require_authenticated(rt);
-  if (!client_res) {
-    return std::unexpected(client_res.error());
-  }
-  auto res =
-      admin_detail::send_tdlib_admin(**client_res, "terminateSession", payload,
-                                     15.0, "Failed to terminate session");
-  if (!res) {
-    return std::unexpected(res.error());
-  }
-  admin_detail::emit_mutation(
-      cli_opts, "session.terminate",
-      std::format("Terminated session {}", opts.session_id), std::move(details),
-      false);
-  return 0;
+  return admin_detail::execute_tdlib_mutation(
+      rt,
+      {
+          .action = "session.terminate",
+          .method = "terminateSession",
+          .payload = payloads::build_terminate_session_payload(opts.session_id),
+          .details = {{"session_id", std::to_string(opts.session_id), false}},
+          .dry_run_message =
+              std::format("Would terminate session {}", opts.session_id),
+          .success_message =
+              std::format("Terminated session {}", opts.session_id),
+          .error_context = "Failed to terminate session",
+      });
 }
 
 [[nodiscard]] std::expected<int, AdminError>
@@ -102,33 +79,17 @@ handle_session_terminate_others(AdminRuntime &rt,
             "Unexpected argument for 'session terminate-others': " + args[0],
     });
   }
-
-  const std::string_view payload =
-      payloads::build_terminate_all_other_sessions_payload();
-  std::vector<fmt::MutationField> details;
-  const CliOptions &cli_opts = admin_detail::runtime_options(rt);
-  if (cli_opts.dry_run) {
-    details.push_back({"payload", std::string(payload), true});
-    admin_detail::emit_mutation(cli_opts, "session.terminate_others",
-                                "Would terminate all other active sessions",
-                                std::move(details), true);
-    return 0;
-  }
-
-  auto client_res = admin_detail::require_authenticated(rt);
-  if (!client_res) {
-    return std::unexpected(client_res.error());
-  }
-  auto res = admin_detail::send_tdlib_admin(
-      **client_res, "terminateAllOtherSessions", payload, 15.0,
-      "Failed to terminate other sessions");
-  if (!res) {
-    return std::unexpected(res.error());
-  }
-  admin_detail::emit_mutation(cli_opts, "session.terminate_others",
-                              "Terminated all other active sessions",
-                              std::move(details), false);
-  return 0;
+  return admin_detail::execute_tdlib_mutation(
+      rt, {
+              .action = "session.terminate_others",
+              .method = "terminateAllOtherSessions",
+              .payload = std::string(
+                  payloads::build_terminate_all_other_sessions_payload()),
+              .details = {},
+              .dry_run_message = "Would terminate all other active sessions",
+              .success_message = "Terminated all other active sessions",
+              .error_context = "Failed to terminate other sessions",
+          });
 }
 
 } // namespace
@@ -182,7 +143,7 @@ bool parse_session_terminate_args(const std::vector<std::string> &args,
                                   std::string &err) {
   std::vector<std::string> pos;
   for (const auto &arg : args) {
-    if (is_flag_token(arg)) {
+    if (admin_detail::is_flag_token(arg)) {
       err = "Unknown option: " + arg;
       return false;
     }
@@ -192,9 +153,9 @@ bool parse_session_terminate_args(const std::vector<std::string> &args,
     err = "Usage: grm session terminate <session_id>";
     return false;
   }
-  auto sid = parse_int64(pos[0]);
-  if (!sid || *sid == 0) {
-    err = std::format("Invalid session ID: '{}'", pos[0]);
+  auto sid = admin_detail::parse_nonzero_id(pos[0], "session ID");
+  if (!sid) {
+    err = sid.error();
     return false;
   }
   opts.session_id = *sid;

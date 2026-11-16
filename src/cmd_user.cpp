@@ -1,3 +1,6 @@
+/// @file cmd_user.cpp
+/// @brief User profiles, address-book contacts, batch import, profile photos,
+/// blocklist, and Saved Messages tag management commands.
 #include "grm/cmd_user.hpp"
 #include "grm/json_utils.hpp"
 #include "grm/payloads.hpp"
@@ -10,24 +13,20 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <unistd.h>
 #include <vector>
 
 namespace grm {
 
 namespace {
 
-[[nodiscard]] bool is_flag_token(std::string_view token) noexcept {
-  return token.starts_with('-') && !parse_int64(token).has_value();
-}
-
-[[nodiscard]] std::expected<int64_t, std::string>
-parse_positive_id(std::string_view token, std::string_view label) {
-  auto val = parse_int64(token);
-  if (!val || *val <= 0) {
-    return std::unexpected(std::format("Invalid {}: '{}'", label, token));
-  }
-  return *val;
-}
+struct UserFullDetails {
+  std::string bio;
+  std::string note;
+  int64_t personal_chat_id{0};
+  int64_t common_groups{0};
+  std::string block_list{"none"};
+};
 
 [[nodiscard]] std::string extract_username(const JsonValue &u) {
   std::string username = u.get_string("username").value_or("");
@@ -93,13 +92,11 @@ parse_positive_id(std::string_view token, std::string_view label) {
   for (size_t i = 0; i < line.size(); ++i) {
     const char ch = line[i];
     if (in_quotes) {
-      if (ch == '"') {
-        if (i + 1 < line.size() && line[i + 1] == '"') {
-          current.push_back('"');
-          ++i;
-        } else {
-          in_quotes = false;
-        }
+      if (ch == '"' && i + 1 < line.size() && line[i + 1] == '"') {
+        current.push_back('"');
+        ++i;
+      } else if (ch == '"') {
+        in_quotes = false;
       } else {
         current.push_back(ch);
       }
@@ -114,6 +111,32 @@ parse_positive_id(std::string_view token, std::string_view label) {
   }
   cells.emplace_back(trim(current));
   return cells;
+}
+
+[[nodiscard]] std::expected<payloads::ImportedContactOptions, std::string>
+parse_contact_json_object(const JsonValue &obj, size_t idx) {
+  if (!obj.is_object()) {
+    return std::unexpected(
+        std::format("Contact entry {} is not a JSON object", idx));
+  }
+  payloads::ImportedContactOptions c;
+  c.phone_number = obj.get_string("phone_number")
+                       .value_or(obj.get_string("phone").value_or(""));
+  c.first_name = obj.get_string("first_name")
+                     .value_or(obj.get_string("first").value_or(""));
+  c.last_name =
+      obj.get_string("last_name").value_or(obj.get_string("last").value_or(""));
+  if (auto note_obj = obj.get_object("note")) {
+    c.note = note_obj->get_string("text").value_or("");
+  } else {
+    c.note = obj.get_string("note").value_or("");
+  }
+  if (c.phone_number.empty() || c.first_name.empty()) {
+    return std::unexpected(std::format(
+        "Contact entry {} requires non-empty phone_number and first_name",
+        idx));
+  }
+  return c;
 }
 
 [[nodiscard]] std::expected<std::vector<payloads::ImportedContactOptions>,
@@ -139,29 +162,11 @@ parse_contacts_json(std::string_view content) {
   std::vector<payloads::ImportedContactOptions> out;
   out.reserve(items.size());
   for (size_t idx = 0; idx < items.size(); ++idx) {
-    const auto &obj = items[idx];
-    if (!obj.is_object()) {
-      return std::unexpected(
-          std::format("Contact entry {} is not a JSON object", idx));
+    auto c = parse_contact_json_object(items[idx], idx);
+    if (!c) {
+      return std::unexpected(c.error());
     }
-    payloads::ImportedContactOptions c;
-    c.phone_number = obj.get_string("phone_number")
-                         .value_or(obj.get_string("phone").value_or(""));
-    c.first_name = obj.get_string("first_name")
-                       .value_or(obj.get_string("first").value_or(""));
-    c.last_name = obj.get_string("last_name")
-                      .value_or(obj.get_string("last").value_or(""));
-    if (auto note_obj = obj.get_object("note")) {
-      c.note = note_obj->get_string("text").value_or("");
-    } else {
-      c.note = obj.get_string("note").value_or("");
-    }
-    if (c.phone_number.empty() || c.first_name.empty()) {
-      return std::unexpected(std::format(
-          "Contact entry {} requires non-empty phone_number and first_name",
-          idx));
-    }
-    out.push_back(std::move(c));
+    out.push_back(std::move(*c));
   }
   return out;
 }
@@ -183,12 +188,11 @@ parse_contacts_csv(std::string_view content) {
     const std::string_view trimmed = trim(line);
     if (!trimmed.empty()) {
       const auto cells = parse_csv_line(trimmed);
-      if (first_row && cells.size() >= 2 &&
-          (str::iequals_ascii(cells[0], "phone") ||
-           str::iequals_ascii(cells[0], "phone_number"))) {
-        first_row = false;
-      } else {
-        first_row = false;
+      const bool is_header = first_row && cells.size() >= 2 &&
+                             (str::iequals_ascii(cells[0], "phone") ||
+                              str::iequals_ascii(cells[0], "phone_number"));
+      first_row = false;
+      if (!is_header) {
         if (cells.size() < 2 || cells[0].empty() || cells[1].empty()) {
           return std::unexpected(
               "CSV contact row requires at least phone_number,first_name");
@@ -239,40 +243,16 @@ read_contacts_source(std::string_view file_path) {
   return ss.str();
 }
 
-[[nodiscard]] std::expected<int, AdminError>
-handle_user_contacts(AdminRuntime &rt, const std::vector<std::string> &args) {
-  if (admin_detail::is_help_arg(args)) {
-    admin_detail::invoke_help(rt, "user", "contacts");
-    return 0;
-  }
-  if (!args.empty()) {
-    return std::unexpected(AdminError{
-        .code = ExitCode::Usage,
-        .message = "Unexpected argument for 'user contacts': " + args[0],
-    });
-  }
-
-  auto client_res = admin_detail::require_authenticated(rt);
-  if (!client_res) {
-    return std::unexpected(client_res.error());
-  }
-  auto res = admin_detail::send_tdlib_admin(
-      **client_res, "getContacts", payloads::build_get_contacts_payload(), 10.0,
-      "Failed to fetch contacts");
-  if (!res) {
-    return std::unexpected(res.error());
-  }
-
+[[nodiscard]] std::vector<fmt::UserItem>
+fetch_contact_users(const AdminRuntime &rt, const JsonValue &contacts_res) {
   std::vector<fmt::UserItem> users;
-  for (const auto &uid_val : res->get_array("user_ids")) {
+  for (const auto &uid_val : contacts_res.get_array("user_ids")) {
     const auto uid = uid_val.as_int64();
     if (!uid || *uid <= 0) {
       continue;
     }
-    auto u_res =
-        (*client_res)
-            ->send_request("getUser", payloads::build_get_user_payload(*uid),
-                           5.0);
+    auto u_res = admin_detail::send_tdlib_raw(
+        rt, "getUser", payloads::build_get_user_payload(*uid), 5.0);
     if (u_res && u_res->get_type().value_or("") != "error") {
       users.push_back(json_to_user_item(*u_res));
     } else {
@@ -286,15 +266,47 @@ handle_user_contacts(AdminRuntime &rt, const std::vector<std::string> &args) {
       });
     }
   }
+  return users;
+}
 
-  fmt::Formatter::print_users(users, admin_detail::runtime_options(rt).format,
-                              admin_detail::runtime_options(rt).color_mode,
-                              std::cout,
-                              admin_detail::runtime_options(rt).verbosity >=
-                                  log::VerbosityLevel::Verbose,
-                              admin_detail::runtime_options(rt).pretty,
-                              admin_detail::runtime_options(rt).fields);
+[[nodiscard]] std::expected<int, AdminError>
+handle_user_contacts(AdminRuntime &rt, const std::vector<std::string> &args) {
+  if (admin_detail::is_help_arg(args)) {
+    admin_detail::invoke_help(rt, "user", "contacts");
+    return 0;
+  }
+  if (!args.empty()) {
+    return std::unexpected(AdminError{
+        .code = ExitCode::Usage,
+        .message = "Unexpected argument for 'user contacts': " + args[0],
+    });
+  }
+  if (auto auth = admin_detail::ensure_runtime_ready(rt); !auth) {
+    return std::unexpected(auth.error());
+  }
+  auto res = admin_detail::send_tdlib_admin(
+      rt, "getContacts", payloads::build_get_contacts_payload(), 10.0,
+      "Failed to fetch contacts");
+  if (!res) {
+    return std::unexpected(res.error());
+  }
+
+  const auto users = fetch_contact_users(rt, *res);
+  const CliOptions &cli_opts = admin_detail::runtime_options(rt);
+  fmt::Formatter::print_users(
+      users, cli_opts.format, cli_opts.color_mode, std::cout,
+      cli_opts.verbosity >= log::VerbosityLevel::Verbose, cli_opts.pretty,
+      cli_opts.fields);
   return 0;
+}
+
+[[nodiscard]] std::string
+format_contact_target_label(const UserAddContactOptions &opts) {
+  if (!opts.contact.phone_number.empty()) {
+    return std::format("{} ({})", opts.contact.first_name,
+                       opts.contact.phone_number);
+  }
+  return std::format("{} (user {})", opts.contact.first_name, opts.user_id);
 }
 
 [[nodiscard]] std::expected<int, AdminError>
@@ -311,12 +323,6 @@ handle_user_add_contact(AdminRuntime &rt,
   }
 
   const bool by_user_id = (opts.user_id > 0);
-  const std::string method = by_user_id ? "addContact" : "importContacts";
-  const std::string payload =
-      by_user_id ? payloads::build_add_contact_payload(
-                       opts.user_id, opts.contact, opts.share_phone_number)
-                 : payloads::build_import_contacts_payload({opts.contact});
-
   std::vector<fmt::MutationField> details = {
       {"phone_number", opts.contact.phone_number, false},
       {"first_name", opts.contact.first_name, false},
@@ -328,32 +334,21 @@ handle_user_add_contact(AdminRuntime &rt,
     details.insert(details.begin(),
                    {"user_id", std::to_string(opts.user_id), true});
   }
-
-  if (admin_detail::runtime_options(rt).dry_run) {
-    details.push_back({"payload", payload, true});
-    admin_detail::emit_mutation(
-        admin_detail::runtime_options(rt), "user.add_contact",
-        std::format("Would add contact {} {}", opts.contact.first_name,
-                    opts.contact.phone_number),
-        std::move(details), true);
-    return 0;
-  }
-
-  auto client_res = admin_detail::require_authenticated(rt);
-  if (!client_res) {
-    return std::unexpected(client_res.error());
-  }
-  auto res = admin_detail::send_tdlib_admin(**client_res, method, payload, 15.0,
-                                            "Failed to add contact");
-  if (!res) {
-    return std::unexpected(res.error());
-  }
-  admin_detail::emit_mutation(
-      admin_detail::runtime_options(rt), "user.add_contact",
-      std::format("Added contact {} ({})", opts.contact.first_name,
-                  opts.contact.phone_number),
-      std::move(details), false);
-  return 0;
+  const std::string target = format_contact_target_label(opts);
+  return admin_detail::execute_tdlib_mutation(
+      rt, {
+              .action = "user.add_contact",
+              .method = by_user_id ? "addContact" : "importContacts",
+              .payload =
+                  by_user_id
+                      ? payloads::build_add_contact_payload(
+                            opts.user_id, opts.contact, opts.share_phone_number)
+                      : payloads::build_import_contacts_payload({opts.contact}),
+              .details = std::move(details),
+              .dry_run_message = std::format("Would add contact {}", target),
+              .success_message = std::format("Added contact {}", target),
+              .error_context = "Failed to add contact",
+          });
 }
 
 [[nodiscard]] std::expected<int, AdminError>
@@ -367,36 +362,39 @@ handle_user_rm_contact(AdminRuntime &rt, const std::vector<std::string> &args) {
   if (!parse_user_rm_contact_args(args, opts, err)) {
     return std::unexpected(AdminError{ExitCode::Usage, std::move(err)});
   }
+  return admin_detail::execute_tdlib_mutation(
+      rt,
+      {
+          .action = "user.rm_contact",
+          .method = "removeContacts",
+          .payload = payloads::build_remove_contacts_payload(opts.user_ids),
+          .details = {{"count", std::to_string(opts.user_ids.size()), true}},
+          .dry_run_message =
+              std::format("Would remove {} contact(s)", opts.user_ids.size()),
+          .success_message =
+              std::format("Removed {} contact(s)", opts.user_ids.size()),
+          .error_context = "Failed to remove contacts",
+      });
+}
 
-  const std::string payload =
-      payloads::build_remove_contacts_payload(opts.user_ids);
-  std::vector<fmt::MutationField> details = {
-      {"count", std::to_string(opts.user_ids.size()), true},
-  };
-  if (admin_detail::runtime_options(rt).dry_run) {
-    details.push_back({"payload", payload, true});
-    admin_detail::emit_mutation(
-        admin_detail::runtime_options(rt), "user.rm_contact",
-        std::format("Would remove {} contact(s)", opts.user_ids.size()),
-        std::move(details), true);
-    return 0;
+[[nodiscard]] ContactImportFormat
+detect_import_format(const UserImportContactsOptions &opts) {
+  if (opts.format_hint == "json") {
+    return ContactImportFormat::Json;
   }
-
-  auto client_res = admin_detail::require_authenticated(rt);
-  if (!client_res) {
-    return std::unexpected(client_res.error());
+  if (opts.format_hint == "csv") {
+    return ContactImportFormat::Csv;
   }
-  auto res =
-      admin_detail::send_tdlib_admin(**client_res, "removeContacts", payload,
-                                     15.0, "Failed to remove contacts");
-  if (!res) {
-    return std::unexpected(res.error());
+  if (!opts.file_path.empty()) {
+    const std::string lower_path = str::to_lower_ascii(opts.file_path);
+    if (lower_path.ends_with(".json")) {
+      return ContactImportFormat::Json;
+    }
+    if (lower_path.ends_with(".csv")) {
+      return ContactImportFormat::Csv;
+    }
   }
-  admin_detail::emit_mutation(
-      admin_detail::runtime_options(rt), "user.rm_contact",
-      std::format("Removed {} contact(s)", opts.user_ids.size()),
-      std::move(details), false);
-  return 0;
+  return ContactImportFormat::Auto;
 }
 
 [[nodiscard]] std::expected<int, AdminError>
@@ -416,20 +414,8 @@ handle_user_import_contacts(AdminRuntime &rt,
   if (!content_res) {
     return std::unexpected(content_res.error());
   }
-  ContactImportFormat fmt = ContactImportFormat::Auto;
-  if (opts.format_hint == "json") {
-    fmt = ContactImportFormat::Json;
-  } else if (opts.format_hint == "csv") {
-    fmt = ContactImportFormat::Csv;
-  } else if (!opts.file_path.empty()) {
-    const std::string lower_path = str::to_lower_ascii(opts.file_path);
-    if (lower_path.ends_with(".json")) {
-      fmt = ContactImportFormat::Json;
-    } else if (lower_path.ends_with(".csv")) {
-      fmt = ContactImportFormat::Csv;
-    }
-  }
-  auto contacts_res = parse_imported_contacts_content(*content_res, fmt);
+  auto contacts_res =
+      parse_imported_contacts_content(*content_res, detect_import_format(opts));
   if (!contacts_res) {
     return std::unexpected(AdminError{ExitCode::Usage, contacts_res.error()});
   }
@@ -440,22 +426,18 @@ handle_user_import_contacts(AdminRuntime &rt,
       {"contact_count", std::to_string(contacts_res->size()), true},
       {"source", opts.file_path.empty() ? "stdin" : opts.file_path, false},
   };
-  if (admin_detail::runtime_options(rt).dry_run) {
-    details.push_back({"payload", payload, true});
-    admin_detail::emit_mutation(
-        admin_detail::runtime_options(rt), "user.import_contacts",
-        std::format("Would import {} contact(s)", contacts_res->size()),
-        std::move(details), true);
+  if (admin_detail::maybe_emit_dry_run(
+          rt, "user.import_contacts",
+          std::format("Would import {} contact(s)", contacts_res->size()),
+          details, payload)) {
     return 0;
   }
 
-  auto client_res = admin_detail::require_authenticated(rt);
-  if (!client_res) {
-    return std::unexpected(client_res.error());
+  if (auto auth = admin_detail::ensure_runtime_ready(rt); !auth) {
+    return std::unexpected(auth.error());
   }
-  auto res =
-      admin_detail::send_tdlib_admin(**client_res, "importContacts", payload,
-                                     20.0, "Failed to import contacts");
+  auto res = admin_detail::send_tdlib_admin(rt, "importContacts", payload, 20.0,
+                                            "Failed to import contacts");
   if (!res) {
     return std::unexpected(res.error());
   }
@@ -475,6 +457,32 @@ handle_user_import_contacts(AdminRuntime &rt,
   return 0;
 }
 
+[[nodiscard]] std::expected<int64_t, AdminError>
+resolve_user_id_by_username(const AdminRuntime &rt, std::string_view username) {
+  auto chat_res = admin_detail::send_tdlib_admin(
+      rt, "searchPublicChat",
+      payloads::build_search_public_chat_payload(username), 10.0,
+      std::format("Failed to resolve username '{}'", username));
+  if (!chat_res) {
+    return std::unexpected(chat_res.error());
+  }
+  const auto chat_type = chat_res->get_object("type");
+  if (!chat_type || chat_type->get_type().value_or("") != "chatTypePrivate") {
+    return std::unexpected(AdminError{
+        .code = ExitCode::Usage,
+        .message = std::format("'{}' is not a private user account", username),
+    });
+  }
+  const int64_t user_id = chat_type->get_int("user_id").value_or(0);
+  if (user_id <= 0) {
+    return std::unexpected(AdminError{
+        .code = ExitCode::TdError,
+        .message = "Resolved user ID is invalid",
+    });
+  }
+  return user_id;
+}
+
 [[nodiscard]] std::expected<int, AdminError>
 handle_user_info(AdminRuntime &rt, const std::vector<std::string> &args) {
   if (admin_detail::is_help_arg(args)) {
@@ -486,50 +494,28 @@ handle_user_info(AdminRuntime &rt, const std::vector<std::string> &args) {
   if (!parse_user_info_args(args, opts, err)) {
     return std::unexpected(AdminError{ExitCode::Usage, std::move(err)});
   }
-
-  auto client_res = admin_detail::require_authenticated(rt);
-  if (!client_res) {
-    return std::unexpected(client_res.error());
+  if (auto auth = admin_detail::ensure_runtime_ready(rt); !auth) {
+    return std::unexpected(auth.error());
   }
 
   int64_t user_id = opts.user_id;
   if (user_id == 0) {
-    const std::string pub_req = std::format(R"({{"username": "{}"}})",
-                                            escape_json_string(opts.username));
-    auto chat_res = admin_detail::send_tdlib_admin(
-        **client_res, "searchPublicChat", pub_req, 10.0,
-        std::format("Failed to resolve username '{}'", opts.username));
-    if (!chat_res) {
-      return std::unexpected(chat_res.error());
+    auto uid_res = resolve_user_id_by_username(rt, opts.username);
+    if (!uid_res) {
+      return std::unexpected(uid_res.error());
     }
-    const auto chat_type = chat_res->get_object("type");
-    if (!chat_type || chat_type->get_type().value_or("") != "chatTypePrivate") {
-      return std::unexpected(AdminError{
-          .code = ExitCode::Usage,
-          .message =
-              std::format("'{}' is not a private user account", opts.username),
-      });
-    }
-    user_id = chat_type->get_int("user_id").value_or(0);
-    if (user_id <= 0) {
-      return std::unexpected(AdminError{
-          .code = ExitCode::TdError,
-          .message = "Resolved user ID is invalid",
-      });
-    }
+    user_id = *uid_res;
   }
 
   auto user_res = admin_detail::send_tdlib_admin(
-      **client_res, "getUser", payloads::build_get_user_payload(user_id), 10.0,
+      rt, "getUser", payloads::build_get_user_payload(user_id), 10.0,
       "Failed to fetch user");
   if (!user_res) {
     return std::unexpected(user_res.error());
   }
-  auto full_res =
-      (*client_res)
-          ->send_request("getUserFullInfo",
-                         payloads::build_get_user_full_info_payload(user_id),
-                         10.0);
+  auto full_res = admin_detail::send_tdlib_raw(
+      rt, "getUserFullInfo",
+      payloads::build_get_user_full_info_payload(user_id), 10.0);
   const JsonValue *full_ptr =
       (full_res && full_res->get_type().value_or("") != "error") ? &(*full_res)
                                                                  : nullptr;
@@ -548,16 +534,14 @@ handle_user_photos(AdminRuntime &rt, const std::vector<std::string> &args) {
   if (!parse_user_photos_args(args, opts, err)) {
     return std::unexpected(AdminError{ExitCode::Usage, std::move(err)});
   }
-
-  auto client_res = admin_detail::require_authenticated(rt);
-  if (!client_res) {
-    return std::unexpected(client_res.error());
+  if (auto auth = admin_detail::ensure_runtime_ready(rt); !auth) {
+    return std::unexpected(auth.error());
   }
   const std::string payload = payloads::build_get_user_profile_photos_payload(
       opts.user_id, opts.offset, opts.limit);
-  auto res = admin_detail::send_tdlib_admin(
-      **client_res, "getUserProfilePhotos", payload, 10.0,
-      "Failed to fetch user profile photos");
+  auto res =
+      admin_detail::send_tdlib_admin(rt, "getUserProfilePhotos", payload, 10.0,
+                                     "Failed to fetch user profile photos");
   if (!res) {
     return std::unexpected(res.error());
   }
@@ -579,43 +563,28 @@ handle_user_block_toggle(AdminRuntime &rt, const std::vector<std::string> &args,
     return std::unexpected(AdminError{ExitCode::Usage, std::move(err)});
   }
 
-  const std::string payload =
-      payloads::build_set_message_sender_block_list_payload(
-          opts.sender_id, is_block, opts.stories_only);
-  const std::string action = is_block ? "user.block" : "user.unblock";
   std::string block_list_label = "none";
   if (is_block) {
     block_list_label = opts.stories_only ? "stories" : "main";
   }
-  std::vector<fmt::MutationField> details = {
-      {"sender_id", std::to_string(opts.sender_id), true},
-      {"block_list", block_list_label, false},
-  };
-  if (admin_detail::runtime_options(rt).dry_run) {
-    details.push_back({"payload", payload, true});
-    admin_detail::emit_mutation(
-        admin_detail::runtime_options(rt), action,
-        std::format("Would {} sender {}", sub, opts.sender_id),
-        std::move(details), true);
-    return 0;
-  }
-
-  auto client_res = admin_detail::require_authenticated(rt);
-  if (!client_res) {
-    return std::unexpected(client_res.error());
-  }
-  auto res = admin_detail::send_tdlib_admin(
-      **client_res, "setMessageSenderBlockList", payload, 15.0,
-      std::format("Failed to {} sender", sub));
-  if (!res) {
-    return std::unexpected(res.error());
-  }
-  admin_detail::emit_mutation(admin_detail::runtime_options(rt), action,
-                              std::format("{} sender {}",
-                                          is_block ? "Blocked" : "Unblocked",
-                                          opts.sender_id),
-                              std::move(details), false);
-  return 0;
+  return admin_detail::execute_tdlib_mutation(
+      rt, {
+              .action = is_block ? "user.block" : "user.unblock",
+              .method = "setMessageSenderBlockList",
+              .payload = payloads::build_set_message_sender_block_list_payload(
+                  opts.sender_id, is_block, opts.stories_only),
+              .details =
+                  {
+                      {"sender_id", std::to_string(opts.sender_id), true},
+                      {"block_list", block_list_label, false},
+                  },
+              .dry_run_message =
+                  std::format("Would {} sender {}", sub, opts.sender_id),
+              .success_message = std::format("{} sender {}",
+                                             is_block ? "Blocked" : "Unblocked",
+                                             opts.sender_id),
+              .error_context = std::format("Failed to {} sender", sub),
+          });
 }
 
 [[nodiscard]] std::expected<int, AdminError>
@@ -629,17 +598,15 @@ handle_user_blocked(AdminRuntime &rt, const std::vector<std::string> &args) {
   if (!parse_user_blocked_args(args, opts, err)) {
     return std::unexpected(AdminError{ExitCode::Usage, std::move(err)});
   }
-
-  auto client_res = admin_detail::require_authenticated(rt);
-  if (!client_res) {
-    return std::unexpected(client_res.error());
+  if (auto auth = admin_detail::ensure_runtime_ready(rt); !auth) {
+    return std::unexpected(auth.error());
   }
   const std::string payload =
       payloads::build_get_blocked_message_senders_payload(
           opts.stories_only, opts.offset, opts.limit);
-  auto res = admin_detail::send_tdlib_admin(
-      **client_res, "getBlockedMessageSenders", payload, 10.0,
-      "Failed to fetch blocked senders");
+  auto res =
+      admin_detail::send_tdlib_admin(rt, "getBlockedMessageSenders", payload,
+                                     10.0, "Failed to fetch blocked senders");
   if (!res) {
     return std::unexpected(res.error());
   }
@@ -658,16 +625,14 @@ handle_user_saved_tags(AdminRuntime &rt, const std::vector<std::string> &args) {
   if (!parse_user_saved_tags_args(args, opts, err)) {
     return std::unexpected(AdminError{ExitCode::Usage, std::move(err)});
   }
-
-  auto client_res = admin_detail::require_authenticated(rt);
-  if (!client_res) {
-    return std::unexpected(client_res.error());
+  if (auto auth = admin_detail::ensure_runtime_ready(rt); !auth) {
+    return std::unexpected(auth.error());
   }
   const std::string payload = payloads::build_get_saved_messages_tags_payload(
       opts.saved_messages_topic_id);
-  auto res = admin_detail::send_tdlib_admin(
-      **client_res, "getSavedMessagesTags", payload, 10.0,
-      "Failed to fetch Saved Messages tags");
+  auto res =
+      admin_detail::send_tdlib_admin(rt, "getSavedMessagesTags", payload, 10.0,
+                                     "Failed to fetch Saved Messages tags");
   if (!res) {
     return std::unexpected(res.error());
   }
@@ -687,43 +652,30 @@ handle_user_saved_tag_label(AdminRuntime &rt,
   if (!parse_user_saved_tag_label_args(args, opts, err)) {
     return std::unexpected(AdminError{ExitCode::Usage, std::move(err)});
   }
-
-  const std::string payload =
-      payloads::build_set_saved_messages_tag_label_payload(
-          opts.emoji, opts.custom_emoji_id, opts.label);
-  std::vector<fmt::MutationField> details = {
-      {"emoji", opts.emoji, false},
-      {"custom_emoji_id", std::to_string(opts.custom_emoji_id), true},
-      {"label", opts.label, false},
-  };
-  if (admin_detail::runtime_options(rt).dry_run) {
-    details.push_back({"payload", payload, true});
-    admin_detail::emit_mutation(
-        admin_detail::runtime_options(rt), "user.saved_tag_label",
-        opts.label.empty()
-            ? "Would clear Saved Messages tag label"
-            : std::format("Would set tag label to '{}'", opts.label),
-        std::move(details), true);
-    return 0;
-  }
-
-  auto client_res = admin_detail::require_authenticated(rt);
-  if (!client_res) {
-    return std::unexpected(client_res.error());
-  }
-  auto res = admin_detail::send_tdlib_admin(
-      **client_res, "setSavedMessagesTagLabel", payload, 15.0,
-      "Failed to set Saved Messages tag label");
-  if (!res) {
-    return std::unexpected(res.error());
-  }
-  admin_detail::emit_mutation(
-      admin_detail::runtime_options(rt), "user.saved_tag_label",
-      opts.label.empty()
-          ? "Cleared Saved Messages tag label"
-          : std::format("Set Saved Messages tag label to '{}'", opts.label),
-      std::move(details), false);
-  return 0;
+  const std::string ce_id_str = std::to_string(opts.custom_emoji_id);
+  return admin_detail::execute_tdlib_mutation(
+      rt, {
+              .action = "user.saved_tag_label",
+              .method = "setSavedMessagesTagLabel",
+              .payload = payloads::build_set_saved_messages_tag_label_payload(
+                  opts.emoji, opts.custom_emoji_id, opts.label),
+              .details =
+                  {
+                      {"emoji", opts.emoji, false},
+                      {"custom_emoji_id", ce_id_str, true},
+                      {"label", opts.label, false},
+                  },
+              .dry_run_message =
+                  opts.label.empty()
+                      ? "Would clear Saved Messages tag label"
+                      : std::format("Would set tag label to '{}'", opts.label),
+              .success_message =
+                  opts.label.empty()
+                      ? "Cleared Saved Messages tag label"
+                      : std::format("Set Saved Messages tag label to '{}'",
+                                    opts.label),
+              .error_context = "Failed to set Saved Messages tag label",
+          });
 }
 
 [[nodiscard]] std::expected<int, AdminError>
@@ -738,10 +690,8 @@ handle_user_saved_search(AdminRuntime &rt,
   if (!parse_user_saved_search_args(args, opts, err)) {
     return std::unexpected(AdminError{ExitCode::Usage, std::move(err)});
   }
-
-  auto client_res = admin_detail::require_authenticated(rt);
-  if (!client_res) {
-    return std::unexpected(client_res.error());
+  if (auto auth = admin_detail::ensure_runtime_ready(rt); !auth) {
+    return std::unexpected(auth.error());
   }
   const std::string payload = payloads::build_search_saved_messages_payload({
       .saved_messages_topic_id = opts.saved_messages_topic_id,
@@ -752,14 +702,65 @@ handle_user_saved_search(AdminRuntime &rt,
       .offset = opts.offset,
       .limit = opts.limit,
   });
-  auto res = admin_detail::send_tdlib_admin(**client_res, "searchSavedMessages",
-                                            payload, 15.0,
-                                            "Failed to search Saved Messages");
+  auto res =
+      admin_detail::send_tdlib_admin(rt, "searchSavedMessages", payload, 15.0,
+                                     "Failed to search Saved Messages");
   if (!res) {
     return std::unexpected(res.error());
   }
   format_saved_messages_output(*res, rt, std::cout);
   return 0;
+}
+
+UserFullDetails extract_user_full_details(const JsonValue *full_info_json) {
+  UserFullDetails details;
+  if (full_info_json == nullptr) {
+    return details;
+  }
+  if (auto bio_obj = full_info_json->get_object("bio")) {
+    details.bio = bio_obj->get_string("text").value_or("");
+  }
+  if (auto note_obj = full_info_json->get_object("note")) {
+    details.note = note_obj->get_string("text").value_or("");
+  }
+  details.personal_chat_id =
+      full_info_json->get_int("personal_chat_id").value_or(0);
+  details.common_groups =
+      full_info_json->get_int("group_in_common_count").value_or(0);
+  if (auto bl = full_info_json->get_object("block_list")) {
+    details.block_list = bl->get_type().value_or("blocked");
+  }
+  return details;
+}
+
+fmt::MessageItem json_to_saved_message_item(const JsonValue &m,
+                                            const AdminRuntime &rt) {
+  fmt::MessageItem item;
+  item.id = m.get_int("id").value_or(0);
+  item.chat_id = m.get_int("chat_id").value_or(0);
+  item.date = m.get_int("date").value_or(0);
+  if (auto topic = m.get_object("topic_id")) {
+    item.topic_id = topic->get_int("saved_messages_topic_id")
+                        .value_or(topic->get_int("forum_topic_id").value_or(0));
+  }
+  if (rt.resolve_sender_info) {
+    item.sender = rt.resolve_sender_info(m).chosen_name;
+  } else if (auto sid = m.get_object("sender_id")) {
+    item.sender = admin_detail::resolve_sender_object(rt, *sid).chosen_name;
+  }
+  if (auto content = m.get_object("content")) {
+    const std::string ctype = content->get_type().value_or("");
+    if (auto text_obj = content->get_object("text")) {
+      item.text = text_obj->get_string("text").value_or("");
+    } else if (auto cap_obj = content->get_object("caption")) {
+      item.text = cap_obj->get_string("text").value_or("");
+    }
+    if (ctype != "messageText" && !ctype.empty()) {
+      item.has_attachment = true;
+      item.attachment_type = ctype;
+    }
+  }
+  return item;
 }
 
 } // namespace
@@ -777,7 +778,7 @@ CommandSpec get_user_spec() {
           },
           SubcommandSpec{
               "add-contact",
-              "--phone <number> --first-name <name> [--last-name <name>] "
+              "[--phone <number>] --first-name <name> [--last-name <name>] "
               "[--note <text>] [--share-phone] [<user_id>]",
               "Add or update a contact",
               {
@@ -785,7 +786,7 @@ CommandSpec get_user_spec() {
                       "",
                       "--phone",
                       "<number>",
-                      "Contact phone number",
+                      "Contact phone number (optional if <user_id> is set)",
                       {},
                   },
                   OptionSpec{"", "--first-name", "<name>", "First name", {}},
@@ -924,7 +925,7 @@ CommandSpec get_user_spec() {
           },
           SubcommandSpec{
               "saved-tag-label",
-              "[--custom-emoji-id <id>] [--clear] <emoji> [<label>]",
+              "[--custom-emoji-id <id>] [--clear] [<emoji>] [<label>]",
               "Set or clear a Saved Messages tag label",
               {
                   OptionSpec{
@@ -996,75 +997,101 @@ CommandSpec get_user_spec() {
   };
 }
 
+namespace {
+
+[[nodiscard]] bool parse_add_contact_flag(const std::vector<std::string> &args,
+                                          size_t &i,
+                                          UserAddContactOptions &opts,
+                                          std::string &err) {
+  const std::string &arg = args[i];
+  if (arg == "--phone" || arg.starts_with("--phone=")) {
+    auto val = admin_detail::extract_flag_value(args, i, "--phone");
+    if (!val) {
+      err = val.error();
+      return false;
+    }
+    opts.contact.phone_number = *val;
+    return true;
+  }
+  if (arg == "--first-name" || arg.starts_with("--first-name=")) {
+    auto val = admin_detail::extract_flag_value(args, i, "--first-name");
+    if (!val) {
+      err = val.error();
+      return false;
+    }
+    opts.contact.first_name = *val;
+    return true;
+  }
+  if (arg == "--last-name" || arg.starts_with("--last-name=")) {
+    auto val = admin_detail::extract_flag_value(args, i, "--last-name");
+    if (!val) {
+      err = val.error();
+      return false;
+    }
+    opts.contact.last_name = *val;
+    return true;
+  }
+  if (arg == "--note" || arg.starts_with("--note=")) {
+    auto val = admin_detail::extract_flag_value(args, i, "--note");
+    if (!val) {
+      err = val.error();
+      return false;
+    }
+    opts.contact.note = *val;
+    return true;
+  }
+  if (arg == "--share-phone") {
+    opts.share_phone_number = true;
+    return true;
+  }
+  err = "Unknown option: " + arg;
+  return false;
+}
+
+} // namespace
+
 bool parse_user_add_contact_args(const std::vector<std::string> &args,
                                  UserAddContactOptions &opts,
                                  std::string &err) {
   std::vector<std::string> pos;
   for (size_t i = 0; i < args.size(); ++i) {
     const std::string &arg = args[i];
-    std::string val;
-    if (arg == "--phone" || arg.starts_with("--phone=")) {
-      auto parsed_val = admin_detail::extract_flag_value(args, i, "--phone");
-      if (!parsed_val) {
-        err = parsed_val.error();
+    if (arg == "--phone" || arg.starts_with("--phone=") ||
+        arg == "--first-name" || arg.starts_with("--first-name=") ||
+        arg == "--last-name" || arg.starts_with("--last-name=") ||
+        arg == "--note" || arg.starts_with("--note=") ||
+        arg == "--share-phone") {
+      if (!parse_add_contact_flag(args, i, opts, err)) {
         return false;
       }
-      val = *parsed_val;
-      opts.contact.phone_number = val;
-    } else if (arg == "--first-name" || arg.starts_with("--first-name=")) {
-      auto parsed_val =
-          admin_detail::extract_flag_value(args, i, "--first-name");
-      if (!parsed_val) {
-        err = parsed_val.error();
-        return false;
-      }
-      val = *parsed_val;
-      opts.contact.first_name = val;
-    } else if (arg == "--last-name" || arg.starts_with("--last-name=")) {
-      auto parsed_val =
-          admin_detail::extract_flag_value(args, i, "--last-name");
-      if (!parsed_val) {
-        err = parsed_val.error();
-        return false;
-      }
-      val = *parsed_val;
-      opts.contact.last_name = val;
-    } else if (arg == "--note" || arg.starts_with("--note=")) {
-      auto parsed_val = admin_detail::extract_flag_value(args, i, "--note");
-      if (!parsed_val) {
-        err = parsed_val.error();
-        return false;
-      }
-      val = *parsed_val;
-      opts.contact.note = val;
-    } else if (arg == "--share-phone") {
-      opts.share_phone_number = true;
-    } else if (is_flag_token(arg)) {
+    } else if (admin_detail::is_flag_token(arg)) {
       err = "Unknown option: " + arg;
       return false;
     } else {
       pos.push_back(arg);
     }
   }
-  if (opts.contact.phone_number.empty()) {
-    err = "Missing required option: --phone <number>";
-    return false;
-  }
-  if (opts.contact.first_name.empty()) {
-    err = "Missing required option: --first-name <name>";
-    return false;
-  }
   if (pos.size() > 1) {
     err = "Unexpected extra argument: " + pos[1];
     return false;
   }
   if (pos.size() == 1) {
-    auto uid = parse_positive_id(pos[0], "user ID");
+    auto uid = admin_detail::parse_positive_id(pos[0], "user ID");
     if (!uid) {
       err = uid.error();
       return false;
     }
     opts.user_id = *uid;
+  }
+  if (opts.contact.first_name.empty()) {
+    err = "Missing required option: --first-name <name>";
+    return false;
+  }
+  // TDLib addContact allows empty phone_number when user_id is known;
+  // importContacts (no user_id) requires phone_number.
+  if (opts.user_id == 0 && opts.contact.phone_number.empty()) {
+    err = "Missing required option: --phone <number> (or provide <user_id>)";
+    return false;
   }
   return true;
 }
@@ -1073,20 +1100,14 @@ bool parse_user_rm_contact_args(const std::vector<std::string> &args,
                                 UserRemoveContactOptions &opts,
                                 std::string &err) {
   for (const auto &arg : args) {
-    if (is_flag_token(arg)) {
+    if (admin_detail::is_flag_token(arg)) {
       err = "Unknown option: " + arg;
       return false;
     }
-    auto res =
-        admin_detail::append_csv_int64_tokens(arg, opts.user_ids, "user ID");
+    auto res = admin_detail::append_csv_int64_tokens(arg, opts.user_ids,
+                                                     "user ID", true);
     if (!res) {
       err = res.error();
-      return false;
-    }
-  }
-  for (int64_t uid : opts.user_ids) {
-    if (uid <= 0) {
-      err = std::format("User ID must be positive: {}", uid);
       return false;
     }
   }
@@ -1103,30 +1124,27 @@ bool parse_user_import_contacts_args(const std::vector<std::string> &args,
   std::vector<std::string> pos;
   for (size_t i = 0; i < args.size(); ++i) {
     const std::string &arg = args[i];
-    std::string val;
     if (arg == "-f" || arg == "--file" || arg.starts_with("--file=")) {
-      auto parsed_val = admin_detail::extract_flag_value(args, i, "--file");
-      if (!parsed_val) {
-        err = parsed_val.error();
+      auto val = admin_detail::extract_flag_value(args, i, "--file");
+      if (!val) {
+        err = val.error();
         return false;
       }
-      val = *parsed_val;
-      opts.file_path = val;
+      opts.file_path = *val;
     } else if (arg == "--format" || arg.starts_with("--format=")) {
-      auto parsed_val = admin_detail::extract_flag_value(args, i, "--format");
-      if (!parsed_val) {
-        err = parsed_val.error();
+      auto val = admin_detail::extract_flag_value(args, i, "--format");
+      if (!val) {
+        err = val.error();
         return false;
       }
-      val = *parsed_val;
-      const std::string lower = str::to_lower_ascii(val);
+      const std::string lower = str::to_lower_ascii(*val);
       if (lower != "json" && lower != "csv") {
         err = std::format("Unsupported import format '{}' (expected json/csv)",
-                          val);
+                          *val);
         return false;
       }
       opts.format_hint = lower;
-    } else if (is_flag_token(arg) && arg != "-") {
+    } else if (admin_detail::is_flag_token(arg) && arg != "-") {
       err = "Unknown option: " + arg;
       return false;
     } else {
@@ -1170,7 +1188,7 @@ bool parse_user_info_args(const std::vector<std::string> &args,
                           UserInfoOptions &opts, std::string &err) {
   std::vector<std::string> pos;
   for (const auto &arg : args) {
-    if (is_flag_token(arg)) {
+    if (admin_detail::is_flag_token(arg)) {
       err = "Unknown option: " + arg;
       return false;
     }
@@ -1205,34 +1223,24 @@ bool parse_user_photos_args(const std::vector<std::string> &args,
   std::vector<std::string> pos;
   for (size_t i = 0; i < args.size(); ++i) {
     const std::string &arg = args[i];
-    std::string val;
     if (arg == "-o" || arg == "--offset" || arg.starts_with("--offset=")) {
-      auto parsed_val = admin_detail::extract_flag_value(args, i, "--offset");
-      if (!parsed_val) {
-        err = parsed_val.error();
-        return false;
-      }
-      val = *parsed_val;
-      auto off = parse_int32(val);
-      if (!off || *off < 0) {
-        err = std::format("Invalid offset: '{}'", val);
+      auto off = admin_detail::parse_flag_int32(args, i, "--offset", {.min = 0},
+                                                "Invalid offset");
+      if (!off) {
+        err = off.error();
         return false;
       }
       opts.offset = *off;
     } else if (arg == "-n" || arg == "--limit" || arg.starts_with("--limit=")) {
-      auto parsed_val = admin_detail::extract_flag_value(args, i, "--limit");
-      if (!parsed_val) {
-        err = parsed_val.error();
-        return false;
-      }
-      val = *parsed_val;
-      auto lim = parse_int32(val);
-      if (!lim || *lim <= 0 || *lim > 100) {
-        err = "Limit must be between 1 and 100";
+      auto lim = admin_detail::parse_flag_int32(
+          args, i, "--limit", {.min = 1, .max = 100},
+          "Limit must be between 1 and 100");
+      if (!lim) {
+        err = lim.error();
         return false;
       }
       opts.limit = *lim;
-    } else if (is_flag_token(arg)) {
+    } else if (admin_detail::is_flag_token(arg)) {
       err = "Unknown option: " + arg;
       return false;
     } else {
@@ -1243,7 +1251,7 @@ bool parse_user_photos_args(const std::vector<std::string> &args,
     err = "Usage: grm user photos [-o|--offset <N>] [-n|--limit <N>] <user_id>";
     return false;
   }
-  auto uid = parse_positive_id(pos[0], "user ID");
+  auto uid = admin_detail::parse_positive_id(pos[0], "user ID");
   if (!uid) {
     err = uid.error();
     return false;
@@ -1259,7 +1267,7 @@ bool parse_user_block_args(const std::vector<std::string> &args,
   for (const auto &arg : args) {
     if (is_block && arg == "--stories") {
       opts.stories_only = true;
-    } else if (is_flag_token(arg)) {
+    } else if (admin_detail::is_flag_token(arg)) {
       err = "Unknown option: " + arg;
       return false;
     } else {
@@ -1271,9 +1279,9 @@ bool parse_user_block_args(const std::vector<std::string> &args,
                       is_block ? "block [--stories]" : "unblock");
     return false;
   }
-  auto sid = parse_int64(pos[0]);
-  if (!sid || *sid == 0) {
-    err = std::format("Invalid sender ID: '{}'", pos[0]);
+  auto sid = admin_detail::parse_nonzero_id(pos[0], "sender ID");
+  if (!sid) {
+    err = sid.error();
     return false;
   }
   opts.sender_id = *sid;
@@ -1284,37 +1292,27 @@ bool parse_user_blocked_args(const std::vector<std::string> &args,
                              UserBlockedListOptions &opts, std::string &err) {
   for (size_t i = 0; i < args.size(); ++i) {
     const std::string &arg = args[i];
-    std::string val;
     if (arg == "--stories") {
       opts.stories_only = true;
     } else if (arg == "-o" || arg == "--offset" ||
                arg.starts_with("--offset=")) {
-      auto parsed_val = admin_detail::extract_flag_value(args, i, "--offset");
-      if (!parsed_val) {
-        err = parsed_val.error();
-        return false;
-      }
-      val = *parsed_val;
-      auto off = parse_int32(val);
-      if (!off || *off < 0) {
-        err = std::format("Invalid offset: '{}'", val);
+      auto off = admin_detail::parse_flag_int32(args, i, "--offset", {.min = 0},
+                                                "Invalid offset");
+      if (!off) {
+        err = off.error();
         return false;
       }
       opts.offset = *off;
     } else if (arg == "-n" || arg == "--limit" || arg.starts_with("--limit=")) {
-      auto parsed_val = admin_detail::extract_flag_value(args, i, "--limit");
-      if (!parsed_val) {
-        err = parsed_val.error();
-        return false;
-      }
-      val = *parsed_val;
-      auto lim = parse_int32(val);
-      if (!lim || *lim <= 0 || *lim > 100) {
-        err = "Limit must be between 1 and 100";
+      auto lim = admin_detail::parse_flag_int32(
+          args, i, "--limit", {.min = 1, .max = 100},
+          "Limit must be between 1 and 100");
+      if (!lim) {
+        err = lim.error();
         return false;
       }
       opts.limit = *lim;
-    } else if (is_flag_token(arg)) {
+    } else if (admin_detail::is_flag_token(arg)) {
       err = "Unknown option: " + arg;
       return false;
     } else {
@@ -1329,21 +1327,15 @@ bool parse_user_saved_tags_args(const std::vector<std::string> &args,
                                 UserSavedTagsOptions &opts, std::string &err) {
   for (size_t i = 0; i < args.size(); ++i) {
     const std::string &arg = args[i];
-    std::string val;
     if (arg == "-t" || arg == "--topic" || arg.starts_with("--topic=")) {
-      auto parsed_val = admin_detail::extract_flag_value(args, i, "--topic");
-      if (!parsed_val) {
-        err = parsed_val.error();
-        return false;
-      }
-      val = *parsed_val;
-      auto tid = parse_int64(val);
-      if (!tid || *tid < 0) {
-        err = std::format("Invalid saved topic ID: '{}'", val);
+      auto tid = admin_detail::parse_flag_int64(args, i, "--topic", 0,
+                                                "saved topic ID");
+      if (!tid) {
+        err = tid.error();
         return false;
       }
       opts.saved_messages_topic_id = *tid;
-    } else if (is_flag_token(arg)) {
+    } else if (admin_detail::is_flag_token(arg)) {
       err = "Unknown option: " + arg;
       return false;
     } else {
@@ -1360,25 +1352,19 @@ bool parse_user_saved_tag_label_args(const std::vector<std::string> &args,
   std::vector<std::string> pos;
   for (size_t i = 0; i < args.size(); ++i) {
     const std::string &arg = args[i];
-    std::string val;
     if (arg == "--clear") {
       opts.clear = true;
     } else if (arg == "--custom-emoji-id" ||
                arg.starts_with("--custom-emoji-id=")) {
-      auto parsed_val =
-          admin_detail::extract_flag_value(args, i, "--custom-emoji-id");
-      if (!parsed_val) {
-        err = parsed_val.error();
-        return false;
-      }
-      val = *parsed_val;
-      auto cid = parse_positive_id(val, "custom emoji ID");
+      auto cid = admin_detail::parse_flag_positive_id(
+          args, i,
+          {.long_flag = "--custom-emoji-id", .label = "custom emoji ID"});
       if (!cid) {
         err = cid.error();
         return false;
       }
       opts.custom_emoji_id = *cid;
-    } else if (is_flag_token(arg)) {
+    } else if (admin_detail::is_flag_token(arg)) {
       err = "Unknown option: " + arg;
       return false;
     } else {
@@ -1386,42 +1372,124 @@ bool parse_user_saved_tag_label_args(const std::vector<std::string> &args,
     }
   }
 
+  size_t label_idx = 0;
   if (opts.custom_emoji_id > 0) {
     if (pos.size() > 1) {
       err = "Unexpected extra positional argument: " + pos[1];
       return false;
     }
-    if (pos.size() == 1) {
-      if (opts.clear && !pos[0].empty()) {
-        err = "Cannot specify both --clear and a non-empty label";
-        return false;
-      }
-      opts.label = pos[0];
+    label_idx = 0;
+  } else {
+    if (pos.empty() || pos.size() > 2) {
+      err = "Usage: grm user saved-tag-label [--custom-emoji-id <id>] "
+            "[--clear] [<emoji>] [<label>]";
+      return false;
     }
-    return true;
+    if (pos[0].empty()) {
+      err = "Tag emoji cannot be empty";
+      return false;
+    }
+    opts.emoji = pos[0];
+    label_idx = 1;
   }
 
-  if (pos.empty() || pos.size() > 2) {
-    err = "Usage: grm user saved-tag-label <emoji> [<label>]";
-    return false;
-  }
-  if (pos[0].empty()) {
-    err = "Tag emoji cannot be empty";
-    return false;
-  }
-  opts.emoji = pos[0];
-  if (pos.size() == 2) {
-    if (opts.clear && !pos[1].empty()) {
+  if (pos.size() > label_idx) {
+    if (opts.clear && !pos[label_idx].empty()) {
       err = "Cannot specify both --clear and a non-empty label";
       return false;
     }
-    opts.label = pos[1];
+    opts.label = pos[label_idx];
   } else if (!opts.clear) {
-    err = "Usage: grm user saved-tag-label <emoji> <label> (or pass --clear)";
+    err = "Tag label is required unless --clear is specified";
     return false;
   }
   return true;
 }
+
+namespace {
+
+[[nodiscard]] bool parse_saved_search_flag(const std::vector<std::string> &args,
+                                           size_t &i,
+                                           UserSavedSearchOptions &opts,
+                                           std::string &err) {
+  const std::string &arg = args[i];
+  if (arg == "-t" || arg == "--topic" || arg.starts_with("--topic=")) {
+    auto tid =
+        admin_detail::parse_flag_int64(args, i, "--topic", 0, "saved topic ID");
+    if (!tid) {
+      err = tid.error();
+      return false;
+    }
+    opts.saved_messages_topic_id = *tid;
+    return true;
+  }
+  if (arg == "--tag" || arg.starts_with("--tag=")) {
+    auto val = admin_detail::extract_flag_value(args, i, "--tag");
+    if (!val) {
+      err = val.error();
+      return false;
+    }
+    opts.tag_emoji = *val;
+    return true;
+  }
+  if (arg == "--custom-emoji-id" || arg.starts_with("--custom-emoji-id=")) {
+    auto cid = admin_detail::parse_flag_positive_id(
+        args, i,
+        {.long_flag = "--custom-emoji-id", .label = "custom emoji ID"});
+    if (!cid) {
+      err = cid.error();
+      return false;
+    }
+    opts.tag_custom_emoji_id = *cid;
+    return true;
+  }
+  if (arg == "-q" || arg == "--query" || arg.starts_with("--query=")) {
+    auto val = admin_detail::extract_flag_value(args, i, "--query");
+    if (!val) {
+      err = val.error();
+      return false;
+    }
+    opts.query = *val;
+    return true;
+  }
+  if (arg == "--from-message" || arg.starts_with("--from-message=")) {
+    auto mid = admin_detail::parse_flag_int64(args, i, "--from-message", 0,
+                                              "message ID");
+    if (!mid) {
+      err = mid.error();
+      return false;
+    }
+    opts.from_message_id = *mid;
+    return true;
+  }
+  if (arg == "-o" || arg == "--offset" || arg.starts_with("--offset=")) {
+    auto off = admin_detail::parse_flag_int32(
+        args, i, "--offset",
+        {.min = std::numeric_limits<int32_t>::min(), .max = 0},
+        "Saved search offset must be <= 0");
+    if (!off) {
+      err = off.error();
+      return false;
+    }
+    opts.offset = *off;
+    return true;
+  }
+  if (arg == "-n" || arg == "--limit" || arg.starts_with("--limit=")) {
+    auto lim = admin_detail::parse_flag_int32(
+        args, i, "--limit", {.min = 1, .max = 100},
+        "Limit must be between 1 and 100");
+    if (!lim) {
+      err = lim.error();
+      return false;
+    }
+    opts.limit = *lim;
+    return true;
+  }
+  err = "Unknown option: " + arg;
+  return false;
+}
+
+} // namespace
 
 bool parse_user_saved_search_args(const std::vector<std::string> &args,
                                   UserSavedSearchOptions &opts,
@@ -1429,93 +1497,17 @@ bool parse_user_saved_search_args(const std::vector<std::string> &args,
   std::vector<std::string> pos;
   for (size_t i = 0; i < args.size(); ++i) {
     const std::string &arg = args[i];
-    std::string val;
-    if (arg == "-t" || arg == "--topic" || arg.starts_with("--topic=")) {
-      auto parsed_val = admin_detail::extract_flag_value(args, i, "--topic");
-      if (!parsed_val) {
-        err = parsed_val.error();
+    if (arg == "-t" || arg == "--topic" || arg.starts_with("--topic=") ||
+        arg == "--tag" || arg.starts_with("--tag=") ||
+        arg == "--custom-emoji-id" || arg.starts_with("--custom-emoji-id=") ||
+        arg == "-q" || arg == "--query" || arg.starts_with("--query=") ||
+        arg == "--from-message" || arg.starts_with("--from-message=") ||
+        arg == "-o" || arg == "--offset" || arg.starts_with("--offset=") ||
+        arg == "-n" || arg == "--limit" || arg.starts_with("--limit=")) {
+      if (!parse_saved_search_flag(args, i, opts, err)) {
         return false;
       }
-      val = *parsed_val;
-      auto tid = parse_int64(val);
-      if (!tid || *tid < 0) {
-        err = std::format("Invalid saved topic ID: '{}'", val);
-        return false;
-      }
-      opts.saved_messages_topic_id = *tid;
-    } else if (arg == "--tag" || arg.starts_with("--tag=")) {
-      auto parsed_val = admin_detail::extract_flag_value(args, i, "--tag");
-      if (!parsed_val) {
-        err = parsed_val.error();
-        return false;
-      }
-      val = *parsed_val;
-      opts.tag_emoji = val;
-    } else if (arg == "--custom-emoji-id" ||
-               arg.starts_with("--custom-emoji-id=")) {
-      auto parsed_val =
-          admin_detail::extract_flag_value(args, i, "--custom-emoji-id");
-      if (!parsed_val) {
-        err = parsed_val.error();
-        return false;
-      }
-      val = *parsed_val;
-      auto cid = parse_positive_id(val, "custom emoji ID");
-      if (!cid) {
-        err = cid.error();
-        return false;
-      }
-      opts.tag_custom_emoji_id = *cid;
-    } else if (arg == "-q" || arg == "--query" || arg.starts_with("--query=")) {
-      auto parsed_val = admin_detail::extract_flag_value(args, i, "--query");
-      if (!parsed_val) {
-        err = parsed_val.error();
-        return false;
-      }
-      val = *parsed_val;
-      opts.query = val;
-    } else if (arg == "--from-message" || arg.starts_with("--from-message=")) {
-      auto parsed_val =
-          admin_detail::extract_flag_value(args, i, "--from-message");
-      if (!parsed_val) {
-        err = parsed_val.error();
-        return false;
-      }
-      val = *parsed_val;
-      auto mid = parse_int64(val);
-      if (!mid || *mid < 0) {
-        err = std::format("Invalid message ID: '{}'", val);
-        return false;
-      }
-      opts.from_message_id = *mid;
-    } else if (arg == "-o" || arg == "--offset" ||
-               arg.starts_with("--offset=")) {
-      auto parsed_val = admin_detail::extract_flag_value(args, i, "--offset");
-      if (!parsed_val) {
-        err = parsed_val.error();
-        return false;
-      }
-      val = *parsed_val;
-      auto off = parse_int32(val);
-      if (!off || *off > 0) {
-        err = "Saved search offset must be <= 0";
-        return false;
-      }
-      opts.offset = *off;
-    } else if (arg == "-n" || arg == "--limit" || arg.starts_with("--limit=")) {
-      auto parsed_val = admin_detail::extract_flag_value(args, i, "--limit");
-      if (!parsed_val) {
-        err = parsed_val.error();
-        return false;
-      }
-      val = *parsed_val;
-      auto lim = parse_int32(val);
-      if (!lim || *lim <= 0 || *lim > 100) {
-        err = "Limit must be between 1 and 100";
-        return false;
-      }
-      opts.limit = *lim;
-    } else if (is_flag_token(arg)) {
+    } else if (admin_detail::is_flag_token(arg)) {
       err = "Unknown option: " + arg;
       return false;
     } else {
@@ -1534,6 +1526,14 @@ bool parse_user_saved_search_args(const std::vector<std::string> &args,
       opts.query += pos[i];
     }
   }
+  // TDLib searchSavedMessages requires limit > -offset when offset < 0.
+  if (opts.offset < 0 &&
+      static_cast<int64_t>(opts.limit) <= -static_cast<int64_t>(opts.offset)) {
+    err = std::format(
+        "Limit ({}) must be greater than -offset ({}) when offset is negative",
+        opts.limit, -static_cast<int64_t>(opts.offset));
+    return false;
+  }
   return true;
 }
 
@@ -1541,88 +1541,36 @@ void format_user_info_output(const JsonValue &user_json,
                              const JsonValue *full_info_json,
                              const AdminRuntime &rt, std::ostream &out) {
   const std::string uname = extract_username(user_json);
-  std::string bio;
-  std::string note;
-  int64_t personal_chat_id = 0;
-  int64_t common_groups = 0;
-  std::string block_list = "none";
-
-  if (full_info_json != nullptr) {
-    if (auto bio_obj = full_info_json->get_object("bio")) {
-      bio = bio_obj->get_string("text").value_or("");
-    }
-    if (auto note_obj = full_info_json->get_object("note")) {
-      note = note_obj->get_string("text").value_or("");
-    }
-    personal_chat_id = full_info_json->get_int("personal_chat_id").value_or(0);
-    common_groups =
-        full_info_json->get_int("group_in_common_count").value_or(0);
-    if (auto bl = full_info_json->get_object("block_list")) {
-      block_list = bl->get_type().value_or("blocked");
-    }
-  }
-
+  const UserFullDetails full = extract_user_full_details(full_info_json);
+  const std::string uid_str =
+      std::to_string(user_json.get_int("id").value_or(0));
+  const std::string fn = user_json.get_string("first_name").value_or("");
+  const std::string ln = user_json.get_string("last_name").value_or("");
+  const std::string phone = user_json.get_string("phone_number").value_or("");
+  const std::string is_c =
+      user_json.get_bool("is_contact").value_or(false) ? "true" : "false";
+  const std::string is_mc =
+      user_json.get_bool("is_mutual_contact").value_or(false) ? "true"
+                                                              : "false";
+  const std::string is_prem =
+      user_json.get_bool("is_premium").value_or(false) ? "true" : "false";
+  const std::string pc_str = std::to_string(full.personal_chat_id);
+  const std::string cg_str = std::to_string(full.common_groups);
   const std::vector<fmt::InfoField> fields = {
-      {
-          "id",
-          "User ID",
-          std::to_string(user_json.get_int("id").value_or(0)),
-          true,
-      },
-      {
-          "first_name",
-          "First Name",
-          user_json.get_string("first_name").value_or(""),
-          false,
-      },
-      {
-          "last_name",
-          "Last Name",
-          user_json.get_string("last_name").value_or(""),
-          false,
-      },
+      {"id", "User ID", uid_str, true},
+      {"first_name", "First Name", fn, false},
+      {"last_name", "Last Name", ln, false},
       {"username", "Username", uname.empty() ? "" : "@" + uname, false},
-      {
-          "phone_number",
-          "Phone",
-          user_json.get_string("phone_number").value_or(""),
-          false,
-      },
+      {"phone_number", "Phone", phone, false},
       {"status", "Status", humanize_user_status(user_json), false},
-      {
-          "is_contact",
-          "Contact",
-          user_json.get_bool("is_contact").value_or(false) ? "true" : "false",
-          true,
-      },
-      {
-          "is_mutual_contact",
-          "Mutual Contact",
-          user_json.get_bool("is_mutual_contact").value_or(false) ? "true"
-                                                                  : "false",
-          true,
-      },
-      {
-          "is_premium",
-          "Premium",
-          user_json.get_bool("is_premium").value_or(false) ? "true" : "false",
-          true,
-      },
-      {"bio", "Bio", bio, false},
-      {"note", "Note", note, false},
-      {
-          "personal_chat_id",
-          "Personal Chat ID",
-          std::to_string(personal_chat_id),
-          true,
-      },
-      {
-          "group_in_common_count",
-          "Common Groups",
-          std::to_string(common_groups),
-          true,
-      },
-      {"block_list", "Block List", block_list, false},
+      {"is_contact", "Contact", is_c, true},
+      {"is_mutual_contact", "Mutual Contact", is_mc, true},
+      {"is_premium", "Premium", is_prem, true},
+      {"bio", "Bio", full.bio, false},
+      {"note", "Note", full.note, false},
+      {"personal_chat_id", "Personal Chat ID", pc_str, true},
+      {"group_in_common_count", "Common Groups", cg_str, true},
+      {"block_list", "Block List", full.block_list, false},
   };
   fmt::Formatter::print_key_value(
       fields,
@@ -1657,14 +1605,13 @@ void format_user_photos_output(const JsonValue &photos_json,
       }
     }
     const int64_t added = p.get_int("added_date").value_or(0);
-    const bool has_anim = p.get_object("animation").has_value();
     rows.push_back({
         p.get_string("id").value_or("0"),
         added > 0 ? fmt::format_iso8601(added) : "-",
         std::format("{}x{}", width, height),
         std::to_string(file_id),
         fmt::humanize_bytes(bytes),
-        has_anim ? "true" : "false",
+        p.get_object("animation").has_value() ? "true" : "false",
     });
   }
   fmt::Formatter::print_table(
@@ -1711,10 +1658,14 @@ void format_saved_tags_output(const JsonValue &tags_json,
     std::string tag_val;
     std::string tag_type = "emoji";
     if (auto tag_obj = entry.get_object("tag")) {
-      const std::string rt_type = tag_obj->get_type().value_or("");
-      if (rt_type == "reactionTypeCustomEmoji") {
+      if (tag_obj->get_type().value_or("") == "reactionTypeCustomEmoji") {
         tag_type = "custom_emoji";
         tag_val = tag_obj->get_string("custom_emoji_id").value_or("0");
+        if (tag_val == "0") {
+          if (auto cid = tag_obj->get_int("custom_emoji_id")) {
+            tag_val = std::to_string(*cid);
+          }
+        }
       } else {
         tag_val = tag_obj->get_string("emoji").value_or("");
       }
@@ -1736,41 +1687,22 @@ void format_saved_messages_output(const JsonValue &found_json,
                                   const AdminRuntime &rt, std::ostream &out) {
   std::vector<fmt::MessageItem> items;
   for (const auto &m : found_json.get_array("messages")) {
-    fmt::MessageItem item;
-    item.id = m.get_int("id").value_or(0);
-    item.chat_id = m.get_int("chat_id").value_or(0);
-    item.date = m.get_int("date").value_or(0);
-    if (auto topic = m.get_object("topic_id")) {
-      item.topic_id =
-          topic->get_int("saved_messages_topic_id")
-              .value_or(topic->get_int("forum_topic_id").value_or(0));
+    items.push_back(json_to_saved_message_item(m, rt));
+  }
+  const CliOptions &cli_opts = admin_detail::runtime_options(rt);
+  if (items.empty() && cli_opts.fields.empty()) {
+    const bool is_tty =
+        (out.rdbuf() == std::cout.rdbuf() && isatty(STDOUT_FILENO) != 0);
+    if (fmt::resolve_format(cli_opts.format, is_tty) ==
+        fmt::OutputFormat::Human) {
+      out << "No saved messages found.\n";
+      return;
     }
-    if (rt.resolve_sender_info) {
-      item.sender = rt.resolve_sender_info(m).chosen_name;
-    } else if (auto sid = m.get_object("sender_id")) {
-      item.sender = admin_detail::resolve_sender_object(rt, *sid).chosen_name;
-    }
-    if (auto content = m.get_object("content")) {
-      const std::string ctype = content->get_type().value_or("");
-      if (auto text_obj = content->get_object("text")) {
-        item.text = text_obj->get_string("text").value_or("");
-      } else if (auto cap_obj = content->get_object("caption")) {
-        item.text = cap_obj->get_string("text").value_or("");
-      }
-      if (ctype != "messageText" && !ctype.empty()) {
-        item.has_attachment = true;
-        item.attachment_type = ctype;
-      }
-    }
-    items.push_back(std::move(item));
   }
   fmt::Formatter::print_messages(
-      items, admin_detail::runtime_options(rt).format,
-      admin_detail::runtime_options(rt).color_mode, out,
-      admin_detail::runtime_options(rt).verbosity >=
-          log::VerbosityLevel::Verbose,
-      admin_detail::runtime_options(rt).pretty,
-      admin_detail::runtime_options(rt).fields);
+      items, cli_opts.format, cli_opts.color_mode, out,
+      cli_opts.verbosity >= log::VerbosityLevel::Verbose, cli_opts.pretty,
+      cli_opts.fields);
 }
 
 std::expected<int, AdminError> cmd_user(AdminRuntime &rt,
