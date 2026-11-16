@@ -1,7 +1,7 @@
 {
-  "current_phase": "Phase 10 - Automation, Rich Messaging & TDLib 1.8.70 (Completed)",
+  "current_phase": "Phase 11 - Daemon IPC, Watch, Admin Suites & Search/Export (Completed)",
   "journal_version": "0.2.0",
-  "objective": "Release v0.11.0 with Tier 1 automation, profiles, rich messaging, command symmetry, modular refactor, and TDLib 1.8.70",
+  "objective": "Release v0.12.0 with persistent daemon IPC, live watch, member/invite/user/session suites, parallel streaming search, and HTML/TXT/media export",
   "pjp_version": "0.8.0",
-  "version": "v0.11.0"
+  "version": "v0.12.0"
 }

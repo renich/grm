@@ -686,7 +686,7 @@ _grm() {
                 ;;
               add)
                 _arguments -s \
-                  '(-f --forward-limit)'{-f,--forward-limit}'[Messages to forward to new member]:value:' \
+                  '(-f --forward-limit)'{-f,--forward-limit}'[Messages to forward to new member (0-100)]:value:' \
                   '(-h --help)'{-h,--help}'[Show member add help]'
                 ;;
               ban)
@@ -847,7 +847,7 @@ _grm() {
                 ;;
               add-contact)
                 _arguments -s \
-                  '--phone[Contact phone number]:value:' \
+                  '--phone[Contact phone number (optional if <user_id> is set)]:value:' \
                   '--first-name[First name]:value:' \
                   '--last-name[Last name]:value:' \
                   '--note[Contact note text]:value:' \

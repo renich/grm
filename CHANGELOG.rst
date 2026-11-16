@@ -9,6 +9,9 @@ The format is based on `Keep a Changelog 1.1.0 <https://keepachangelog.com/en/1.
 [Unreleased]
 ============
 
+[0.12.0] — 2026-11-16
+=====================
+
 .. rubric:: Added
 
 * Added persistent per-profile ``AF_UNIX`` NDJSON daemon (``grm daemon run|start|stop|status|systemd``), ``--daemon``/``--no-daemon``
@@ -20,17 +23,50 @@ The format is based on `Keep a Changelog 1.1.0 <https://keepachangelog.com/en/1.
   ``requests``, ``approve``, ``deny``), ``grm user`` (``contacts``, ``add-contact``, ``rm-contact``, ``import-contacts``,
   ``info``, ``photos``, ``block``, ``unblock``, ``blocked``, ``saved-tags``, ``saved-tag-label``, ``saved-search``), and
   ``grm session`` (``ls``, ``terminate``, ``terminate-others``).
-* Added bounded worker-pool parallel search, progressive streaming (``--stream``), ``--offset`` pagination, and
-  ``--type bot|channel`` filtering in ``grm search``.
-* Extended ``grm msg export`` with ``html``, ``txt``, and ``markdown`` output, ``--since``/``--until`` time windows,
-  ``--filter``/``--sender`` regex filters, ``--with-media <dir>`` attachment bundling, and ``--reverse`` ordering.
+* Added bounded ``std::jthread`` worker-pool parallel search, progressive streaming (``--stream``), ``--offset`` pagination
+  beyond 100 results, and ``--type bot|channel`` filtering in ``grm search``.
+* Extended ``grm msg export`` and ``Exporter`` with ``html``, ``txt``, and ``markdown`` output, ``--since``/``--until`` time
+  windows, ``--filter``/``--sender`` regex filters, ``--with-media <dir>`` attachment bundling, and ``--reverse`` ordering.
 
 .. rubric:: Changed
 
+* Refactored ``daemon``, ``logger``, ``config``, ``cmd_watch``, ``cmd_search``, ``exporter``, ``cmd_msg``, ``cmd_member``,
+  ``cmd_invite``, ``cmd_user``, ``cmd_session``, ``cmd_admin_runtime``, and ``payloads`` into cohesive single-purpose helpers
+  with ``@file``/``@brief`` docstrings, centralized ``grm::payloads`` TDLib JSON builders (eliminating raw inline JSON
+  literals outside ``src/payloads.cpp``), and ODR-safe ``include/grm/cmd_search.hpp``.
 * Wired ``src/main.cpp``, ``src/app.cpp``, ``include/grm/app.hpp``, ``src/command_specs.cpp``, and ``src/command_registry.cpp``
-  across all 20 top-level commands, regenerated Bash/Zsh/Fish completions, and synchronized docs, man page, and skills.
-* Corrected ``[TECH-013]`` supergroup member filter names (``supergroupMembersFilterRecent``) in
-  ``docs/technical/specs/administration-suites-architecture.rst``.
+  across all 20 top-level commands, unified ``grm msg export`` formatting through ``Formatter::print_table``, and
+  synchronized Bash/Zsh/Fish completions, man page, user manual, specs, and skills.
+* Corrected ``[TECH-013]`` supergroup member filter names (``supergroupMembersFilterRecent``) and ``blockListStories``
+  documentation in ``docs/technical/specs/administration-suites-architecture.rst`` and
+  ``docs/functional/specs/member-invite-user-session-admin.rst``.
+
+.. rubric:: Fixed
+
+* Hardened daemon IPC lifecycle and logging (``src/daemon.cpp``, ``src/logger.cpp``, ``src/cmd_daemon.cpp``): tracked worker
+  completion and reaped finished workers safely, eliminated global ``std::cerr.rdbuf()`` and verbosity data races via
+  ``FrameStreamBuf`` and thread-local ``ScopedThreadLogSink``, rejected socket symlinks and oversized NDJSON chunks, validated
+  ``Pong``/``Shutdown`` responses, checked ``server.is_running()``, and propagated ``-c``/``-T``/``-d``/``-v``/``-q``/``no_color``
+  via ``DaemonLaunchOptions`` and ``DaemonRequest``.
+* Hardened config security, TDLib redaction, and local-only routing (``src/config.cpp``, ``src/td_client.cpp``,
+  ``src/main.cpp``, ``src/app.cpp``): enforced ``0700`` directory and ``O_NOFOLLOW`` ``0600`` config writes while preserving
+  legacy ``app_id``/``app_hash``, added ``transferChatOwnership`` to sensitive log redaction and daemon RPC disallow lists,
+  and routed ``watch --exec``, ``msg tail --exec``, ``member transfer-owner``, and stdin ``user import-contacts`` locally.
+* Hardened ``grm watch --exec`` and ``Exporter`` (``src/cmd_watch.cpp``, ``src/exporter.cpp``): switched subprocess
+  monitoring to non-blocking ``waitpid(..., WNOHANG)`` with ``CLOSE_RANGE_CLOEXEC`` and ``SIGTERM``/``SIGKILL`` timeouts,
+  moved watch queue state into ``std::shared_ptr<WatchQueueState>``, added strict relative-path URI allowlisting and a
+  restrictive CSP ``<meta>`` tag in HTML exports, and enforced symlink rejection with canonical containment checks in
+  ``Exporter::copy_media_safely``.
+* Fixed admin suite validation and TDLib ``1.8.70`` contracts (``src/cmd_member.cpp``, ``src/cmd_invite.cpp``,
+  ``src/cmd_user.cpp``): handled ``failedToAddMembers`` with ``ExitCode::PartialBatch``/``ExitCode::TdError`` and clamped
+  ``forward_limit <= 100``, handled all four ``ChatJoinResult`` variants in ``invite join`` and propagated
+  ``getChatInviteLink`` pre-fetch errors in ``invite edit``, allowed omitted ``--phone`` when ``<user_id>`` is set on
+  ``user add-contact``, enforced ``<label>`` or ``--clear`` on ``saved-tag-label`` and ``limit > -offset`` on
+  ``saved-search``, merged existing permissions for partial ``member restrict --no-*`` flags, and enforced strict positive
+  ``user_id`` validation (``parse_positive_id``).
+* Fixed ``grm search`` positional subcommand parsing after flags (``search -n 5 files``), ``StreamEmitter`` ``-F json`` vs
+  ``-F jsonl`` array framing, ``@username`` resolution retention, and progressive streaming across ``chats``,
+  ``supergroups``, ``channels``, and ``users``.
 
 [0.11.0] — 2026-11-15
 =====================

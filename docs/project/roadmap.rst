@@ -46,5 +46,5 @@ Phase Breakdown
   (``grm daemon``), real-time TDLib event streaming (``grm watch``/``grm msg tail`` with safe ``--exec``), modular
   ``member``/``invite``/``user``/``session`` administration suites, bounded parallel search with progressive NDJSON streaming,
   and ``Exporter`` ``html``/``txt`` transcripts with ``--with-media`` bundling (see
-  `Phase 11 Roadmap <roadmaps/phase-11-daemon-watch-admin-and-search-export.rst>`_). *(In Progress)*
+  `Phase 11 Roadmap <roadmaps/phase-11-daemon-watch-admin-and-search-export.rst>`_). *(Completed & Deployed)*
 
