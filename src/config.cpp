@@ -121,6 +121,7 @@ struct StoredConfigFields {
   std::string format{"auto"};
   std::string color{"auto"};
   std::string sender_name_format{"username"};
+  bool daemon_auto_start{false};
 };
 
 [[nodiscard]] std::expected<StoredConfigFields, std::string>
@@ -174,6 +175,9 @@ read_stored_config(const std::filesystem::path &path) {
              nf_legacy && !nf_legacy->empty()) {
     fields.sender_name_format = *nf_legacy;
   }
+  if (auto das = parsed->get_bool("daemon_auto_start")) {
+    fields.daemon_auto_start = *das;
+  }
   return fields;
 }
 
@@ -193,7 +197,9 @@ read_stored_config(const std::filesystem::path &path) {
   out << R"(  "format": ")" << escape_json_string(f.format) << "\",\n";
   out << R"(  "color": ")" << escape_json_string(f.color) << "\",\n";
   out << R"(  "sender_name_format": ")"
-      << escape_json_string(f.sender_name_format) << "\"\n";
+      << escape_json_string(f.sender_name_format) << "\",\n";
+  out << "  \"daemon_auto_start\": " << (f.daemon_auto_start ? "true" : "false")
+      << "\n";
   out << "}\n";
   return out.str();
 }
@@ -335,6 +341,9 @@ parse_config_file(Config &cfg, std::filesystem::path &configured_db_dir,
   }
   if (auto db_str = parsed->get_string("db_dir"); db_str && !db_str->empty()) {
     configured_db_dir = *db_str;
+  }
+  if (auto das = parsed->get_bool("daemon_auto_start")) {
+    cfg.daemon_auto_start = *das;
   }
   return {};
 }
@@ -510,6 +519,7 @@ App::cmd_config_init(const std::vector<std::string> &args) {
   fields.color = std::string(color_to_str(config_.default_color_mode));
   fields.sender_name_format =
       std::string(name_format_to_str(config_.default_name_format));
+  fields.daemon_auto_start = config_.daemon_auto_start;
   bool force = false;
 
   for (size_t i = 0; i < args.size(); ++i) {
@@ -642,6 +652,11 @@ App::cmd_config_get(const std::vector<std::string> &args) {
         {"format", eff_format, false},
         {"color", eff_color, false},
         {"sender_name_format", eff_nf, false},
+        {
+            "daemon_auto_start",
+            config_.daemon_auto_start ? "true" : "false",
+            true,
+        },
     };
     fmt::Formatter::print_mutation_result(res, ropts);
     return 0;
@@ -667,6 +682,9 @@ App::cmd_config_get(const std::vector<std::string> &args) {
     val = eff_color;
   } else if (key == "sender_name_format" || key == "name_format") {
     val = eff_nf;
+  } else if (key == "daemon_auto_start") {
+    val = config_.daemon_auto_start ? "true" : "false";
+    is_raw_json = true;
   } else {
     return fail(ExitCode::Usage, "Unknown config key: " + key);
   }
@@ -740,6 +758,16 @@ App::cmd_config_set(const std::vector<std::string> &args) {
       return fail(ExitCode::Usage, "Invalid sender_name_format: " + value);
     }
     fields.sender_name_format = value;
+  } else if (key == "daemon_auto_start") {
+    const std::string lower = str::to_lower_ascii(value);
+    if (lower == "true" || lower == "1") {
+      fields.daemon_auto_start = true;
+    } else if (lower == "false" || lower == "0") {
+      fields.daemon_auto_start = false;
+    } else {
+      return fail(ExitCode::Usage,
+                  "Invalid daemon_auto_start: expected true or false");
+    }
   } else {
     return fail(ExitCode::Usage, "Unknown config key: " + key);
   }
@@ -755,10 +783,16 @@ App::cmd_config_set(const std::vector<std::string> &args) {
   res.action = "config.set";
   res.dry_run = options_.dry_run;
   res.message = (options_.dry_run ? "Would set " : "Set ") + key;
+  std::string display_val = value;
+  if (key == "api_hash") {
+    display_val = mask_secret(value);
+  } else if (key == "daemon_auto_start") {
+    display_val = fields.daemon_auto_start ? "true" : "false";
+  }
   res.details = {
       {"config_path", config_.config_path.string(), false},
       {"key", key, false},
-      {"value", key == "api_hash" ? mask_secret(value) : value, false},
+      {"value", display_val, key == "daemon_auto_start"},
   };
   fmt::Formatter::print_mutation_result(res,
                                         make_config_render_options(options_));

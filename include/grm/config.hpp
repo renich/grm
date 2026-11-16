@@ -35,6 +35,8 @@ struct CliOptions {
   bool qr{false};
   bool password_stdin{false};
   bool dry_run{false};
+  bool force_daemon{false};
+  bool no_daemon{false};
 };
 
 struct Config {
@@ -47,6 +49,7 @@ struct Config {
   fmt::OutputFormat default_format{fmt::OutputFormat::Auto};
   fmt::ColorMode default_color_mode{fmt::ColorMode::Auto};
   NameFormat default_name_format{NameFormat::Username};
+  bool daemon_auto_start{false};
 
   /// Loads config from CLI override, environment variables, and XDG paths.
   /// When `read_only` is true, inspects paths without creating directories

@@ -1,0 +1,1275 @@
+#include "grm/daemon.hpp"
+
+#include "grm/json_utils.hpp"
+#include "grm/string_utils.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cerrno>
+#include <chrono>
+#include <cstring>
+#include <fcntl.h>
+#include <format>
+#include <memory>
+#include <poll.h>
+#include <span>
+#include <sstream>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <sys/un.h>
+#include <sys/wait.h>
+#include <system_error>
+#include <unistd.h>
+#include <utility>
+
+namespace grm {
+
+namespace {
+
+constexpr size_t kMaxNdjsonLineBytes = size_t{16} * size_t{1024} * size_t{1024};
+constexpr size_t kStreamChunkBytes = 4096U;
+
+[[nodiscard]] std::string_view format_to_wire(fmt::OutputFormat fmt) noexcept {
+  switch (fmt) {
+  case fmt::OutputFormat::Auto:
+    return "auto";
+  case fmt::OutputFormat::Human:
+    return "human";
+  case fmt::OutputFormat::Markdown:
+    return "markdown";
+  case fmt::OutputFormat::Json:
+    return "json";
+  case fmt::OutputFormat::JsonL:
+    return "jsonl";
+  case fmt::OutputFormat::Plain:
+    return "plain";
+  case fmt::OutputFormat::Csv:
+    return "csv";
+  }
+  return "auto";
+}
+
+[[nodiscard]] fmt::OutputFormat
+format_from_wire(std::string_view str) noexcept {
+  if (str == "human") {
+    return fmt::OutputFormat::Human;
+  }
+  if (str == "markdown") {
+    return fmt::OutputFormat::Markdown;
+  }
+  if (str == "json") {
+    return fmt::OutputFormat::Json;
+  }
+  if (str == "jsonl" || str == "ndjson") {
+    return fmt::OutputFormat::JsonL;
+  }
+  if (str == "plain") {
+    return fmt::OutputFormat::Plain;
+  }
+  if (str == "csv") {
+    return fmt::OutputFormat::Csv;
+  }
+  return fmt::OutputFormat::Auto;
+}
+
+[[nodiscard]] std::string_view color_to_wire(fmt::ColorMode mode) noexcept {
+  switch (mode) {
+  case fmt::ColorMode::Auto:
+    return "auto";
+  case fmt::ColorMode::Always:
+    return "always";
+  case fmt::ColorMode::Never:
+    return "never";
+  }
+  return "auto";
+}
+
+[[nodiscard]] fmt::ColorMode color_from_wire(std::string_view str) noexcept {
+  if (str == "always") {
+    return fmt::ColorMode::Always;
+  }
+  if (str == "never") {
+    return fmt::ColorMode::Never;
+  }
+  return fmt::ColorMode::Auto;
+}
+
+[[nodiscard]] std::string_view name_format_to_wire(NameFormat nf) noexcept {
+  switch (nf) {
+  case NameFormat::Username:
+    return "username";
+  case NameFormat::Fullname:
+    return "fullname";
+  }
+  return "username";
+}
+
+[[nodiscard]] NameFormat name_format_from_wire(std::string_view str) noexcept {
+  if (str == "fullname" || str == "full_name" || str == "full") {
+    return NameFormat::Fullname;
+  }
+  return NameFormat::Username;
+}
+
+[[nodiscard]] std::expected<void, std::string>
+ensure_secure_dir(const std::filesystem::path &dir) {
+  std::error_code ec;
+  std::filesystem::create_directories(dir, ec);
+  if (ec) {
+    return std::unexpected("Failed to create socket directory '" +
+                           dir.string() + "': " + ec.message());
+  }
+  std::filesystem::permissions(dir, std::filesystem::perms::owner_all,
+                               std::filesystem::perm_options::replace, ec);
+  if (ec) {
+    return std::unexpected("Failed to set 0700 permissions on '" +
+                           dir.string() + "': " + ec.message());
+  }
+  return {};
+}
+
+[[nodiscard]] bool is_dir_writable(const std::filesystem::path &dir) noexcept {
+  std::error_code ec;
+  if (!std::filesystem::exists(dir, ec) || ec) {
+    return false;
+  }
+  if (!std::filesystem::is_directory(dir, ec) || ec) {
+    return false;
+  }
+  return ::access(dir.c_str(), W_OK | X_OK) == 0;
+}
+
+[[nodiscard]] const sockaddr *as_sockaddr(const sockaddr_un &addr) noexcept {
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
+  return reinterpret_cast<const sockaddr *>(&addr);
+}
+
+[[nodiscard]] std::expected<sockaddr_un, std::string>
+make_unix_addr(const std::filesystem::path &path) {
+  const std::string s = path.string();
+  sockaddr_un addr{};
+  std::span<char> sun_span(addr.sun_path);
+  if (s.empty() || s.size() >= sun_span.size()) {
+    return std::unexpected("UNIX socket path exceeds maximum length: " + s);
+  }
+  addr.sun_family = AF_UNIX;
+  std::ranges::copy(s, sun_span.begin());
+  sun_span[s.size()] = '\0';
+  return addr;
+}
+
+struct ScopedFd {
+  int fd{-1};
+  explicit ScopedFd(int f = -1) noexcept : fd(f) {}
+  ~ScopedFd() { reset(); }
+  ScopedFd(const ScopedFd &) = delete;
+  ScopedFd &operator=(const ScopedFd &) = delete;
+  ScopedFd(ScopedFd &&other) noexcept : fd(std::exchange(other.fd, -1)) {}
+  ScopedFd &operator=(ScopedFd &&other) noexcept {
+    if (this != &other) {
+      reset();
+      fd = std::exchange(other.fd, -1);
+    }
+    return *this;
+  }
+  void reset(int new_fd = -1) noexcept {
+    if (fd >= 0) {
+      ::close(fd);
+    }
+    fd = new_fd;
+  }
+  [[nodiscard]] int release() noexcept { return std::exchange(fd, -1); }
+};
+
+[[nodiscard]] std::expected<void, std::string>
+send_all_nosignal(int fd, std::string_view bytes) {
+  size_t sent = 0;
+  while (sent < bytes.size()) {
+    const ssize_t n =
+        ::send(fd, bytes.data() + sent, bytes.size() - sent, MSG_NOSIGNAL);
+    if (n < 0) {
+      if (errno == EINTR) {
+        continue;
+      }
+      return std::unexpected(
+          std::format("Socket write failed: {}", std::strerror(errno)));
+    }
+    sent += static_cast<size_t>(n);
+  }
+  return {};
+}
+
+[[nodiscard]] std::expected<void, std::string>
+send_ndjson_line(int fd, std::string_view json_line) {
+  std::string framed;
+  framed.reserve(json_line.size() + 1);
+  framed.append(json_line);
+  if (framed.empty() || framed.back() != '\n') {
+    framed.push_back('\n');
+  }
+  return send_all_nosignal(fd, framed);
+}
+
+void send_ndjson_best_effort(int fd, std::string_view json_line) {
+  auto res = send_ndjson_line(fd, json_line);
+  (void)res;
+}
+
+[[nodiscard]] std::expected<std::string, std::string>
+read_ndjson_line(int fd, std::string &buffer, int timeout_ms) {
+  std::array<char, kStreamChunkBytes> chunk{};
+  const auto deadline =
+      std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+
+  for (;;) {
+    const size_t nl = buffer.find('\n');
+    if (nl != std::string::npos) {
+      std::string line = buffer.substr(0, nl);
+      buffer.erase(0, nl + 1);
+      if (!line.empty() && line.back() == '\r') {
+        line.pop_back();
+      }
+      return line;
+    }
+
+    if (buffer.size() > kMaxNdjsonLineBytes) {
+      return std::unexpected("NDJSON frame exceeds maximum allowed size");
+    }
+
+    int wait_ms = -1;
+    if (timeout_ms >= 0) {
+      const auto remaining =
+          std::chrono::duration_cast<std::chrono::milliseconds>(
+              deadline - std::chrono::steady_clock::now());
+      if (remaining.count() <= 0) {
+        return std::unexpected("Socket read timed out");
+      }
+      wait_ms = static_cast<int>(remaining.count());
+    }
+
+    pollfd pfd{};
+    pfd.fd = fd;
+    pfd.events = POLLIN;
+    const int prc = ::poll(&pfd, 1, wait_ms);
+    if (prc < 0) {
+      if (errno == EINTR) {
+        continue;
+      }
+      return std::unexpected(
+          std::format("Socket poll failed: {}", std::strerror(errno)));
+    }
+    if (prc == 0) {
+      return std::unexpected("Socket read timed out");
+    }
+
+    const ssize_t n = ::recv(fd, chunk.data(), chunk.size(), 0);
+    if (n < 0) {
+      if (errno == EINTR) {
+        continue;
+      }
+      return std::unexpected(
+          std::format("Socket read failed: {}", std::strerror(errno)));
+    }
+    if (n == 0) {
+      return std::unexpected("EOF");
+    }
+    buffer.append(chunk.data(), static_cast<size_t>(n));
+  }
+}
+
+[[nodiscard]] std::expected<ScopedFd, std::string>
+connect_unix_socket(const std::filesystem::path &socket_path, int timeout_ms) {
+  auto addr_res = make_unix_addr(socket_path);
+  if (!addr_res) {
+    return std::unexpected(addr_res.error());
+  }
+
+  ScopedFd fd(::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0));
+  if (fd.fd < 0) {
+    return std::unexpected(std::format("Failed to create AF_UNIX socket: {}",
+                                       std::strerror(errno)));
+  }
+
+  if (timeout_ms > 0) {
+    timeval tv{};
+    tv.tv_sec = timeout_ms / 1000;
+    tv.tv_usec = static_cast<suseconds_t>((timeout_ms % 1000) * 1000);
+    ::setsockopt(fd.fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    ::setsockopt(fd.fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+  }
+
+  for (;;) {
+    const int rc = ::connect(fd.fd, as_sockaddr(*addr_res), sizeof(*addr_res));
+    if (rc == 0) {
+      return fd;
+    }
+    if (errno == EINTR) {
+      continue;
+    }
+    return std::unexpected(
+        std::format("Failed to connect to daemon socket '{}': {}",
+                    socket_path.string(), std::strerror(errno)));
+  }
+}
+
+[[nodiscard]] bool has_poll_flag(short revents, unsigned int mask) noexcept {
+  return (static_cast<unsigned int>(revents) & mask) != 0U;
+}
+
+[[nodiscard]] bool is_client_disconnected(int fd) noexcept {
+  pollfd pfd{};
+  pfd.fd = fd;
+  pfd.events = POLLIN | POLLERR | POLLHUP | POLLRDHUP;
+  const int rc = ::poll(&pfd, 1, 0);
+  if (rc < 0) {
+    return errno != EINTR;
+  }
+  if (rc == 0) {
+    return false;
+  }
+  if (has_poll_flag(pfd.revents,
+                    static_cast<unsigned int>(POLLERR | POLLHUP | POLLRDHUP))) {
+    return true;
+  }
+  if (has_poll_flag(pfd.revents, static_cast<unsigned int>(POLLIN))) {
+    char peek_byte = 0;
+    const ssize_t n = ::recv(fd, &peek_byte, 1, MSG_PEEK | MSG_DONTWAIT);
+    if (n == 0) {
+      return true;
+    }
+    if (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
+      return true;
+    }
+  }
+  return false;
+}
+
+[[nodiscard]] bool
+is_watch_argv(const std::vector<std::string> &argv) noexcept {
+  if (argv.empty()) {
+    return false;
+  }
+  if (argv[0] == "watch") {
+    return true;
+  }
+  return argv.size() >= 2 && argv[0] == "msg" && argv[1] == "tail";
+}
+
+class FrameStreamBuf final : public std::streambuf {
+public:
+  using SinkFn = std::function<bool(std::string_view)>;
+
+  explicit FrameStreamBuf(SinkFn sink) : sink_(std::move(sink)) {}
+  ~FrameStreamBuf() override { flush_buffer(); }
+
+  FrameStreamBuf(const FrameStreamBuf &) = delete;
+  FrameStreamBuf &operator=(const FrameStreamBuf &) = delete;
+  FrameStreamBuf(FrameStreamBuf &&) = delete;
+  FrameStreamBuf &operator=(FrameStreamBuf &&) = delete;
+
+protected:
+  int_type overflow(int_type ch) override {
+    if (ch != traits_type::eof()) {
+      const char c = traits_type::to_char_type(ch);
+      buf_.push_back(c);
+      if ((c == '\n' || buf_.size() >= kStreamChunkBytes) && !flush_buffer()) {
+        return traits_type::eof();
+      }
+    }
+    return ch;
+  }
+
+  std::streamsize xsputn(const char *s, std::streamsize count) override {
+    if (count <= 0) {
+      return 0;
+    }
+    buf_.append(s, static_cast<size_t>(count));
+    if ((buf_.contains('\n') || buf_.size() >= kStreamChunkBytes) &&
+        !flush_buffer()) {
+      return 0;
+    }
+    return count;
+  }
+
+  int sync() override { return flush_buffer() ? 0 : -1; }
+
+private:
+  bool flush_buffer() {
+    if (buf_.empty()) {
+      return true;
+    }
+    const bool ok = sink_ ? sink_(buf_) : true;
+    buf_.clear();
+    return ok;
+  }
+
+  SinkFn sink_;
+  std::string buf_;
+};
+
+class ScopedStdStreamRedirect {
+public:
+  ScopedStdStreamRedirect(std::streambuf *new_out, std::streambuf *new_err,
+                          bool enabled)
+      : enabled_(enabled) {
+    if (enabled_) {
+      old_out_ = std::cout.rdbuf(new_out);
+      old_err_ = std::cerr.rdbuf(new_err);
+    }
+  }
+
+  ~ScopedStdStreamRedirect() {
+    if (enabled_) {
+      std::cout.flush();
+      std::cerr.flush();
+      std::cout.rdbuf(old_out_);
+      std::cerr.rdbuf(old_err_);
+    }
+  }
+
+  ScopedStdStreamRedirect(const ScopedStdStreamRedirect &) = delete;
+  ScopedStdStreamRedirect &operator=(const ScopedStdStreamRedirect &) = delete;
+  ScopedStdStreamRedirect(ScopedStdStreamRedirect &&) = delete;
+  ScopedStdStreamRedirect &operator=(ScopedStdStreamRedirect &&) = delete;
+
+private:
+  bool enabled_{false};
+  std::streambuf *old_out_{nullptr};
+  std::streambuf *old_err_{nullptr};
+};
+
+struct WatchCounterGuard {
+  std::atomic<uint64_t> &counter;
+  explicit WatchCounterGuard(std::atomic<uint64_t> &c) noexcept : counter(c) {
+    counter.fetch_add(1, std::memory_order_relaxed);
+  }
+  ~WatchCounterGuard() { counter.fetch_sub(1, std::memory_order_relaxed); }
+  WatchCounterGuard(const WatchCounterGuard &) = delete;
+  WatchCounterGuard &operator=(const WatchCounterGuard &) = delete;
+  WatchCounterGuard(WatchCounterGuard &&) = delete;
+  WatchCounterGuard &operator=(WatchCounterGuard &&) = delete;
+};
+
+[[nodiscard]] std::expected<void, std::string>
+spawn_detached_daemon(std::string_view profile,
+                      const std::filesystem::path &grm_exe) {
+  std::string exe_str = grm_exe.string();
+  std::string prof_str(profile);
+  std::string flag_profile = "--profile";
+  std::string cmd_daemon = "daemon";
+  std::string sub_run = "run";
+
+  const pid_t first_pid = ::fork();
+  if (first_pid < 0) {
+    return std::unexpected(std::format("Failed to fork daemon launcher: {}",
+                                       std::strerror(errno)));
+  }
+
+  if (first_pid == 0) {
+    if (::setsid() < 0) {
+      ::_exit(126);
+    }
+    const pid_t second_pid = ::fork();
+    if (second_pid < 0) {
+      ::_exit(126);
+    }
+    if (second_pid > 0) {
+      ::_exit(0);
+    }
+
+    const int dev_null = ::open("/dev/null", O_RDWR | O_CLOEXEC);
+    if (dev_null >= 0) {
+      (void)::dup2(dev_null, STDIN_FILENO);
+      (void)::dup2(dev_null, STDOUT_FILENO);
+      (void)::dup2(dev_null, STDERR_FILENO);
+      if (dev_null > STDERR_FILENO) {
+        ::close(dev_null);
+      }
+    }
+
+    std::array<char *, 6> argv_exec = {
+        exe_str.data(),    flag_profile.data(), prof_str.data(),
+        cmd_daemon.data(), sub_run.data(),      nullptr,
+    };
+    ::execvp(exe_str.c_str(), argv_exec.data());
+    ::_exit(127);
+  }
+
+  int status = 0;
+  while (::waitpid(first_pid, &status, 0) < 0) {
+    if (errno != EINTR) {
+      break;
+    }
+  }
+  return {};
+}
+
+} // namespace
+
+std::expected<std::filesystem::path, std::string>
+resolve_daemon_socket_path(std::string_view profile) {
+  if (auto valid = Config::validate_profile_name(profile); !valid) {
+    return std::unexpected(valid.error());
+  }
+
+  if (const char *xdg_rt = std::getenv("XDG_RUNTIME_DIR");
+      xdg_rt != nullptr && xdg_rt[0] != '\0') {
+    const std::filesystem::path rt_dir(xdg_rt);
+    if (is_dir_writable(rt_dir)) {
+      return rt_dir / std::format("grm-{}.sock", profile);
+    }
+  }
+
+  std::filesystem::path state_base;
+  if (const char *xdg_state = std::getenv("XDG_STATE_HOME");
+      xdg_state != nullptr && xdg_state[0] != '\0') {
+    state_base = std::filesystem::path(xdg_state) / "grm";
+  } else {
+    const char *home = std::getenv("HOME");
+    if (home == nullptr || home[0] == '\0') {
+      return std::unexpected(
+          "Neither XDG_RUNTIME_DIR, XDG_STATE_HOME, nor HOME is set");
+    }
+    state_base = std::filesystem::path(home) / ".local" / "state" / "grm";
+  }
+
+  const std::filesystem::path profile_state_dir =
+      state_base / "profiles" / std::string(profile);
+  if (auto dir_res = ensure_secure_dir(profile_state_dir); !dir_res) {
+    return std::unexpected(dir_res.error());
+  }
+  return profile_state_dir / "grm.sock";
+}
+
+std::string_view DaemonProtocol::encode_ping() { return R"({"type":"ping"})"; }
+
+std::string DaemonProtocol::encode_pong(int64_t pid, std::string_view profile,
+                                        uint64_t active_watches) {
+  return std::format(
+      R"({{"type":"pong","pid":{},"profile":"{}","active_watches":{}}})", pid,
+      escape_json_string(profile), active_watches);
+}
+
+std::string_view DaemonProtocol::encode_status_request() {
+  return R"({"type":"status"})";
+}
+
+std::string DaemonProtocol::encode_status_response(const DaemonStatus &status) {
+  return std::format(
+      R"({{"type":"status","pid":{},"uid":{},"profile":"{}","socket_path":"{}","active_watches":{},"uptime_seconds":{}}})",
+      status.pid, status.uid, escape_json_string(status.profile),
+      escape_json_string(status.socket_path), status.active_watches,
+      status.uptime_seconds);
+}
+
+std::string_view DaemonProtocol::encode_shutdown_request() {
+  return R"({"type":"shutdown"})";
+}
+
+std::string DaemonProtocol::encode_shutdown_response(bool ok) {
+  return std::format(R"({{"type":"shutdown","ok":{}}})", ok ? "true" : "false");
+}
+
+std::string DaemonProtocol::encode_request(const DaemonRequest &req) {
+  std::ostringstream oss;
+  oss << R"({"type":"request","argv":[)";
+  for (size_t i = 0; i < req.argv.size(); ++i) {
+    if (i > 0) {
+      oss << ',';
+    }
+    oss << '"' << escape_json_string(req.argv[i]) << '"';
+  }
+  oss << R"(],"format":")" << format_to_wire(req.format) << '"';
+  oss << R"(,"color":")" << color_to_wire(req.color_mode) << '"';
+  oss << R"(,"name_format":")" << name_format_to_wire(req.name_format) << '"';
+  oss << R"(,"verbosity":)" << static_cast<int>(req.verbosity);
+  oss << R"(,"fields":[)";
+  for (size_t i = 0; i < req.fields.size(); ++i) {
+    if (i > 0) {
+      oss << ',';
+    }
+    oss << '"' << escape_json_string(req.fields[i]) << '"';
+  }
+  oss << ']';
+  oss << R"(,"pretty":)" << (req.pretty ? "true" : "false");
+  oss << R"(,"dry_run":)" << (req.dry_run ? "true" : "false");
+  oss << R"(,"is_tty":)" << (req.is_tty ? "true" : "false");
+  oss << '}';
+  return oss.str();
+}
+
+std::string DaemonProtocol::encode_stdout(std::string_view data) {
+  return std::format(R"({{"type":"stdout","data":"{}"}})",
+                     escape_json_string(data));
+}
+
+std::string DaemonProtocol::encode_stderr(std::string_view data) {
+  return std::format(R"({{"type":"stderr","data":"{}"}})",
+                     escape_json_string(data));
+}
+
+std::string DaemonProtocol::encode_exit(int code) {
+  return std::format(R"({{"type":"exit","code":{}}})", code);
+}
+
+std::expected<DaemonFrame, std::string>
+DaemonProtocol::decode_line(std::string_view line) {
+  const std::string_view trimmed = trim(line);
+  if (trimmed.empty()) {
+    return std::unexpected("Empty NDJSON frame");
+  }
+  auto parsed = JsonValue::parse(trimmed);
+  if (!parsed) {
+    return std::unexpected("Invalid daemon JSON frame: " + parsed.error());
+  }
+  if (!parsed->is_object()) {
+    return std::unexpected("Daemon frame must be a JSON object");
+  }
+
+  const auto type_str = parsed->get_string("type");
+  if (!type_str || type_str->empty()) {
+    return std::unexpected("Daemon frame missing 'type' field");
+  }
+
+  DaemonFrame frame;
+  if (*type_str == "ping") {
+    frame.type = DaemonFrameType::Ping;
+    return frame;
+  }
+  if (*type_str == "pong") {
+    frame.type = DaemonFrameType::Pong;
+    frame.pid = parsed->get_int("pid").value_or(0);
+    frame.profile = parsed->get_string("profile").value_or("");
+    frame.active_watches = static_cast<uint64_t>(
+        std::max<int64_t>(0, parsed->get_int("active_watches").value_or(0)));
+    return frame;
+  }
+  if (*type_str == "status") {
+    frame.type = DaemonFrameType::Status;
+    frame.pid = parsed->get_int("pid").value_or(0);
+    frame.uid = static_cast<uint32_t>(
+        std::max<int64_t>(0, parsed->get_int("uid").value_or(0)));
+    frame.profile = parsed->get_string("profile").value_or("");
+    frame.socket_path = parsed->get_string("socket_path").value_or("");
+    frame.active_watches = static_cast<uint64_t>(
+        std::max<int64_t>(0, parsed->get_int("active_watches").value_or(0)));
+    frame.uptime_seconds = parsed->get_int("uptime_seconds").value_or(0);
+    return frame;
+  }
+  if (*type_str == "shutdown") {
+    frame.type = DaemonFrameType::Shutdown;
+    frame.ok = parsed->get_bool("ok").value_or(true);
+    return frame;
+  }
+  if (*type_str == "request") {
+    frame.type = DaemonFrameType::Request;
+    for (const auto &arg_val : parsed->get_array("argv")) {
+      if (auto s = arg_val.as_string()) {
+        frame.request.argv.push_back(*s);
+      }
+    }
+    if (auto fmt_str = parsed->get_string("format")) {
+      frame.request.format = format_from_wire(*fmt_str);
+    }
+    if (auto color_str = parsed->get_string("color")) {
+      frame.request.color_mode = color_from_wire(*color_str);
+    }
+    if (auto nf_str = parsed->get_string("name_format")) {
+      frame.request.name_format = name_format_from_wire(*nf_str);
+    }
+    if (auto verb = parsed->get_int("verbosity")) {
+      const auto clamped = std::clamp<int64_t>(*verb, 0, 3);
+      frame.request.verbosity = static_cast<log::VerbosityLevel>(clamped);
+    }
+    for (const auto &fld : parsed->get_array("fields")) {
+      if (auto s = fld.as_string()) {
+        frame.request.fields.push_back(*s);
+      }
+    }
+    frame.request.pretty = parsed->get_bool("pretty").value_or(false);
+    frame.request.dry_run = parsed->get_bool("dry_run").value_or(false);
+    frame.request.is_tty = parsed->get_bool("is_tty").value_or(false);
+    return frame;
+  }
+  if (*type_str == "stdout") {
+    frame.type = DaemonFrameType::Stdout;
+    frame.data = parsed->get_string("data").value_or("");
+    return frame;
+  }
+  if (*type_str == "stderr") {
+    frame.type = DaemonFrameType::Stderr;
+    frame.data = parsed->get_string("data").value_or("");
+    return frame;
+  }
+  if (*type_str == "exit") {
+    frame.type = DaemonFrameType::Exit;
+    frame.exit_code = static_cast<int>(parsed->get_int("code").value_or(1));
+    return frame;
+  }
+
+  return std::unexpected("Unknown daemon frame type: " + *type_str);
+}
+
+DaemonServer::DaemonServer(std::filesystem::path socket_path,
+                           std::string profile, DaemonServerCallbacks callbacks)
+    : socket_path_(std::move(socket_path)), profile_(std::move(profile)),
+      callbacks_(std::move(callbacks)) {}
+
+DaemonServer::~DaemonServer() { stop(); }
+
+std::expected<void, std::string> DaemonServer::prepare_socket() {
+  if (!socket_path_.parent_path().empty()) {
+    const char *xdg_rt = std::getenv("XDG_RUNTIME_DIR");
+    const bool is_xdg_rt =
+        (xdg_rt != nullptr && xdg_rt[0] != '\0' &&
+         socket_path_.parent_path() == std::filesystem::path(xdg_rt));
+    if (!is_xdg_rt) {
+      if (auto dir_res = ensure_secure_dir(socket_path_.parent_path());
+          !dir_res) {
+        return std::unexpected(dir_res.error());
+      }
+    }
+  }
+
+  auto addr_res = make_unix_addr(socket_path_);
+  if (!addr_res) {
+    return std::unexpected(addr_res.error());
+  }
+
+  std::error_code ec;
+  const auto status = std::filesystem::symlink_status(socket_path_, ec);
+  if (!ec && std::filesystem::exists(status)) {
+    if (!std::filesystem::is_socket(status)) {
+      return std::unexpected("Socket path exists and is not a socket: " +
+                             socket_path_.string());
+    }
+
+    ScopedFd probe_fd(
+        ::socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0));
+    if (probe_fd.fd < 0) {
+      return std::unexpected(std::format(
+          "Failed to create stale-socket probe: {}", std::strerror(errno)));
+    }
+    const int rc =
+        ::connect(probe_fd.fd, as_sockaddr(*addr_res), sizeof(*addr_res));
+    if (rc == 0 || errno == EINPROGRESS) {
+      return std::unexpected("Daemon is already running on socket: " +
+                             socket_path_.string());
+    }
+    if (errno == ECONNREFUSED || errno == ENOENT) {
+      if (::unlink(socket_path_.c_str()) != 0 && errno != ENOENT) {
+        return std::unexpected(
+            std::format("Failed to unlink stale socket '{}': {}",
+                        socket_path_.string(), std::strerror(errno)));
+      }
+    } else {
+      return std::unexpected(
+          std::format("Failed to probe existing socket '{}': {}",
+                      socket_path_.string(), std::strerror(errno)));
+    }
+  }
+
+  ScopedFd lfd(::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0));
+  if (lfd.fd < 0) {
+    return std::unexpected(std::format("Failed to create AF_UNIX listener: {}",
+                                       std::strerror(errno)));
+  }
+
+  if (::bind(lfd.fd, as_sockaddr(*addr_res), sizeof(*addr_res)) != 0) {
+    return std::unexpected(std::format("Failed to bind AF_UNIX socket '{}': {}",
+                                       socket_path_.string(),
+                                       std::strerror(errno)));
+  }
+
+  if (::chmod(socket_path_.c_str(), S_IRUSR | S_IWUSR) != 0) {
+    (void)::unlink(socket_path_.c_str());
+    return std::unexpected(
+        std::format("Failed to chmod 0600 on socket '{}': {}",
+                    socket_path_.string(), std::strerror(errno)));
+  }
+
+  if (::listen(lfd.fd, 64) != 0) {
+    (void)::unlink(socket_path_.c_str());
+    return std::unexpected(std::format("Failed to listen on socket '{}': {}",
+                                       socket_path_.string(),
+                                       std::strerror(errno)));
+  }
+
+  std::array<int, 2> wake_fds{-1, -1};
+  if (::pipe2(wake_fds.data(), O_NONBLOCK | O_CLOEXEC) != 0) {
+    (void)::unlink(socket_path_.c_str());
+    return std::unexpected(
+        std::format("Failed to create wakeup pipe: {}", std::strerror(errno)));
+  }
+
+  listen_fd_ = lfd.release();
+  wakeup_read_fd_ = wake_fds[0];
+  wakeup_write_fd_ = wake_fds[1];
+  return {};
+}
+
+std::expected<void, std::string> DaemonServer::start() {
+  if (running_.load()) {
+    return {};
+  }
+  stop_requested_.store(false);
+  if (auto prep = prepare_socket(); !prep) {
+    return std::unexpected(prep.error());
+  }
+  started_at_ = std::chrono::steady_clock::now();
+  running_.store(true);
+  accept_thread_ = std::thread(&DaemonServer::accept_loop, this);
+  return {};
+}
+
+void DaemonServer::signal_wakeup() const {
+  if (wakeup_write_fd_ >= 0) {
+    const char byte = 1;
+    (void)::write(wakeup_write_fd_, &byte, 1);
+  }
+}
+
+void DaemonServer::stop() {
+  stop_requested_.store(true);
+  signal_wakeup();
+
+  if (accept_thread_.joinable()) {
+    accept_thread_.join();
+  }
+
+  std::vector<std::thread> to_join;
+  {
+    std::scoped_lock lock(workers_mutex_);
+    to_join.swap(workers_);
+  }
+  for (auto &w : to_join) {
+    if (w.joinable()) {
+      w.join();
+    }
+  }
+
+  if (listen_fd_ >= 0) {
+    ::close(listen_fd_);
+    listen_fd_ = -1;
+    (void)::unlink(socket_path_.c_str());
+  }
+  if (wakeup_read_fd_ >= 0) {
+    ::close(wakeup_read_fd_);
+    wakeup_read_fd_ = -1;
+  }
+  if (wakeup_write_fd_ >= 0) {
+    ::close(wakeup_write_fd_);
+    wakeup_write_fd_ = -1;
+  }
+  running_.store(false);
+}
+
+void DaemonServer::wait() {
+  if (accept_thread_.joinable()) {
+    accept_thread_.join();
+  }
+  stop();
+}
+
+void DaemonServer::join_finished_workers() {
+  // Keep worker list compact without detached threads; stop() joins active
+  // ones.
+  std::scoped_lock lock(workers_mutex_);
+  if (workers_.size() > 64) {
+    std::vector<std::thread> active;
+    active.swap(workers_);
+    for (auto &t : active) {
+      if (t.joinable()) {
+        t.join();
+      }
+    }
+  }
+}
+
+void DaemonServer::accept_loop() {
+  while (!stop_requested_.load()) {
+    std::array<pollfd, 2> pfds{};
+    pfds[0].fd = listen_fd_;
+    pfds[0].events = POLLIN;
+    pfds[1].fd = wakeup_read_fd_;
+    pfds[1].events = POLLIN;
+
+    const int rc = ::poll(pfds.data(), 2, 250);
+    if (rc < 0) {
+      if (errno == EINTR) {
+        continue;
+      }
+      break;
+    }
+    if (rc == 0) {
+      continue;
+    }
+    if (has_poll_flag(pfds[1].revents, static_cast<unsigned int>(POLLIN))) {
+      std::array<char, 64> drain{};
+      (void)::read(wakeup_read_fd_, drain.data(), drain.size());
+      if (stop_requested_.load()) {
+        break;
+      }
+    }
+    if (has_poll_flag(pfds[0].revents, static_cast<unsigned int>(POLLIN))) {
+      const int client_fd =
+          ::accept4(listen_fd_, nullptr, nullptr, SOCK_CLOEXEC);
+      if (client_fd < 0) {
+        if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) {
+          continue;
+        }
+        break;
+      }
+
+      ucred cred{};
+      socklen_t cred_len = sizeof(cred);
+      if (::getsockopt(client_fd, SOL_SOCKET, SO_PEERCRED, &cred, &cred_len) !=
+              0 ||
+          cred_len != sizeof(cred) || cred.uid != ::geteuid()) {
+        ::close(client_fd);
+        continue;
+      }
+
+      std::scoped_lock lock(workers_mutex_);
+      workers_.emplace_back(&DaemonServer::handle_client, this, client_fd);
+    }
+  }
+  running_.store(false);
+}
+
+void DaemonServer::handle_request_frame(int client_fd, const DaemonRequest &req,
+                                        std::mutex &write_mutex) {
+  std::scoped_lock exec_lock(exec_mutex_);
+
+  auto send_chunk = [&](std::string_view frame_line) -> bool {
+    std::scoped_lock wlock(write_mutex);
+    return send_ndjson_line(client_fd, frame_line).has_value();
+  };
+
+  FrameStreamBuf out_buf([&](std::string_view chunk) {
+    return send_chunk(DaemonProtocol::encode_stdout(chunk));
+  });
+  FrameStreamBuf err_buf([&](std::string_view chunk) {
+    return send_chunk(DaemonProtocol::encode_stderr(chunk));
+  });
+
+  std::ostream rpc_out(&out_buf);
+  std::ostream rpc_err(&err_buf);
+
+  int exit_code = 1;
+  {
+    ScopedStdStreamRedirect redirect(&out_buf, &err_buf,
+                                     callbacks_.redirect_std_streams);
+    if (callbacks_.handle_rpc) {
+      exit_code = callbacks_.handle_rpc(req, rpc_out, rpc_err);
+    }
+    rpc_out.flush();
+    rpc_err.flush();
+  }
+
+  (void)send_chunk(DaemonProtocol::encode_exit(exit_code));
+}
+
+void DaemonServer::handle_watch_frame(int client_fd, const DaemonRequest &req,
+                                      std::mutex &write_mutex) {
+  WatchCounterGuard guard(active_watches_);
+  std::atomic<bool> write_failed{false};
+
+  auto emit_out = [&](std::string_view data) -> bool {
+    if (stop_requested_.load() || write_failed.load()) {
+      return false;
+    }
+    std::scoped_lock wlock(write_mutex);
+    if (!send_ndjson_line(client_fd, DaemonProtocol::encode_stdout(data))) {
+      write_failed.store(true);
+      return false;
+    }
+    return true;
+  };
+
+  auto emit_err = [&](std::string_view data) -> bool {
+    if (stop_requested_.load() || write_failed.load()) {
+      return false;
+    }
+    std::scoped_lock wlock(write_mutex);
+    if (!send_ndjson_line(client_fd, DaemonProtocol::encode_stderr(data))) {
+      write_failed.store(true);
+      return false;
+    }
+    return true;
+  };
+
+  auto is_cancelled = [&] -> bool {
+    return stop_requested_.load() || write_failed.load() ||
+           is_client_disconnected(client_fd);
+  };
+
+  int exit_code = 0;
+  if (callbacks_.handle_watch) {
+    exit_code = callbacks_.handle_watch(req, emit_out, emit_err, is_cancelled);
+  }
+
+  if (!write_failed.load() && !is_client_disconnected(client_fd)) {
+    std::scoped_lock wlock(write_mutex);
+    send_ndjson_best_effort(client_fd, DaemonProtocol::encode_exit(exit_code));
+  }
+}
+
+void DaemonServer::handle_client(int client_fd) {
+  ScopedFd client(client_fd);
+  std::string buffer;
+  std::mutex write_mutex;
+
+  for (;;) {
+    if (stop_requested_.load()) {
+      break;
+    }
+    auto line_res = read_ndjson_line(client.fd, buffer, 5000);
+    if (!line_res) {
+      break;
+    }
+    auto frame_res = DaemonProtocol::decode_line(*line_res);
+    if (!frame_res) {
+      std::scoped_lock wlock(write_mutex);
+      send_ndjson_best_effort(
+          client.fd, DaemonProtocol::encode_stderr(frame_res.error() + "\n"));
+      send_ndjson_best_effort(client.fd, DaemonProtocol::encode_exit(2));
+      break;
+    }
+
+    switch (frame_res->type) {
+    case DaemonFrameType::Ping: {
+      std::scoped_lock wlock(write_mutex);
+      const std::string pong = DaemonProtocol::encode_pong(
+          static_cast<int64_t>(::getpid()), profile_, active_watches_.load());
+      if (!send_ndjson_line(client.fd, pong)) {
+        return;
+      }
+      break;
+    }
+    case DaemonFrameType::Status: {
+      const auto elapsed = std::chrono::duration_cast<std::chrono::seconds>(
+                               std::chrono::steady_clock::now() - started_at_)
+                               .count();
+      DaemonStatus st{
+          .pid = static_cast<int64_t>(::getpid()),
+          .uid = static_cast<uint32_t>(::geteuid()),
+          .profile = profile_,
+          .socket_path = socket_path_.string(),
+          .active_watches = active_watches_.load(),
+          .uptime_seconds = elapsed,
+          .ping_latency_ms = 0.0,
+      };
+      std::scoped_lock wlock(write_mutex);
+      if (!send_ndjson_line(client.fd,
+                            DaemonProtocol::encode_status_response(st))) {
+        return;
+      }
+      break;
+    }
+    case DaemonFrameType::Shutdown: {
+      {
+        std::scoped_lock wlock(write_mutex);
+        send_ndjson_best_effort(client.fd,
+                                DaemonProtocol::encode_shutdown_response(true));
+      }
+      stop_requested_.store(true);
+      signal_wakeup();
+      return;
+    }
+    case DaemonFrameType::Request: {
+      if (is_watch_argv(frame_res->request.argv)) {
+        handle_watch_frame(client.fd, frame_res->request, write_mutex);
+      } else {
+        handle_request_frame(client.fd, frame_res->request, write_mutex);
+      }
+      return;
+    }
+    case DaemonFrameType::Pong:
+    case DaemonFrameType::Stdout:
+    case DaemonFrameType::Stderr:
+    case DaemonFrameType::Exit:
+      return;
+    }
+  }
+}
+
+DaemonClient::DaemonClient(std::filesystem::path socket_path)
+    : socket_path_(std::move(socket_path)) {}
+
+std::expected<DaemonFrame, std::string>
+DaemonClient::ping(int timeout_ms) const {
+  auto fd_res = connect_unix_socket(socket_path_, timeout_ms);
+  if (!fd_res) {
+    return std::unexpected(fd_res.error());
+  }
+  if (auto wr = send_ndjson_line(fd_res->fd, DaemonProtocol::encode_ping());
+      !wr) {
+    return std::unexpected(wr.error());
+  }
+  std::string buf;
+  auto line_res = read_ndjson_line(fd_res->fd, buf, timeout_ms);
+  if (!line_res) {
+    return std::unexpected(line_res.error());
+  }
+  auto frame = DaemonProtocol::decode_line(*line_res);
+  if (!frame) {
+    return std::unexpected(frame.error());
+  }
+  if (frame->type != DaemonFrameType::Pong) {
+    return std::unexpected("Unexpected daemon response to ping");
+  }
+  return *frame;
+}
+
+std::expected<DaemonStatus, std::string>
+DaemonClient::status(int timeout_ms) const {
+  auto fd_res = connect_unix_socket(socket_path_, timeout_ms);
+  if (!fd_res) {
+    return std::unexpected(fd_res.error());
+  }
+
+  std::string buf;
+  const auto t0 = std::chrono::steady_clock::now();
+  if (auto wr = send_ndjson_line(fd_res->fd, DaemonProtocol::encode_ping());
+      !wr) {
+    return std::unexpected(wr.error());
+  }
+  auto pong_line = read_ndjson_line(fd_res->fd, buf, timeout_ms);
+  if (!pong_line) {
+    return std::unexpected(pong_line.error());
+  }
+  const auto t1 = std::chrono::steady_clock::now();
+  const double rtt_ms =
+      std::chrono::duration<double, std::milli>(t1 - t0).count();
+
+  if (auto wr =
+          send_ndjson_line(fd_res->fd, DaemonProtocol::encode_status_request());
+      !wr) {
+    return std::unexpected(wr.error());
+  }
+  auto st_line = read_ndjson_line(fd_res->fd, buf, timeout_ms);
+  if (!st_line) {
+    return std::unexpected(st_line.error());
+  }
+  auto frame = DaemonProtocol::decode_line(*st_line);
+  if (!frame || frame->type != DaemonFrameType::Status) {
+    return std::unexpected(frame ? "Unexpected daemon response to status"
+                                 : frame.error());
+  }
+  return DaemonStatus{
+      .pid = frame->pid,
+      .uid = frame->uid,
+      .profile = frame->profile,
+      .socket_path = frame->socket_path.empty() ? socket_path_.string()
+                                                : frame->socket_path,
+      .active_watches = frame->active_watches,
+      .uptime_seconds = frame->uptime_seconds,
+      .ping_latency_ms = rtt_ms,
+  };
+}
+
+std::expected<void, std::string> DaemonClient::shutdown(int timeout_ms) const {
+  auto fd_res = connect_unix_socket(socket_path_, timeout_ms);
+  if (!fd_res) {
+    return std::unexpected(fd_res.error());
+  }
+  if (auto wr = send_ndjson_line(fd_res->fd,
+                                 DaemonProtocol::encode_shutdown_request());
+      !wr) {
+    return std::unexpected(wr.error());
+  }
+  std::string buf;
+  auto line_res = read_ndjson_line(fd_res->fd, buf, timeout_ms);
+  if (!line_res && line_res.error() != "EOF") {
+    return std::unexpected(line_res.error());
+  }
+  return {};
+}
+
+std::expected<int, std::string> DaemonClient::execute(const DaemonRequest &req,
+                                                      std::ostream &out,
+                                                      std::ostream &err) const {
+  auto fd_res = connect_unix_socket(socket_path_, 2000);
+  if (!fd_res) {
+    return std::unexpected(fd_res.error());
+  }
+
+  // Restore blocking socket timeout for long-running streaming commands
+  timeval tv{};
+  ::setsockopt(fd_res->fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+
+  if (auto wr =
+          send_ndjson_line(fd_res->fd, DaemonProtocol::encode_request(req));
+      !wr) {
+    return std::unexpected(wr.error());
+  }
+
+  std::string buf;
+  for (;;) {
+    auto line_res = read_ndjson_line(fd_res->fd, buf, -1);
+    if (!line_res) {
+      return std::unexpected("Daemon connection closed unexpectedly: " +
+                             line_res.error());
+    }
+    auto frame_res = DaemonProtocol::decode_line(*line_res);
+    if (!frame_res) {
+      return std::unexpected(frame_res.error());
+    }
+    switch (frame_res->type) {
+    case DaemonFrameType::Stdout:
+      out << frame_res->data << std::flush;
+      break;
+    case DaemonFrameType::Stderr:
+      err << frame_res->data << std::flush;
+      break;
+    case DaemonFrameType::Exit:
+      return frame_res->exit_code;
+    case DaemonFrameType::Ping:
+    case DaemonFrameType::Pong:
+    case DaemonFrameType::Status:
+    case DaemonFrameType::Shutdown:
+    case DaemonFrameType::Request:
+      return std::unexpected("Unexpected protocol frame during execute");
+    }
+  }
+}
+
+std::expected<void, std::string>
+ensure_daemon_running(std::string_view profile,
+                      const std::filesystem::path &grm_exe, int timeout_ms) {
+  auto sock_res = resolve_daemon_socket_path(profile);
+  if (!sock_res) {
+    return std::unexpected(sock_res.error());
+  }
+
+  DaemonClient client(*sock_res);
+  if (client.ping(250)) {
+    return {};
+  }
+
+  if (grm_exe.empty()) {
+    return std::unexpected(
+        "Executable path is empty; cannot auto-start daemon");
+  }
+
+  if (auto spawn_res = spawn_detached_daemon(profile, grm_exe); !spawn_res) {
+    return std::unexpected(spawn_res.error());
+  }
+
+  const auto deadline =
+      std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+  while (std::chrono::steady_clock::now() < deadline) {
+    if (client.ping(150)) {
+      return {};
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(40));
+  }
+
+  return std::unexpected(
+      std::format("Timed out waiting for daemon socket '{}' after {}ms",
+                  sock_res->string(), timeout_ms));
+}
+
+} // namespace grm
