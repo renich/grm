@@ -18,13 +18,14 @@ The system must provide complete administrative and account-hygiene CLI suites a
 
 1. **Chat Member & Moderation Suite (``grm member``)**:
 
-   - ``grm member ls [-f|--filter recent|admins|banned|restricted|bots|search] [-q|--query <text>] [-o|--offset <N>]``
-     ``[-n|--limit <N>] <chat_id>``: List or search chat members using TDLib
+   - ``grm member ls [-f|--filter recent|admins|banned|restricted|bots|contacts|mention|search] [-q|--query <text>]``
+     ``[-t|--topic <id>] [-o|--offset <N>] [-n|--limit <N>] <chat_id>``: List or search chat members using TDLib
      ``getSupergroupMembers``/``searchChatMembers``/``getBasicGroupFullInfo``.
    - ``grm member info <chat_id> <user_id>``: Inspect a member's status, tag, join date, and granular rights via
      ``getChatMember``.
    - ``grm member add [-f|--forward-limit <N>] <chat_id> <user_ids...>``: Add one or more users via ``addChatMember`` or
-     ``addChatMembers``.
+     ``addChatMembers``, inspecting ``failedToAddMembers`` to report partial (``ExitCode::PartialBatch``) or total
+     (``ExitCode::TdError``) rejections.
    - ``grm member ban [--until <ts|duration>] [--revoke] <chat_id> <user_id>``: Ban a member permanently or until a timestamp,
      optionally revoking recent messages via ``banChatMember``.
    - ``grm member unban <chat_id> <user_id>``: Lift a ban via ``setChatMemberStatus`` (``chatMemberStatusLeft``).
@@ -39,8 +40,9 @@ The system must provide complete administrative and account-hygiene CLI suites a
      ``chatPermissions`` (``--send-messages``, ``--send-audios``, ``--send-documents``, ``--send-photos``, ``--send-videos``,
      ``--send-video-notes``, ``--send-voice-notes``, ``--send-polls``, ``--send-other``, ``--add-previews``, ``--react``,
      ``--edit-tag``, ``--change-info``, ``--invite-users``, ``--pin-messages``, ``--create-topics``) via
-     ``setChatMemberStatus``.
-   - ``grm member tag <chat_id> <user_id> [<tag>]``: Assign or clear a member custom tag via TDLib ``1.8.70``
+     ``setChatMemberStatus``. Positive flags define an explicit allowlist; negative-only ``--no-*`` flags merge onto existing
+     member/chat permissions in live execution.
+   - ``grm member tag [--clear] <chat_id> <user_id> [<tag>]``: Assign or clear a member custom tag via TDLib ``1.8.70``
      ``setChatMemberTag``.
    - ``grm member transfer-owner [--password-file <path>|--password-stdin] <chat_id> <user_id>``: Transfer group/channel
      ownership via ``transferChatOwnership`` without exposing the 2FA password in CLI ``argv``.
@@ -68,19 +70,23 @@ The system must provide complete administrative and account-hygiene CLI suites a
 3. **User, Contact, Blocklist & Saved-Messages Tag Suite (``grm user``)**:
 
    - ``grm user contacts``: List address-book contacts via ``getContacts``.
-   - ``grm user add-contact --phone <number> --first-name <name> [--last-name <name>] [--note <text>] [--share-phone] [<user_id>]``:
-     Add or update a contact via ``addContact`` (populating ``importedContact.note``).
+   - ``grm user add-contact [--phone <number>] --first-name <name> [--last-name <name>] [--note <text>] [--share-phone]``
+     ``[<user_id>]``: Add or update a contact via ``addContact`` (when ``<user_id>`` is provided, ``--phone`` is optional and
+     ``importedContact.note`` is populated) or ``importContacts``.
    - ``grm user rm-contact <user_ids...>``: Remove contacts via ``removeContacts``.
-   - ``grm user import-contacts [-f|--file <json|csv>]``: Batch-import contacts from file or ``stdin`` via ``importContacts``.
+   - ``grm user import-contacts [-f|--file <json|csv>] [--format json|csv]``: Batch-import contacts from file or ``stdin`` via
+     ``importContacts``.
    - ``grm user info <user_id|@username>``: Inspect user profile and full info (``getUser`` + ``getUserFullInfo``).
    - ``grm user photos [-o|--offset <N>] [-n|--limit <N>] <user_id>``: List user profile photos via ``getUserProfilePhotos``.
-   - ``grm user block <sender_id>`` and ``grm user unblock <sender_id>``: Manage blocklist entries via
+   - ``grm user block [--stories] <sender_id>`` and ``grm user unblock <sender_id>``: Manage blocklist entries via
      ``setMessageSenderBlockList``.
-   - ``grm user blocked [-o|--offset <N>] [-n|--limit <N>]``: List blocked users/chats via ``getBlockedMessageSenders``.
+   - ``grm user blocked [--stories] [-o|--offset <N>] [-n|--limit <N>]``: List blocked users/chats via
+     ``getBlockedMessageSenders``.
    - ``grm user saved-tags [-t|--topic <saved_topic_id>]``: List Saved Messages reaction tags via ``getSavedMessagesTags``.
-   - ``grm user saved-tag-label <emoji> <label>``: Set or clear a Saved Messages tag label via ``setSavedMessagesTagLabel``.
-   - ``grm user saved-search [-t|--topic <saved_topic_id>] [--tag <emoji>] [-q|--query <text>] [-n|--limit <N>]``: Search
-     Saved Messages via ``searchSavedMessages``.
+   - ``grm user saved-tag-label [--custom-emoji-id <id>] [--clear] [<emoji>] [<label>]``: Set or clear a Saved Messages tag
+     label via ``setSavedMessagesTagLabel``.
+   - ``grm user saved-search [-t|--topic <saved_topic_id>] [--tag <emoji>] [--custom-emoji-id <id>] [-q|--query <text>]``
+     ``[--from-message <id>] [-o|--offset <N>] [-n|--limit <N>]``: Search Saved Messages via ``searchSavedMessages``.
 
 4. **Active Session Control Suite (``grm session``)**:
 

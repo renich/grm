@@ -392,7 +392,7 @@ grm member unban -1002312480906 123456789
 grm member kick -1002312480906 123456789
 grm member tag -1002312480906 123456789 "On-Call SRE"
 grm member transfer-owner --password-file ~/.secret/tg2fa -1002312480906 123456789
-grm member audit-log -f promotions,bans -n 25 -1002312480906
+grm member audit-log -f promotions,restrictions -n 25 -1002312480906
 
 # Invite links and pending join requests
 grm invite ls -1002312480906

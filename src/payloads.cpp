@@ -1,3 +1,5 @@
+/// @file payloads.cpp
+/// @brief Centralized TDLib 1.8.70 JSON request payload builders.
 #include "grm/payloads.hpp"
 #include "grm/json_utils.hpp"
 #include <algorithm>
@@ -37,8 +39,9 @@ format_sorted_unique_int64_array(std::vector<int64_t> values) {
 [[nodiscard]] std::string build_reaction_type_json(std::string_view emoji,
                                                    int64_t custom_emoji_id) {
   if (custom_emoji_id > 0) {
+    // Quote int64 ID consistently to avoid 2^53 precision loss in JSON tools.
     return std::format(
-        R"({{"@type": "reactionTypeCustomEmoji", "custom_emoji_id": {}}})",
+        R"({{"@type": "reactionTypeCustomEmoji", "custom_emoji_id": "{}"}})",
         custom_emoji_id);
   }
   return std::format(R"({{"@type": "reactionTypeEmoji", "emoji": "{}"}})",
@@ -834,6 +837,21 @@ block_list_json(bool stories_only) noexcept {
 
 } // namespace
 
+std::string build_get_chat_payload(int64_t chat_id) {
+  return std::format(R"({{"@type": "getChat", "chat_id": {}}})", chat_id);
+}
+
+std::string_view build_get_me_payload() { return R"({"@type": "getMe"})"; }
+
+std::string build_search_public_chat_payload(std::string_view username) {
+  return std::format(R"({{"@type": "searchPublicChat", "username": "{}"}})",
+                     escape_json_string(username));
+}
+
+std::string build_sender_id_wrapper_json(std::string_view sender_obj_json) {
+  return std::format(R"({{"sender_id": {}}})", sender_obj_json);
+}
+
 std::string build_message_sender_json(int64_t sender_id) {
   if (sender_id < 0) {
     return std::format(R"({{"@type": "messageSenderChat", "chat_id": {}}})",
@@ -865,11 +883,13 @@ std::string build_get_chat_member_payload(int64_t chat_id, int64_t member_id) {
       chat_id, build_message_sender_json(member_id));
 }
 
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
 std::string build_add_chat_member_payload(int64_t chat_id, int64_t user_id,
                                           int32_t forward_limit) {
+  const int32_t clamped_limit = std::clamp(forward_limit, 0, 100);
   return std::format(
       R"({{"@type": "addChatMember", "chat_id": {}, "user_id": {}, "forward_limit": {}}})",
-      chat_id, user_id, forward_limit);
+      chat_id, user_id, clamped_limit);
 }
 
 std::string
@@ -959,6 +979,13 @@ build_get_chat_invite_links_payload(const ChatInviteLinksOptions &opts) {
       opts.chat_id, opts.creator_user_id, bool_json(opts.is_revoked),
       opts.offset_date, escape_json_string(opts.offset_invite_link),
       opts.limit);
+}
+
+std::string build_get_chat_invite_link_payload(int64_t chat_id,
+                                               std::string_view invite_link) {
+  return std::format(
+      R"({{"@type": "getChatInviteLink", "chat_id": {}, "invite_link": "{}"}})",
+      chat_id, escape_json_string(invite_link));
 }
 
 std::string

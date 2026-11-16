@@ -848,7 +848,8 @@ grm member promote [*RIGHTS...*] *CHAT_ID* *USER_ID*
    ``--manage-tags``, ``--anonymous``).
 
 grm member restrict [*PERMISSIONS...*] [--until *TS|DURATION*] *CHAT_ID* *USER_ID*
-   Restrict member permissions (e.g. ``--no-send-messages``, ``--no-send-photos``, ``--until 24h``).
+   Restrict member permissions (e.g. ``--no-send-messages``, ``--no-send-photos``, ``--until 24h``). Positive flags set an
+   explicit allowlist; negative-only ``--no-*`` flags merge onto existing member/chat permissions during live execution.
 
 grm member tag [--clear] *CHAT_ID* *USER_ID* [*TAG*]
    Assign or clear a member custom tag.
@@ -895,8 +896,8 @@ user
 grm user contacts
    List address-book contacts.
 
-grm user add-contact --phone *PHONE* --first-name *NAME* [--last-name *NAME*] [--note *TEXT*] [--share-phone] [*USER_ID*]
-   Add or update a Telegram contact.
+grm user add-contact [--phone *PHONE*] --first-name *NAME* [--last-name *NAME*] [--note *TEXT*] [--share-phone] [*USER_ID*]
+   Add or update a Telegram contact (``--phone`` is optional when *USER_ID* is given).
 
 grm user rm-contact *USER_IDS...*
    Remove contacts by user ID.
@@ -922,7 +923,7 @@ grm user blocked [--stories] [-o *OFFSET*] [-n *LIMIT*]
 grm user saved-tags [-t *SAVED_TOPIC_ID*]
    List Saved Messages reaction tags.
 
-grm user saved-tag-label [--custom-emoji-id *ID*] [--clear] *EMOJI* [*LABEL*]
+grm user saved-tag-label [--custom-emoji-id *ID*] [--clear] [*EMOJI*] [*LABEL*]
    Set or clear a Saved Messages reaction tag label.
 
 grm user saved-search [-t *SAVED_TOPIC_ID*] [--tag *EMOJI*] [--custom-emoji-id *ID*] [-q *QUERY*] [--from-message *ID*] [-o *OFFSET*] [-n *LIMIT*]
