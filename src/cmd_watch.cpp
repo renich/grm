@@ -1,3 +1,6 @@
+/// @file cmd_watch.cpp
+/// @brief Real-time TDLib update watcher, event normalization, streaming
+/// output, and non-blocking `--exec` subprocess supervision.
 #include "grm/cmd_watch.hpp"
 
 #include "grm/formatter.hpp"
@@ -21,6 +24,7 @@
 #include <sstream>
 #include <sys/types.h>
 #include <sys/wait.h>
+#include <thread>
 #include <unistd.h>
 
 namespace grm {
@@ -142,12 +146,32 @@ struct TypeFilterState {
     start = comma + 1;
   }
 
-  if (!state.has_explicit) {
-    state.mask = parsed_mask;
-    state.has_explicit = true;
-  } else {
-    state.mask |= parsed_mask;
+  state.mask = state.has_explicit
+                   ? static_cast<std::uint8_t>(state.mask | parsed_mask)
+                   : parsed_mask;
+  state.has_explicit = true;
+  return true;
+}
+
+struct WatchFlagDesc {
+  std::string_view eq_pfx;
+  std::string_view err_label;
+};
+
+[[nodiscard]] bool
+extract_watch_flag_value(const std::vector<std::string> &args, size_t &idx,
+                         const WatchFlagDesc &desc, std::string_view &out_val,
+                         std::string &err) {
+  const std::string_view arg(args[idx]);
+  if (!desc.eq_pfx.empty() && arg.starts_with(desc.eq_pfx)) {
+    out_val = arg.substr(desc.eq_pfx.size());
+    return true;
   }
+  if (idx + 1 >= args.size()) {
+    err = std::format("{} requires {}", arg, desc.err_label);
+    return false;
+  }
+  out_val = args[++idx];
   return true;
 }
 
@@ -182,24 +206,7 @@ struct TypeFilterState {
     }
     return "[" + kind + "]";
   }
-  if (!kind.empty()) {
-    return "[" + kind + "]";
-  }
-  return "";
-}
-
-[[nodiscard]] std::string sanitize_single_line(std::string_view input) {
-  std::string out;
-  out.reserve(input.size());
-  for (const char ch : input) {
-    const auto u = static_cast<unsigned char>(ch);
-    if (u < 0x20U || u == 0x7FU) {
-      out.push_back(' ');
-    } else {
-      out.push_back(ch);
-    }
-  }
-  return out;
+  return kind.empty() ? std::string{} : ("[" + kind + "]");
 }
 
 [[nodiscard]] std::string
@@ -227,13 +234,61 @@ summarize_interaction_info(const JsonValue &info_obj) {
             label = "custom:" + std::to_string(*cid_num);
           }
         }
-        const int64_t cnt = list[i].get_int("total_count").value_or(0);
-        oss << label << ':' << cnt;
+        oss << label << ':' << list[i].get_int("total_count").value_or(0);
       }
       oss << ']';
     }
   }
   return oss.str();
+}
+
+struct WatchEventTag {
+  std::string_view event_type;
+  std::string_view td_update;
+};
+
+[[nodiscard]] WatchEvent normalize_message_payload(const WatchEventTag &tag,
+                                                   int64_t fallback_chat,
+                                                   const JsonValue &msg) {
+  WatchEvent ev;
+  ev.event_type = std::string(tag.event_type);
+  ev.tdlib_update = std::string(tag.td_update);
+  ev.chat_id = msg.get_int("chat_id").value_or(fallback_chat);
+  ev.message_id = msg.get_int("id").value_or(0);
+  ev.timestamp = msg.get_int("date").value_or(0);
+  if (auto sender = msg.get_object("sender_id")) {
+    ev.sender_id = extract_sender_id(*sender);
+  }
+  if (auto content = msg.get_object("content")) {
+    ev.text = extract_content_text(*content);
+  }
+  return ev;
+}
+
+[[nodiscard]] WatchEvent normalize_story_update(const JsonValue &update) {
+  WatchEvent ev;
+  ev.event_type = "story";
+  ev.tdlib_update = "updateStory";
+  if (auto st = update.get_object("story")) {
+    ev.chat_id = st->get_int("poster_chat_id").value_or(0);
+    ev.message_id = st->get_int("id").value_or(0);
+    ev.timestamp = st->get_int("date").value_or(0);
+    if (auto poster = st->get_object("poster_id")) {
+      ev.sender_id = extract_sender_id(*poster);
+    }
+    if (ev.sender_id == 0) {
+      ev.sender_id = ev.chat_id;
+    }
+    if (auto cap = st->get_object("caption")) {
+      ev.text = cap->get_string("text").value_or("");
+    }
+    if (ev.text.empty()) {
+      if (auto content = st->get_object("content")) {
+        ev.text = "[" + content->get_type().value_or("story") + "]";
+      }
+    }
+  }
+  return ev;
 }
 
 void print_watch_usage(const WatchCallbacks &callbacks) {
@@ -311,6 +366,104 @@ void write_pipe_ignoring_sigpipe(int fd, std::string_view payload) {
   }
 }
 
+void terminate_and_reap_child(pid_t pid, int &status) {
+  (void)::kill(pid, SIGTERM);
+  const auto grace_deadline =
+      std::chrono::steady_clock::now() + std::chrono::milliseconds(200);
+  while (std::chrono::steady_clock::now() < grace_deadline) {
+    const pid_t kw = ::waitpid(pid, &status, WNOHANG);
+    if (kw == pid || (kw < 0 && errno != EINTR)) {
+      return;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+  (void)::kill(pid, SIGKILL);
+  while (::waitpid(pid, &status, 0) < 0 && errno == EINTR) {
+  }
+}
+
+[[nodiscard]] std::expected<int, std::string>
+wait_exec_child(pid_t pid, const ExecHookOptions &hook_opts) {
+  int status = 0;
+  for (;;) {
+    const pid_t w = ::waitpid(pid, &status, WNOHANG);
+    if (w == pid) {
+      break;
+    }
+    if (w < 0) {
+      if (errno == EINTR) {
+        continue;
+      }
+      return std::unexpected(std::format("waitpid failed for --exec child: {}",
+                                         std::strerror(errno)));
+    }
+
+    const bool cancelled = hook_opts.is_cancelled && hook_opts.is_cancelled();
+    const bool timed_out =
+        hook_opts.deadline.has_value() &&
+        std::chrono::steady_clock::now() >= *hook_opts.deadline;
+    if (cancelled || timed_out) {
+      terminate_and_reap_child(pid, status);
+      return std::unexpected(timed_out ? "watch --exec hook timed out"
+                                       : "watch --exec hook cancelled");
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+
+  if (WIFEXITED(status)) {
+    return WEXITSTATUS(status);
+  }
+  if (WIFSIGNALED(status)) {
+    return 128 + WTERMSIG(status);
+  }
+  return 1;
+}
+
+void emit_watch_hook_diagnostic(const WatchCallbacks &cb,
+                                std::string_view msg) {
+  if (cb.on_error) {
+    (void)cb.on_error(msg);
+  } else {
+    log::warn(msg);
+  }
+}
+
+[[nodiscard]] bool dispatch_single_watch_event(
+    const WatchEvent &ev, const std::vector<std::string> &exec_argv,
+    const WatchCallbacks &cb, const ExecHookOptions &hook_opts,
+    fmt::OutputFormat stream_fmt, bool pretty) {
+  const std::string line = format_watch_event(ev, stream_fmt, pretty);
+  if (cb.on_output) {
+    if (!cb.on_output(line)) {
+      return false;
+    }
+  } else {
+    std::cout << line << std::flush;
+    if (!std::cout) {
+      return false;
+    }
+  }
+
+  if (!exec_argv.empty()) {
+    auto exec_res = dispatch_exec_hook(exec_argv, ev, hook_opts);
+    if (!exec_res) {
+      emit_watch_hook_diagnostic(
+          cb, std::format("watch --exec failed: {}\n", exec_res.error()));
+      if (hook_opts.is_cancelled && hook_opts.is_cancelled()) {
+        return false;
+      }
+      if (hook_opts.deadline.has_value() &&
+          std::chrono::steady_clock::now() >= *hook_opts.deadline) {
+        return false;
+      }
+    } else if (*exec_res != 0) {
+      emit_watch_hook_diagnostic(
+          cb, std::format("watch --exec exited with status {}\n", *exec_res));
+    }
+  }
+  return true;
+}
+
 } // namespace
 
 bool WatchOptions::matches_type(std::string_view event_type) const noexcept {
@@ -332,83 +485,52 @@ bool parse_watch_args(const std::vector<std::string> &args, WatchOptions &opts,
       opts.help = true;
       return true;
     }
-    if (arg == "-c" || arg == "--chat") {
-      if (i + 1 >= args.size()) {
-        err = arg + " requires a chat ID";
+    std::string_view val;
+    if (arg == "-c" || arg == "--chat" || arg.starts_with("--chat=")) {
+      if (!extract_watch_flag_value(args, i, {"--chat=", "a chat ID"}, val,
+                                    err)) {
         return false;
       }
-      auto parsed = parse_int64(args[++i]);
+      auto parsed = parse_int64(val);
       if (!parsed) {
-        err = "Invalid chat ID: " + args[i];
+        err = "Invalid chat ID: " + std::string(val);
         return false;
       }
       opts.chat_id = *parsed;
-    } else if (arg.starts_with("--chat=")) {
-      auto parsed = parse_int64(arg.substr(7));
-      if (!parsed) {
-        err = "Invalid chat ID: " + arg.substr(7);
+    } else if (arg == "-t" || arg == "--type" || arg.starts_with("--type=")) {
+      if (!extract_watch_flag_value(args, i, {"--type=", "an event type"}, val,
+                                    err) ||
+          !parse_type_filter(val, type_state, err)) {
         return false;
       }
-      opts.chat_id = *parsed;
-    } else if (arg == "-t" || arg == "--type") {
-      if (i + 1 >= args.size()) {
-        err = arg + " requires an event type";
+    } else if (arg == "--exec" || arg.starts_with("--exec=")) {
+      if (!extract_watch_flag_value(args, i, {"--exec=", "a command"}, val,
+                                    err)) {
         return false;
       }
-      if (!parse_type_filter(args[++i], type_state, err)) {
-        return false;
-      }
-    } else if (arg.starts_with("--type=")) {
-      if (!parse_type_filter(arg.substr(7), type_state, err)) {
-        return false;
-      }
-    } else if (arg == "--exec") {
-      if (i + 1 >= args.size()) {
-        err = "--exec requires a command";
-        return false;
-      }
-      opts.exec_cmd = args[++i];
+      opts.exec_cmd = std::string(val);
       if (trim(opts.exec_cmd).empty()) {
         err = "--exec command cannot be empty";
         return false;
       }
-    } else if (arg.starts_with("--exec=")) {
-      opts.exec_cmd = arg.substr(7);
-      if (trim(opts.exec_cmd).empty()) {
-        err = "--exec command cannot be empty";
+    } else if (arg == "-n" || arg == "--limit" || arg.starts_with("--limit=")) {
+      if (!extract_watch_flag_value(args, i, {"--limit=", "a positive integer"},
+                                    val, err)) {
         return false;
       }
-    } else if (arg == "-n" || arg == "--limit") {
-      if (i + 1 >= args.size()) {
-        err = arg + " requires a positive integer";
-        return false;
-      }
-      auto parsed = parse_int64(args[++i]);
+      auto parsed = parse_int64(val);
       if (!parsed || *parsed <= 0) {
         err = "Limit must be a positive integer";
         return false;
       }
       opts.limit = *parsed;
-    } else if (arg.starts_with("--limit=")) {
-      auto parsed = parse_int64(arg.substr(8));
-      if (!parsed || *parsed <= 0) {
-        err = "Limit must be a positive integer";
+    } else if (arg == "--timeout" || arg.starts_with("--timeout=")) {
+      if (!extract_watch_flag_value(
+              args, i, {"--timeout=", "a positive number of seconds"}, val,
+              err)) {
         return false;
       }
-      opts.limit = *parsed;
-    } else if (arg == "--timeout") {
-      if (i + 1 >= args.size()) {
-        err = "--timeout requires a positive number of seconds";
-        return false;
-      }
-      auto parsed = parse_positive_double(args[++i]);
-      if (!parsed) {
-        err = parsed.error();
-        return false;
-      }
-      opts.timeout_seconds = *parsed;
-    } else if (arg.starts_with("--timeout=")) {
-      auto parsed = parse_positive_double(arg.substr(10));
+      auto parsed = parse_positive_double(val);
       if (!parsed) {
         err = parsed.error();
         return false;
@@ -417,11 +539,11 @@ bool parse_watch_args(const std::vector<std::string> &args, WatchOptions &opts,
     } else if (!opts.chat_id.has_value()) {
       if (auto parsed = parse_int64(arg)) {
         opts.chat_id = *parsed;
-      } else if (arg.starts_with('-')) {
-        err = "Unknown option for watch: " + arg;
-        return false;
       } else {
-        err = "Unexpected positional argument for watch: " + arg;
+        err = (arg.starts_with('-')
+                   ? "Unknown option for watch: "
+                   : "Unexpected positional argument for watch: ") +
+              arg;
         return false;
       }
     } else {
@@ -440,27 +562,19 @@ std::optional<WatchEvent> normalize_watch_update(const JsonValue &update) {
     return std::nullopt;
   }
 
-  WatchEvent ev;
-  ev.tdlib_update = *update_type;
-
   if (*update_type == "updateNewMessage") {
-    ev.event_type = "message";
     if (auto msg = update.get_object("message")) {
-      ev.chat_id = msg->get_int("chat_id").value_or(0);
-      ev.message_id = msg->get_int("id").value_or(0);
-      ev.timestamp = msg->get_int("date").value_or(0);
-      if (auto sender = msg->get_object("sender_id")) {
-        ev.sender_id = extract_sender_id(*sender);
-      }
-      if (auto content = msg->get_object("content")) {
-        ev.text = extract_content_text(*content);
-      }
+      return normalize_message_payload({"message", *update_type}, 0, *msg);
     }
+    WatchEvent ev;
+    ev.event_type = "message";
+    ev.tdlib_update = *update_type;
     return ev;
   }
-
   if (*update_type == "updateMessageContent") {
+    WatchEvent ev;
     ev.event_type = "edit";
+    ev.tdlib_update = *update_type;
     ev.chat_id = update.get_int("chat_id").value_or(0);
     ev.message_id = update.get_int("message_id").value_or(0);
     if (auto content = update.get_object("new_content")) {
@@ -468,18 +582,20 @@ std::optional<WatchEvent> normalize_watch_update(const JsonValue &update) {
     }
     return ev;
   }
-
   if (*update_type == "updateMessageEdited") {
+    WatchEvent ev;
     ev.event_type = "edit";
+    ev.tdlib_update = *update_type;
     ev.chat_id = update.get_int("chat_id").value_or(0);
     ev.message_id = update.get_int("message_id").value_or(0);
     ev.timestamp = update.get_int("edit_date").value_or(0);
     ev.text = "[edited]";
     return ev;
   }
-
   if (*update_type == "updateDeleteMessages") {
+    WatchEvent ev;
     ev.event_type = "delete";
+    ev.tdlib_update = *update_type;
     ev.chat_id = update.get_int("chat_id").value_or(0);
     const auto ids = update.get_array("message_ids");
     if (!ids.empty()) {
@@ -490,76 +606,49 @@ std::optional<WatchEvent> normalize_watch_update(const JsonValue &update) {
                           perm ? " (permanent)" : "");
     return ev;
   }
-
   if (*update_type == "updateMessageInteractionInfo") {
+    WatchEvent ev;
     ev.event_type = "reaction";
+    ev.tdlib_update = *update_type;
     ev.chat_id = update.get_int("chat_id").value_or(0);
     ev.message_id = update.get_int("message_id").value_or(0);
-    if (auto info = update.get_object("interaction_info")) {
-      ev.text = summarize_interaction_info(*info);
-    } else {
-      ev.text = "interaction_cleared";
-    }
+    auto info = update.get_object("interaction_info");
+    ev.text = info ? summarize_interaction_info(*info) : "interaction_cleared";
     return ev;
   }
-
   if (*update_type == "updateChatLastMessage") {
-    ev.event_type = "chat";
-    ev.chat_id = update.get_int("chat_id").value_or(0);
+    const int64_t cid = update.get_int("chat_id").value_or(0);
     if (auto last_msg = update.get_object("last_message")) {
-      ev.message_id = last_msg->get_int("id").value_or(0);
-      ev.timestamp = last_msg->get_int("date").value_or(0);
-      if (auto sender = last_msg->get_object("sender_id")) {
-        ev.sender_id = extract_sender_id(*sender);
-      }
-      if (auto content = last_msg->get_object("content")) {
-        ev.text = extract_content_text(*content);
-      }
+      return normalize_message_payload({"chat", *update_type}, cid, *last_msg);
     }
+    WatchEvent ev;
+    ev.event_type = "chat";
+    ev.tdlib_update = *update_type;
+    ev.chat_id = cid;
     return ev;
   }
-
   if (*update_type == "updateChatReadInbox") {
+    WatchEvent ev;
     ev.event_type = "chat";
+    ev.tdlib_update = *update_type;
     ev.chat_id = update.get_int("chat_id").value_or(0);
     ev.message_id = update.get_int("last_read_inbox_message_id").value_or(0);
-    const int64_t unread = update.get_int("unread_count").value_or(0);
-    ev.text = std::format("unread_count={}", unread);
+    ev.text = std::format("unread_count={}",
+                          update.get_int("unread_count").value_or(0));
     return ev;
   }
-
   if (*update_type == "updateStory") {
-    ev.event_type = "story";
-    if (auto st = update.get_object("story")) {
-      ev.chat_id = st->get_int("poster_chat_id").value_or(0);
-      ev.message_id = st->get_int("id").value_or(0);
-      ev.timestamp = st->get_int("date").value_or(0);
-      if (auto poster = st->get_object("poster_id")) {
-        ev.sender_id = extract_sender_id(*poster);
-      }
-      if (ev.sender_id == 0) {
-        ev.sender_id = ev.chat_id;
-      }
-      if (auto cap = st->get_object("caption")) {
-        ev.text = cap->get_string("text").value_or("");
-      }
-      if (ev.text.empty()) {
-        if (auto content = st->get_object("content")) {
-          ev.text = "[" + content->get_type().value_or("story") + "]";
-        }
-      }
-    }
-    return ev;
+    return normalize_story_update(update);
   }
-
   if (*update_type == "updateConnectionState") {
+    WatchEvent ev;
     ev.event_type = "chat";
+    ev.tdlib_update = *update_type;
     if (auto st = update.get_object("state")) {
       ev.text = st->get_type().value_or("");
     }
     return ev;
   }
-
   return std::nullopt;
 }
 
@@ -632,20 +721,14 @@ split_exec_command(std::string_view cmd) {
       current.push_back(ch);
       escaped = false;
       in_token = true;
-      continue;
-    }
-
-    if (in_single) {
+    } else if (in_single) {
       if (ch == '\'') {
         in_single = false;
       } else {
         current.push_back(ch);
       }
       in_token = true;
-      continue;
-    }
-
-    if (in_double) {
+    } else if (in_double) {
       if (ch == '"') {
         in_double = false;
       } else if (ch == '\\') {
@@ -654,23 +737,16 @@ split_exec_command(std::string_view cmd) {
         current.push_back(ch);
       }
       in_token = true;
-      continue;
-    }
-
-    if (ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r') {
+    } else if (ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r') {
       if (in_token) {
         tokens.push_back(std::move(current));
         current.clear();
         in_token = false;
       }
-    } else if (ch == '\'') {
-      in_single = true;
-      in_token = true;
-    } else if (ch == '"') {
-      in_double = true;
-      in_token = true;
-    } else if (ch == '\\') {
-      escaped = true;
+    } else if (ch == '\'' || ch == '"' || ch == '\\') {
+      in_single = (ch == '\'');
+      in_double = (ch == '"');
+      escaped = (ch == '\\');
       in_token = true;
     } else {
       current.push_back(ch);
@@ -692,7 +768,7 @@ split_exec_command(std::string_view cmd) {
 
 std::expected<int, std::string>
 dispatch_exec_hook(const std::vector<std::string> &argv,
-                   const WatchEvent &event) {
+                   const WatchEvent &event, const ExecHookOptions &hook_opts) {
   if (argv.empty()) {
     return std::unexpected("Empty --exec argv");
   }
@@ -734,6 +810,9 @@ dispatch_exec_hook(const std::vector<std::string> &argv,
     (void)::dup2(pipe_fds[0], STDIN_FILENO);
     ::close(pipe_fds[0]);
     ::close(pipe_fds[1]);
+#ifdef CLOSE_RANGE_CLOEXEC
+    (void)::close_range(3U, ~0U, CLOSE_RANGE_CLOEXEC);
+#endif
     ::execvpe(c_argv[0], c_argv.data(), c_envp.data());
     ::_exit(127);
   }
@@ -742,26 +821,7 @@ dispatch_exec_hook(const std::vector<std::string> &argv,
   write_pipe_ignoring_sigpipe(pipe_fds[1], stdin_payload);
   ::close(pipe_fds[1]);
 
-  int status = 0;
-  for (;;) {
-    const pid_t w = ::waitpid(pid, &status, 0);
-    if (w < 0) {
-      if (errno == EINTR) {
-        continue;
-      }
-      return std::unexpected(std::format("waitpid failed for --exec child: {}",
-                                         std::strerror(errno)));
-    }
-    break;
-  }
-
-  if (WIFEXITED(status)) {
-    return WEXITSTATUS(status);
-  }
-  if (WIFSIGNALED(status)) {
-    return 128 + WTERMSIG(status);
-  }
-  return 1;
+  return wait_exec_child(pid, hook_opts);
 }
 
 std::expected<int, std::string>
@@ -775,7 +835,6 @@ run_watch_command(TdClient &client, const CliOptions &options,
     out_exit_code = ExitCode::Usage;
     return std::unexpected(parse_err);
   }
-
   if (opts.help) {
     print_watch_usage(cb);
     out_exit_code = ExitCode::Ok;
@@ -792,29 +851,37 @@ run_watch_command(TdClient &client, const CliOptions &options,
     exec_argv = std::move(*split_res);
   }
 
-  std::mutex queue_mutex;
-  std::condition_variable queue_cv;
-  std::deque<WatchEvent> queue;
+  // Heap-allocated shared state ensures any in-flight TdClient callback
+  // already snapshotted before guard.reset() never touches destroyed stack
+  // mutex/cv locals.
+  struct WatchQueueState {
+    std::mutex mutex;
+    std::condition_variable cv;
+    std::deque<WatchEvent> queue;
+    std::atomic<bool> stopped{false};
+  };
+  auto qstate = std::make_shared<WatchQueueState>();
 
-  auto guard = client.subscribe_update([&](const JsonValue &update) {
+  auto guard = client.subscribe_update([qstate, opts](const JsonValue &update) {
+    if (qstate->stopped.load(std::memory_order_acquire)) {
+      return;
+    }
     auto ev = normalize_watch_update(update);
-    if (!ev) {
-      return;
-    }
-    if (opts.chat_id.has_value() && ev->chat_id != *opts.chat_id) {
-      return;
-    }
-    if (!opts.matches_type(ev->event_type)) {
+    if (!ev || (opts.chat_id.has_value() && ev->chat_id != *opts.chat_id) ||
+        !opts.matches_type(ev->event_type)) {
       return;
     }
     if (ev->timestamp == 0) {
       ev->timestamp = static_cast<int64_t>(std::time(nullptr));
     }
     {
-      std::scoped_lock lock(queue_mutex);
-      queue.push_back(std::move(*ev));
+      std::scoped_lock lock(qstate->mutex);
+      if (qstate->stopped.load(std::memory_order_relaxed)) {
+        return;
+      }
+      qstate->queue.push_back(std::move(*ev));
     }
-    queue_cv.notify_one();
+    qstate->cv.notify_one();
   });
 
   // Only install process-global signal handlers when running standalone
@@ -832,87 +899,58 @@ run_watch_command(TdClient &client, const CliOptions &options,
       std::chrono::duration_cast<std::chrono::steady_clock::duration>(
           std::chrono::duration<double>(opts.timeout_seconds));
 
+  const ExecHookOptions hook_opts{
+      .is_cancelled = [&] -> bool {
+        return (standalone_signals &&
+                watch_stop_signal().load(std::memory_order_relaxed) != 0) ||
+               (cb.poll_cancelled && cb.poll_cancelled());
+      },
+      .deadline =
+          has_deadline
+              ? std::optional<std::chrono::steady_clock::time_point>{deadline}
+              : std::nullopt,
+  };
+
   int64_t emitted = 0;
   for (;;) {
-    if (standalone_signals &&
-        watch_stop_signal().load(std::memory_order_relaxed) != 0) {
-      break;
-    }
-    if (cb.poll_cancelled && cb.poll_cancelled()) {
-      break;
-    }
-    if (has_deadline && std::chrono::steady_clock::now() >= deadline) {
+    if (hook_opts.is_cancelled() ||
+        (has_deadline && std::chrono::steady_clock::now() >= deadline)) {
       break;
     }
 
     std::deque<WatchEvent> batch;
     {
-      std::unique_lock lock(queue_mutex);
-      if (queue.empty()) {
-        (void)queue_cv.wait_for(lock, std::chrono::milliseconds(50), [&] {
-          return !queue.empty() ||
+      std::unique_lock lock(qstate->mutex);
+      if (qstate->queue.empty()) {
+        (void)qstate->cv.wait_for(lock, std::chrono::milliseconds(50), [&] {
+          return !qstate->queue.empty() ||
                  (standalone_signals &&
                   watch_stop_signal().load(std::memory_order_relaxed) != 0);
         });
       }
-      batch.swap(queue);
+      batch.swap(qstate->queue);
     }
 
     bool stop_loop = false;
     for (const auto &ev : batch) {
-      if (cb.poll_cancelled && cb.poll_cancelled()) {
+      if (hook_opts.is_cancelled() ||
+          !dispatch_single_watch_event(ev, exec_argv, cb, hook_opts, stream_fmt,
+                                       options.pretty)) {
         stop_loop = true;
         break;
       }
-
-      const std::string line =
-          format_watch_event(ev, stream_fmt, options.pretty);
-      if (cb.on_output) {
-        if (!cb.on_output(line)) {
-          stop_loop = true;
-          break;
-        }
-      } else {
-        std::cout << line << std::flush;
-        if (!std::cout) {
-          stop_loop = true;
-          break;
-        }
-      }
-
-      if (!exec_argv.empty()) {
-        auto exec_res = dispatch_exec_hook(exec_argv, ev);
-        if (!exec_res) {
-          const std::string msg =
-              std::format("watch --exec failed: {}\n", exec_res.error());
-          if (cb.on_error) {
-            (void)cb.on_error(msg);
-          } else {
-            log::warn(msg);
-          }
-        } else if (*exec_res != 0) {
-          const std::string msg =
-              std::format("watch --exec exited with status {}\n", *exec_res);
-          if (cb.on_error) {
-            (void)cb.on_error(msg);
-          } else {
-            log::warn(msg);
-          }
-        }
-      }
-
       ++emitted;
       if (opts.limit > 0 && emitted >= opts.limit) {
         stop_loop = true;
         break;
       }
     }
-
     if (stop_loop) {
       break;
     }
   }
 
+  qstate->stopped.store(true, std::memory_order_release);
   guard.reset();
   out_exit_code = ExitCode::Ok;
   return 0;

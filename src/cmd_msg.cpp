@@ -1,3 +1,6 @@
+/// @file cmd_msg.cpp
+/// @brief Message CRUD, history listing, multi-format export with symlink-safe
+/// media staging, reactions, drafts, and scheduled message handlers.
 #include "grm/app.hpp"
 #include "grm/downloader.hpp"
 #include "grm/exporter.hpp"
@@ -28,140 +31,123 @@
 
 namespace grm {
 
+namespace {
+
+[[nodiscard]] std::string build_msg_get_chat_payload(int64_t chat_id) {
+  return std::format(R"({{"chat_id": {}}})", chat_id);
+}
+
+[[nodiscard]] std::string extract_username_from_user(const JsonValue &res) {
+  std::string username = res.get_string("username").value_or("");
+  if (!username.empty()) {
+    return username;
+  }
+  if (auto usernames_obj = res.get_object("usernames")) {
+    username = usernames_obj->get_string("editable_username").value_or("");
+    if (username.empty()) {
+      auto active = usernames_obj->get_array("active_usernames");
+      if (!active.empty()) {
+        username = active[0].as_string().value_or("");
+      }
+    }
+  }
+  return username;
+}
+
+[[nodiscard]] SenderInfo build_user_sender_info(int64_t user_id,
+                                                const JsonValue &res,
+                                                NameFormat name_format) {
+  const std::string first_name = res.get_string("first_name").value_or("");
+  const std::string last_name = res.get_string("last_name").value_or("");
+  const std::string username = extract_username_from_user(res);
+
+  std::string full_name = first_name;
+  if (!last_name.empty()) {
+    if (!full_name.empty()) {
+      full_name += ' ';
+    }
+    full_name += last_name;
+  }
+
+  std::string chosen_name;
+  if (name_format == NameFormat::Username) {
+    if (!username.empty()) {
+      chosen_name = "@" + username;
+    } else if (!full_name.empty()) {
+      chosen_name = full_name;
+    } else {
+      chosen_name = std::format("User {}", user_id);
+    }
+  } else if (!full_name.empty()) {
+    chosen_name = full_name;
+  } else if (!username.empty()) {
+    chosen_name = "@" + username;
+  } else {
+    chosen_name = std::format("User {}", user_id);
+  }
+
+  return SenderInfo{
+      .chosen_name = std::move(chosen_name),
+      .full_name = std::move(full_name),
+      .username = username,
+      .id = user_id,
+  };
+}
+
+} // namespace
+
 SenderInfo App::resolve_sender_info(const JsonValue &message_obj) {
   auto sender_obj = message_obj.get_object("sender_id");
   if (!sender_obj) {
     return SenderInfo{};
   }
 
-  std::string type_str = sender_obj->get_type().value_or("");
-  if (type_str == "messageSenderUser") {
-    int64_t user_id = sender_obj->get_int("user_id").value_or(0);
-    if (user_id == 0) {
-      return SenderInfo{};
-    }
+  const std::string type_str = sender_obj->get_type().value_or("");
+  const bool is_user = (type_str == "messageSenderUser");
+  const bool is_chat = (type_str == "messageSenderChat");
+  if (!is_user && !is_chat) {
+    return SenderInfo{};
+  }
 
-    {
-      std::scoped_lock lock(sender_cache_mutex_);
-      if (auto it = sender_cache_.find(user_id); it != sender_cache_.end()) {
-        return it->second;
-      }
-    }
+  const int64_t key_id =
+      sender_obj->get_int(is_user ? "user_id" : "chat_id").value_or(0);
+  if (key_id == 0) {
+    return SenderInfo{};
+  }
 
-    std::string payload = std::format(R"({{"user_id": {}}})", user_id);
-    auto res = client_->send_request("getUser", payload, 5.0);
-    if (!res) {
-      SenderInfo fallback{
-          .chosen_name = std::format("User {}", user_id),
-          .full_name = "",
-          .username = "",
-          .id = user_id,
-      };
-      std::scoped_lock lock(sender_cache_mutex_);
-      sender_cache_[user_id] = fallback;
-      return fallback;
+  {
+    std::scoped_lock lock(sender_cache_mutex_);
+    if (auto it = sender_cache_.find(key_id); it != sender_cache_.end()) {
+      return it->second;
     }
+  }
 
-    std::string first_name = res->get_string("first_name").value_or("");
-    std::string last_name = res->get_string("last_name").value_or("");
-    std::string username = res->get_string("username").value_or("");
-    if (username.empty()) {
-      if (auto usernames_obj = res->get_object("usernames")) {
-        username = usernames_obj->get_string("editable_username").value_or("");
-        if (username.empty()) {
-          auto active = usernames_obj->get_array("active_usernames");
-          if (!active.empty()) {
-            username = active[0].as_string().value_or("");
-          }
-        }
-      }
-    }
-
-    std::string full_name = first_name;
-    if (!last_name.empty()) {
-      if (!full_name.empty()) {
-        full_name += ' ';
-      }
-      full_name += last_name;
-    }
-
-    std::string chosen_name;
-    if (options_.name_format == NameFormat::Username) {
-      if (!username.empty()) {
-        chosen_name = "@" + username;
-      } else if (!full_name.empty()) {
-        chosen_name = full_name;
-      } else {
-        chosen_name = std::format("User {}", user_id);
-      }
+  SenderInfo info;
+  if (is_user) {
+    auto res = client_->send_request(
+        "getUser", payloads::build_get_user_payload(key_id), 5.0);
+    if (res) {
+      info = build_user_sender_info(key_id, *res, options_.name_format);
     } else {
-      if (!full_name.empty()) {
-        chosen_name = full_name;
-      } else if (!username.empty()) {
-        chosen_name = "@" + username;
-      } else {
-        chosen_name = std::format("User {}", user_id);
-      }
+      info.chosen_name = std::format("User {}", key_id);
+      info.id = key_id;
     }
-
-    SenderInfo info{
-        .chosen_name = chosen_name,
-        .full_name = full_name,
-        .username = username,
-        .id = user_id,
-    };
-    {
-      std::scoped_lock lock(sender_cache_mutex_);
-      sender_cache_[user_id] = info;
+  } else {
+    auto res = client_->send_request("getChat",
+                                     build_msg_get_chat_payload(key_id), 5.0);
+    const std::string title = res ? res->get_string("title").value_or("") : "";
+    const std::string name =
+        title.empty() ? std::format("Chat {}", key_id) : title;
+    info.chosen_name = name;
+    if (res) {
+      info.full_name = name;
     }
-    return info;
+    info.id = key_id;
   }
 
-  if (type_str == "messageSenderChat") {
-    int64_t sender_chat_id = sender_obj->get_int("chat_id").value_or(0);
-    if (sender_chat_id == 0) {
-      return SenderInfo{};
-    }
-
-    {
-      std::scoped_lock lock(sender_cache_mutex_);
-      if (auto it = sender_cache_.find(sender_chat_id);
-          it != sender_cache_.end()) {
-        return it->second;
-      }
-    }
-
-    std::string payload = std::format(R"({{"chat_id": {}}})", sender_chat_id);
-    auto res = client_->send_request("getChat", payload, 5.0);
-    if (!res) {
-      SenderInfo fallback{
-          .chosen_name = std::format("Chat {}", sender_chat_id),
-          .full_name = "",
-          .username = "",
-          .id = sender_chat_id,
-      };
-      std::scoped_lock lock(sender_cache_mutex_);
-      sender_cache_[sender_chat_id] = fallback;
-      return fallback;
-    }
-
-    std::string title = res->get_string("title").value_or("");
-    std::string name =
-        title.empty() ? std::format("Chat {}", sender_chat_id) : title;
-    SenderInfo info{
-        .chosen_name = name,
-        .full_name = name,
-        .username = "",
-        .id = sender_chat_id,
-    };
-    {
-      std::scoped_lock lock(sender_cache_mutex_);
-      sender_cache_[sender_chat_id] = info;
-    }
-    return info;
-  }
-
-  return SenderInfo{};
+  std::scoped_lock lock(sender_cache_mutex_);
+  sender_cache_[key_id] = info;
+  return info;
 }
 
 std::string App::resolve_sender_name(const JsonValue &message_obj) {
@@ -468,15 +454,7 @@ std::string extract_message_text(const JsonValue &msg) {
 
 // TDLib 1.8.70 removed top-level message_thread_id in favor of topic_id union.
 int64_t extract_topic_id(const JsonValue &msg) {
-  if (auto top_obj = msg.get_object("topic_id")) {
-    return top_obj->get_int("forum_topic_id")
-        .or_else([&] { return top_obj->get_int("message_thread_id"); })
-        .or_else(
-            [&] { return top_obj->get_int("direct_messages_chat_topic_id"); })
-        .or_else([&] { return top_obj->get_int("saved_messages_topic_id"); })
-        .value_or(0);
-  }
-  return 0;
+  return extract_message_topic_id(msg);
 }
 
 fmt::MessageItem build_message_item(const JsonValue &msg,
@@ -1318,7 +1296,7 @@ download_export_media(TdClient &client, const JsonValue &msg, int64_t msg_id,
     local_path = local_obj->get_string("path").value_or("");
   }
   std::error_code ec;
-  if (local_path.empty() || !std::filesystem::exists(local_path, ec)) {
+  if (local_path.empty() || !std::filesystem::exists(local_path, ec) || ec) {
     return std::unexpected(
         std::format("Downloaded file {} missing local path", media.file_id));
   }
@@ -1330,29 +1308,19 @@ download_export_media(TdClient &client, const JsonValue &msg, int64_t msg_id,
   const std::string unique_name = sanitize_export_filename(
       {raw_name, media.content_type, msg_id, media.file_id}, used_names);
 
-  auto dest_res =
-      Downloader::resolve_destination(opts.with_media_dir, unique_name);
-  if (!dest_res) {
-    return std::unexpected(dest_res.error());
+  auto copied =
+      Exporter::copy_media_safely(local_path, opts.with_media_dir, unique_name);
+  if (!copied) {
+    return std::unexpected(copied.error());
   }
 
-  const auto src_canon = std::filesystem::weakly_canonical(local_path, ec);
-  const auto dst_canon = std::filesystem::weakly_canonical(*dest_res, ec);
-  if (src_canon != dst_canon &&
-      !std::filesystem::copy_file(
-          local_path, *dest_res,
-          std::filesystem::copy_options::overwrite_existing, ec)) {
-    return std::unexpected(std::format("Failed to copy '{}' to '{}': {}",
-                                       local_path, dest_res->string(),
-                                       ec.message()));
-  }
-
-  std::filesystem::path rel_path = *dest_res;
+  std::filesystem::path rel_path = *copied;
   if (!opts.out_path.empty()) {
     const std::filesystem::path base_dir = opts.out_path.has_parent_path()
                                                ? opts.out_path.parent_path()
                                                : std::filesystem::path(".");
-    auto computed = std::filesystem::relative(*dest_res, base_dir, ec);
+    ec.clear();
+    auto computed = std::filesystem::relative(*copied, base_dir, ec);
     if (!ec && !computed.empty()) {
       rel_path = std::move(computed);
     }
@@ -1360,176 +1328,152 @@ download_export_media(TdClient &client, const JsonValue &msg, int64_t msg_id,
   return rel_path.lexically_normal().string();
 }
 
-std::expected<MsgExportOptions, CommandError>
-parse_msg_export_args(const std::vector<std::string> &args) {
-  MsgExportOptions opts;
-  bool chat_id_set = false;
-  bool end_of_options = false;
+struct ExportFlagSpec {
+  std::string_view eq_pfx;
+  std::string_view err_msg;
+};
 
-  for (size_t i = 0; i < args.size(); ++i) {
-    const std::string_view arg(args[i]);
-    if (!end_of_options && arg == "--") {
-      end_of_options = true;
-      continue;
-    }
-    if (!end_of_options && (arg == "-f" || arg == "--format")) {
-      if (i + 1 >= args.size()) {
-        return std::unexpected(
-            CommandError{ExitCode::Usage, "Missing value for " + args[i]});
-      }
-      opts.format_type = grm::str::to_lower_ascii(args[++i]);
-    } else if (!end_of_options && arg.starts_with("--format=")) {
-      opts.format_type = grm::str::to_lower_ascii(arg.substr(9));
-    } else if (!end_of_options && (arg == "-o" || arg == "--output")) {
-      if (i + 1 >= args.size()) {
-        return std::unexpected(
-            CommandError{ExitCode::Usage, "Missing value for " + args[i]});
-      }
-      opts.out_path = args[++i];
-    } else if (!end_of_options && arg.starts_with("--output=")) {
-      opts.out_path = std::string(arg.substr(9));
-    } else if (!end_of_options && (arg == "-t" || arg == "--topic")) {
-      if (i + 1 >= args.size()) {
-        return std::unexpected(
-            CommandError{ExitCode::Usage, "Missing value for " + args[i]});
-      }
-      auto tid = parse_int64(args[++i]);
-      if (!tid) {
-        return std::unexpected(
-            CommandError{ExitCode::Usage, "Invalid topic ID: " + args[i]});
-      }
-      opts.topic_id = *tid;
-    } else if (!end_of_options && arg.starts_with("--topic=")) {
-      const std::string_view val = arg.substr(8);
-      auto tid = parse_int64(val);
-      if (!tid) {
-        return std::unexpected(CommandError{
-            ExitCode::Usage,
-            "Invalid topic ID: " + std::string(val),
-        });
-      }
-      opts.topic_id = *tid;
-    } else if (!end_of_options && (arg == "-n" || arg == "--limit")) {
-      if (i + 1 >= args.size()) {
-        return std::unexpected(
-            CommandError{ExitCode::Usage, "Missing value for " + args[i]});
-      }
-      auto lim = parse_int32(args[++i]);
-      if (!lim) {
-        return std::unexpected(
-            CommandError{ExitCode::Usage, "Invalid limit: " + args[i]});
-      }
-      opts.export_limit = *lim;
-    } else if (!end_of_options && arg.starts_with("--limit=")) {
-      const std::string_view val = arg.substr(8);
-      auto lim = parse_int32(val);
-      if (!lim) {
-        return std::unexpected(CommandError{
-            ExitCode::Usage,
-            "Invalid limit: " + std::string(val),
-        });
-      }
-      opts.export_limit = *lim;
-    } else if (!end_of_options && (arg == "-S" || arg == "--since")) {
-      if (i + 1 >= args.size()) {
-        return std::unexpected(
-            CommandError{ExitCode::Usage, "Missing value for " + args[i]});
-      }
-      auto ts = App::parse_since_timestamp(args[++i]);
-      if (!ts) {
-        return std::unexpected(CommandError{ExitCode::Usage, ts.error()});
-      }
-      opts.since_timestamp = *ts;
-    } else if (!end_of_options && arg.starts_with("--since=")) {
-      auto ts = App::parse_since_timestamp(arg.substr(8));
-      if (!ts) {
-        return std::unexpected(CommandError{ExitCode::Usage, ts.error()});
-      }
-      opts.since_timestamp = *ts;
-    } else if (!end_of_options && (arg == "-U" || arg == "--until")) {
-      if (i + 1 >= args.size()) {
-        return std::unexpected(
-            CommandError{ExitCode::Usage, "Missing value for " + args[i]});
-      }
-      auto ts = App::parse_since_timestamp(args[++i]);
-      if (!ts) {
-        return std::unexpected(CommandError{ExitCode::Usage, ts.error()});
-      }
-      opts.until_timestamp = *ts;
-    } else if (!end_of_options && arg.starts_with("--until=")) {
-      auto ts = App::parse_since_timestamp(arg.substr(8));
-      if (!ts) {
-        return std::unexpected(CommandError{ExitCode::Usage, ts.error()});
-      }
-      opts.until_timestamp = *ts;
-    } else if (!end_of_options && (arg == "-F" || arg == "--filter")) {
-      if (i + 1 >= args.size()) {
-        return std::unexpected(
-            CommandError{ExitCode::Usage, "Missing value for " + args[i]});
-      }
-      opts.filter_patterns.emplace_back(args[++i]);
-    } else if (!end_of_options &&
-               (arg.starts_with("-F=") || arg.starts_with("--filter="))) {
-      const size_t eq = arg.find('=');
-      opts.filter_patterns.emplace_back(arg.substr(eq + 1));
-    } else if (!end_of_options && arg == "--sender") {
-      if (i + 1 >= args.size()) {
-        return std::unexpected(
-            CommandError{ExitCode::Usage, "Missing value for --sender"});
-      }
-      opts.sender_patterns.emplace_back(args[++i]);
-    } else if (!end_of_options && arg.starts_with("--sender=")) {
-      const std::string_view val = arg.substr(9);
-      if (val.empty()) {
-        return std::unexpected(
-            CommandError{ExitCode::Usage, "Missing value for --sender"});
-      }
-      opts.sender_patterns.emplace_back(val);
-    } else if (!end_of_options && arg == "--with-media") {
-      if (i + 1 >= args.size() || args[i + 1].empty()) {
-        return std::unexpected(CommandError{
-            ExitCode::Usage,
-            "Missing directory for --with-media",
-        });
-      }
-      opts.with_media_dir = args[++i];
-    } else if (!end_of_options && arg.starts_with("--with-media=")) {
-      const std::string_view val = arg.substr(13);
-      if (val.empty()) {
-        return std::unexpected(CommandError{
-            ExitCode::Usage,
-            "Missing directory for --with-media",
-        });
-      }
-      opts.with_media_dir = val;
-    } else if (!end_of_options && (arg == "-r" || arg == "--reverse")) {
-      opts.reverse_order = true;
-    } else if (!end_of_options && arg.starts_with('-') &&
-               !parse_int64(arg).has_value()) {
+[[nodiscard]] std::expected<std::string_view, CommandError>
+require_export_flag_val(const std::vector<std::string> &args, size_t &i,
+                        const ExportFlagSpec &spec) {
+  const std::string_view arg(args[i]);
+  if (!spec.eq_pfx.empty() && arg.starts_with(spec.eq_pfx)) {
+    const std::string_view val = arg.substr(spec.eq_pfx.size());
+    if (val.empty()) {
       return std::unexpected(
-          CommandError{ExitCode::Usage, "Unknown option: " + std::string(arg)});
-    } else if (!chat_id_set) {
-      auto cid = parse_int64(arg);
-      if (!cid) {
-        return std::unexpected(CommandError{
-            ExitCode::Usage,
-            "Invalid chat ID: " + std::string(arg),
-        });
-      }
-      opts.chat_id = *cid;
-      chat_id_set = true;
-    } else if (is_supported_export_format(arg)) {
-      opts.format_type = grm::str::to_lower_ascii(arg);
-    } else if (opts.out_path.empty()) {
-      opts.out_path = std::string(arg);
-    } else {
+          CommandError{ExitCode::Usage, std::string(spec.err_msg)});
+    }
+    return val;
+  }
+  if (i + 1 >= args.size()) {
+    return std::unexpected(
+        CommandError{ExitCode::Usage, "Missing value for " + args[i]});
+  }
+  return std::string_view(args[++i]);
+}
+
+[[nodiscard]] std::expected<bool, CommandError>
+parse_msg_export_flag(const std::vector<std::string> &args, size_t &i,
+                      MsgExportOptions &opts) {
+  const std::string_view arg(args[i]);
+  if (arg == "-f" || arg == "--format" || arg.starts_with("--format=")) {
+    auto v = require_export_flag_val(args, i, {"--format=", "Missing format"});
+    if (!v) {
+      return std::unexpected(v.error());
+    }
+    opts.format_type = grm::str::to_lower_ascii(*v);
+    return true;
+  }
+  if (arg == "-o" || arg == "--output" || arg.starts_with("--output=")) {
+    auto v =
+        require_export_flag_val(args, i, {"--output=", "Missing output path"});
+    if (!v) {
+      return std::unexpected(v.error());
+    }
+    opts.out_path = std::string(*v);
+    return true;
+  }
+  if (arg == "-t" || arg == "--topic" || arg.starts_with("--topic=")) {
+    auto v = require_export_flag_val(args, i, {"--topic=", "Missing topic ID"});
+    if (!v) {
+      return std::unexpected(v.error());
+    }
+    auto tid = parse_int64(*v);
+    if (!tid) {
       return std::unexpected(CommandError{
           ExitCode::Usage,
-          "Unexpected extra argument: " + std::string(arg),
+          "Invalid topic ID: " + std::string(*v),
       });
     }
+    opts.topic_id = *tid;
+    return true;
   }
+  if (arg == "-n" || arg == "--limit" || arg.starts_with("--limit=")) {
+    auto v = require_export_flag_val(args, i, {"--limit=", "Missing limit"});
+    if (!v) {
+      return std::unexpected(v.error());
+    }
+    auto lim = parse_int32(*v);
+    if (!lim) {
+      return std::unexpected(
+          CommandError{ExitCode::Usage, "Invalid limit: " + std::string(*v)});
+    }
+    opts.export_limit = *lim;
+    return true;
+  }
+  if (arg == "-S" || arg == "--since" || arg.starts_with("--since=")) {
+    auto v = require_export_flag_val(args, i, {"--since=", "Missing --since"});
+    if (!v) {
+      return std::unexpected(v.error());
+    }
+    auto ts = App::parse_since_timestamp(*v);
+    if (!ts) {
+      return std::unexpected(CommandError{ExitCode::Usage, ts.error()});
+    }
+    opts.since_timestamp = *ts;
+    return true;
+  }
+  if (arg == "-U" || arg == "--until" || arg.starts_with("--until=")) {
+    auto v = require_export_flag_val(args, i, {"--until=", "Missing --until"});
+    if (!v) {
+      return std::unexpected(v.error());
+    }
+    auto ts = App::parse_since_timestamp(*v);
+    if (!ts) {
+      return std::unexpected(CommandError{ExitCode::Usage, ts.error()});
+    }
+    opts.until_timestamp = *ts;
+    return true;
+  }
+  if (arg == "-F" || arg == "--filter" || arg.starts_with("-F=") ||
+      arg.starts_with("--filter=")) {
+    std::string_view pfx;
+    if (arg.starts_with("--filter=")) {
+      pfx = "--filter=";
+    } else if (arg.starts_with("-F=")) {
+      pfx = "-F=";
+    }
+    auto v = require_export_flag_val(args, i, {pfx, "Missing filter"});
+    if (!v) {
+      return std::unexpected(v.error());
+    }
+    opts.filter_patterns.emplace_back(*v);
+    return true;
+  }
+  if (arg == "--sender" || arg.starts_with("--sender=")) {
+    auto v = require_export_flag_val(
+        args, i, {"--sender=", "Missing value for --sender"});
+    if (!v) {
+      return std::unexpected(v.error());
+    }
+    opts.sender_patterns.emplace_back(*v);
+    return true;
+  }
+  if (arg == "--with-media" || arg.starts_with("--with-media=")) {
+    if (arg == "--with-media" &&
+        (i + 1 >= args.size() || args[i + 1].empty())) {
+      return std::unexpected(CommandError{
+          ExitCode::Usage,
+          "Missing directory for --with-media",
+      });
+    }
+    auto v = require_export_flag_val(
+        args, i, {"--with-media=", "Missing directory for --with-media"});
+    if (!v) {
+      return std::unexpected(v.error());
+    }
+    opts.with_media_dir = *v;
+    return true;
+  }
+  if (arg == "-r" || arg == "--reverse") {
+    opts.reverse_order = true;
+    return true;
+  }
+  return false;
+}
 
+[[nodiscard]] std::expected<MsgExportOptions, CommandError>
+finalize_msg_export_options(MsgExportOptions opts, bool chat_id_set) {
   if (!chat_id_set) {
     return std::unexpected(CommandError{
         ExitCode::Usage,
@@ -1575,25 +1519,148 @@ parse_msg_export_args(const std::vector<std::string> &args) {
   return opts;
 }
 
+std::expected<MsgExportOptions, CommandError>
+parse_msg_export_args(const std::vector<std::string> &args) {
+  MsgExportOptions opts;
+  bool chat_id_set = false;
+  bool end_of_options = false;
+
+  for (size_t i = 0; i < args.size(); ++i) {
+    const std::string_view arg(args[i]);
+    if (!end_of_options && arg == "--") {
+      end_of_options = true;
+      continue;
+    }
+    if (!end_of_options) {
+      auto handled = parse_msg_export_flag(args, i, opts);
+      if (!handled) {
+        return std::unexpected(handled.error());
+      }
+      if (*handled) {
+        continue;
+      }
+      if (arg.starts_with('-') && !parse_int64(arg).has_value()) {
+        return std::unexpected(CommandError{
+            ExitCode::Usage,
+            "Unknown option: " + std::string(arg),
+        });
+      }
+    }
+    if (!chat_id_set) {
+      auto cid = parse_int64(arg);
+      if (!cid) {
+        return std::unexpected(CommandError{
+            ExitCode::Usage,
+            "Invalid chat ID: " + std::string(arg),
+        });
+      }
+      opts.chat_id = *cid;
+      chat_id_set = true;
+    } else if (is_supported_export_format(arg)) {
+      opts.format_type = grm::str::to_lower_ascii(arg);
+    } else if (opts.out_path.empty()) {
+      opts.out_path = std::string(arg);
+    } else {
+      return std::unexpected(CommandError{
+          ExitCode::Usage,
+          "Unexpected extra argument: " + std::string(arg),
+      });
+    }
+  }
+
+  return finalize_msg_export_options(std::move(opts), chat_id_set);
+}
+
+struct ExportBatchCursor {
+  int64_t from_msg_id{0};
+  bool reached_cutoff{false};
+};
+
+void process_export_batch(
+    TdClient &client, const MsgExportOptions &opts,
+    const std::vector<JsonValue> &batch,
+    const std::function<SenderInfo(const JsonValue &)> &resolve_sender,
+    std::vector<ExportedMessage> &items,
+    std::unordered_set<std::string> &used_media_names,
+    ExportBatchCursor &cursor) {
+  for (const auto &m : batch) {
+    const int64_t id = m.get_int("id").value_or(0);
+    if (id != 0) {
+      cursor.from_msg_id = id;
+    }
+    const int64_t msg_date = m.get_int("date").value_or(0);
+    if (opts.since_timestamp > 0 && msg_date < opts.since_timestamp) {
+      cursor.reached_cutoff = true;
+      break;
+    }
+    if (opts.until_timestamp > 0 && msg_date > opts.until_timestamp) {
+      continue;
+    }
+
+    int64_t msg_topic_id = extract_topic_id(m);
+    if (msg_topic_id == 0 && opts.topic_id > 0) {
+      msg_topic_id = opts.topic_id;
+    }
+    if (opts.topic_id > 0 && msg_topic_id != opts.topic_id) {
+      continue;
+    }
+
+    const AttachmentInfo attach = extract_attachment_info(m);
+    std::string text = extract_message_text(m);
+    if (text.empty() && !attach.has_attachment) {
+      continue;
+    }
+
+    const SenderInfo sender = resolve_sender(m);
+    if ((opts.has_sender_filter &&
+         !sender_matches_regex(sender, opts.sender_regex)) ||
+        (opts.has_filter &&
+         !text_or_meta_matches_regex(sender, text, attach.type,
+                                     opts.filter_regex))) {
+      continue;
+    }
+
+    ExportedMessage exported;
+    exported.item = build_message_item(m, {opts.chat_id, opts.topic_id}, sender,
+                                       std::move(text));
+    exported.media_type = attach.type;
+    if (!opts.with_media_dir.empty() && attach.has_attachment) {
+      if (auto dl = download_export_media(client, m, exported.item.id, opts,
+                                          used_media_names)) {
+        exported.media_path = *dl;
+      } else {
+        grm::log::warn(std::format("Skipping media for message {}: {}",
+                                   exported.item.id, dl.error()));
+      }
+    }
+
+    items.push_back(std::move(exported));
+    if (opts.since_timestamp == 0 &&
+        items.size() >= static_cast<size_t>(opts.export_limit)) {
+      cursor.reached_cutoff = true;
+      break;
+    }
+  }
+}
+
 std::expected<std::vector<ExportedMessage>, CommandError>
 collect_export_messages(
     TdClient &client, const MsgExportOptions &opts,
     const std::function<SenderInfo(const JsonValue &)> &resolve_sender) {
   std::vector<ExportedMessage> items;
   std::unordered_set<std::string> used_media_names;
-  int64_t from_msg_id = 0;
+  ExportBatchCursor cursor;
   int empty_retries = 0;
   const bool active_filtering = opts.has_filter || opts.has_sender_filter ||
                                 opts.since_timestamp > 0 ||
                                 opts.until_timestamp > 0;
   const int max_batches = active_filtering ? 200 : 100;
   int batch_count = 0;
-  bool reached_cutoff = false;
 
-  while (!reached_cutoff && ++batch_count <= max_batches) {
-    const int64_t prev_from_msg_id = from_msg_id;
+  while (!cursor.reached_cutoff && ++batch_count <= max_batches) {
+    const int64_t prev_from_msg_id = cursor.from_msg_id;
     auto res = fetch_history_page(
-        client, {opts.chat_id, opts.topic_id, from_msg_id, 100});
+        client, {opts.chat_id, opts.topic_id, cursor.from_msg_id, 100});
     if (!res) {
       if (items.empty()) {
         return std::unexpected(res.error());
@@ -1603,7 +1670,7 @@ collect_export_messages(
 
     auto batch = res->get_array("messages");
     if (batch.empty()) {
-      if (from_msg_id != 0 || ++empty_retries > 2) {
+      if (cursor.from_msg_id != 0 || ++empty_retries > 2) {
         break;
       }
       std::this_thread::sleep_for(std::chrono::milliseconds(150));
@@ -1611,69 +1678,9 @@ collect_export_messages(
     }
     empty_retries = 0;
 
-    for (const auto &m : batch) {
-      const int64_t id = m.get_int("id").value_or(0);
-      if (id != 0) {
-        from_msg_id = id;
-      }
-      const int64_t msg_date = m.get_int("date").value_or(0);
-      if (opts.since_timestamp > 0 && msg_date < opts.since_timestamp) {
-        reached_cutoff = true;
-        break;
-      }
-      if (opts.until_timestamp > 0 && msg_date > opts.until_timestamp) {
-        continue;
-      }
-
-      int64_t msg_topic_id = extract_topic_id(m);
-      if (msg_topic_id == 0 && opts.topic_id > 0) {
-        msg_topic_id = opts.topic_id;
-      }
-      if (opts.topic_id > 0 && msg_topic_id != opts.topic_id) {
-        continue;
-      }
-
-      const AttachmentInfo attach = extract_attachment_info(m);
-      std::string text = extract_message_text(m);
-      if (text.empty() && !attach.has_attachment) {
-        continue;
-      }
-
-      const SenderInfo sender = resolve_sender(m);
-      if (opts.has_sender_filter &&
-          !sender_matches_regex(sender, opts.sender_regex)) {
-        continue;
-      }
-      if (opts.has_filter &&
-          !text_or_meta_matches_regex(sender, text, attach.type,
-                                      opts.filter_regex)) {
-        continue;
-      }
-
-      ExportedMessage exported;
-      exported.item = build_message_item(m, {opts.chat_id, opts.topic_id},
-                                         sender, std::move(text));
-      exported.media_type = attach.type;
-      if (!opts.with_media_dir.empty() && attach.has_attachment) {
-        auto dl = download_export_media(client, m, exported.item.id, opts,
-                                        used_media_names);
-        if (dl) {
-          exported.media_path = *dl;
-        } else {
-          grm::log::warn(std::format("Skipping media for message {}: {}",
-                                     exported.item.id, dl.error()));
-        }
-      }
-
-      items.push_back(std::move(exported));
-      if (opts.since_timestamp == 0 &&
-          items.size() >= static_cast<size_t>(opts.export_limit)) {
-        reached_cutoff = true;
-        break;
-      }
-    }
-
-    if (from_msg_id == prev_from_msg_id) {
+    process_export_batch(client, opts, batch, resolve_sender, items,
+                         used_media_names, cursor);
+    if (cursor.from_msg_id == prev_from_msg_id) {
       break;
     }
   }
@@ -1700,6 +1707,53 @@ collect_export_messages(
     std::ranges::reverse(items);
   }
   return items;
+}
+
+void render_unified_export_table(const std::vector<ExportedMessage> &items,
+                                 const MsgExportOptions &opts,
+                                 const CliOptions &cli_opts,
+                                 std::ostream &out_stream) {
+  const bool include_media =
+      !opts.with_media_dir.empty() ||
+      std::ranges::any_of(items, [](const ExportedMessage &e) {
+        return !e.media_path.empty() || !e.media_type.empty();
+      });
+
+  std::vector<std::vector<fmt::InfoField>> rows;
+  rows.reserve(items.size());
+  for (const auto &entry : items) {
+    const auto &m = entry.item;
+    std::vector<fmt::InfoField> row = {
+        {"id", "MESSAGE ID", std::to_string(m.id), true},
+        {"chat_id", "CHAT ID", std::to_string(m.chat_id), true},
+        {"topic_id", "TOPIC ID", std::to_string(m.topic_id), true},
+        {"date", "DATE", std::to_string(m.date), true},
+        {"date_iso", "DATE ISO", fmt::format_iso8601(m.date), false},
+        {"sender", "SENDER", m.sender, false},
+        {"text", "TEXT", m.text, false},
+        {
+            "has_attachment",
+            "HAS ATTACHMENT",
+            m.has_attachment ? "true" : "false",
+            true,
+        },
+        {"attachment_type", "ATTACHMENT TYPE", m.attachment_type, false},
+    };
+    if (include_media) {
+      row.push_back({"media_path", "MEDIA PATH", entry.media_path, false});
+      row.push_back({"media_type", "MEDIA TYPE", entry.media_type, false});
+    }
+    rows.push_back(std::move(row));
+  }
+
+  fmt::RenderOptions render_opts = make_render_options(cli_opts);
+  render_opts.format = fmt::OutputFormat::Json;
+  if (opts.format_type == "jsonl" || opts.format_type == "ndjson") {
+    render_opts.format = fmt::OutputFormat::JsonL;
+  } else if (opts.format_type == "markdown" || opts.format_type == "md") {
+    render_opts.format = fmt::OutputFormat::Markdown;
+  }
+  fmt::Formatter::print_table(rows, render_opts, out_stream);
 }
 
 std::expected<void, CommandError>
@@ -1739,39 +1793,8 @@ write_exported_messages(const std::vector<ExportedMessage> &items,
     Exporter::write_html(records, *out_stream);
   } else if (opts.format_type == "txt") {
     Exporter::write_txt(records, *out_stream);
-  } else if (!opts.with_media_dir.empty() && opts.format_type == "json") {
-    Exporter::write_json(records, *out_stream);
-  } else if (!opts.with_media_dir.empty() &&
-             (opts.format_type == "jsonl" || opts.format_type == "ndjson")) {
-    for (const auto &r : records) {
-      *out_stream << std::format(
-          R"({{"id":{},"chat_id":{},"date":{},"sender":"{}","text":"{}","media_path":"{}","media_type":"{}"}})"
-          "\n",
-          r.id, r.chat_id, r.date, escape_json_string(r.sender),
-          escape_json_string(r.text), escape_json_string(r.media_path),
-          escape_json_string(r.media_type));
-    }
   } else {
-    std::vector<fmt::MessageItem> fmt_items;
-    fmt_items.reserve(items.size());
-    for (const auto &entry : items) {
-      fmt::MessageItem copy = entry.item;
-      if (!entry.media_path.empty()) {
-        if (!copy.text.empty()) {
-          copy.text += '\n';
-        }
-        copy.text += std::format("[media: {}]", entry.media_path);
-      }
-      fmt_items.push_back(std::move(copy));
-    }
-    fmt::RenderOptions render_opts = make_render_options(cli_opts);
-    render_opts.format = fmt::OutputFormat::Json;
-    if (opts.format_type == "jsonl" || opts.format_type == "ndjson") {
-      render_opts.format = fmt::OutputFormat::JsonL;
-    } else if (opts.format_type == "markdown" || opts.format_type == "md") {
-      render_opts.format = fmt::OutputFormat::Markdown;
-    }
-    fmt::Formatter::render(fmt_items, "msg.export", render_opts, *out_stream);
+    render_unified_export_table(items, opts, cli_opts, *out_stream);
   }
 
   out_stream->flush();

@@ -1,7 +1,9 @@
+/// @file cmd_daemon.cpp
+/// @brief Implementation of `grm daemon <run|start|stop|status|systemd>` and
+/// signal-safe daemon lifecycle orchestration.
 #include "grm/cmd_daemon.hpp"
 
 #include "grm/formatter.hpp"
-#include "grm/json_utils.hpp"
 
 #include <atomic>
 #include <chrono>
@@ -65,19 +67,6 @@ private:
   };
 }
 
-[[nodiscard]] std::filesystem::path
-resolve_self_executable(const std::filesystem::path &override_path) {
-  if (!override_path.empty()) {
-    return override_path;
-  }
-  std::error_code ec;
-  auto self_exe = std::filesystem::read_symlink("/proc/self/exe", ec);
-  if (!ec && !self_exe.empty()) {
-    return self_exe;
-  }
-  return "/usr/bin/grm";
-}
-
 void print_daemon_usage() {
   std::cout
       << "Usage: grm daemon <subcommand> [options]\n\n"
@@ -128,17 +117,25 @@ cmd_daemon_run(const Config &config, const std::vector<std::string> &args,
     return fail_with(out_code, ExitCode::Error, start_res.error());
   }
 
+  bool unexpected_exit = false;
   {
     ScopedDaemonSignals sig_guard;
     while (daemon_stop_signal().load(std::memory_order_relaxed) == 0 &&
-           !server.stop_requested()) {
+           server.is_running() && !server.stop_requested()) {
       std::this_thread::sleep_for(std::chrono::milliseconds(25));
     }
+    unexpected_exit =
+        daemon_stop_signal().load(std::memory_order_relaxed) == 0 &&
+        !server.stop_requested() && !server.is_running();
   }
 
   server.stop();
   if (callbacks.stop_tdlib) {
     callbacks.stop_tdlib();
+  }
+  if (unexpected_exit) {
+    return fail_with(out_code, ExitCode::Error,
+                     "Daemon accept loop exited unexpectedly");
   }
   out_code = ExitCode::Ok;
   return 0;
@@ -177,7 +174,13 @@ cmd_daemon_start(const Config &config, const CliOptions &options,
     return 0;
   }
 
-  if (auto ensure_res = ensure_daemon_running(config.profile, exe, 5000);
+  const DaemonLaunchOptions launch_opts{
+      .custom_config_path = options.custom_config_path,
+      .use_test_dc = options.use_test_dc,
+      .verbosity = options.verbosity,
+  };
+  if (auto ensure_res =
+          ensure_daemon_running(config.profile, exe, 5000, launch_opts);
       !ensure_res) {
     return fail_with(out_code, ExitCode::Timeout, ensure_res.error());
   }

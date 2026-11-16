@@ -1,62 +1,22 @@
 /// @file test_search.cpp
-/// @brief Unit tests for Universal Search CLI parsing, TDLib 1.8.70
-/// SearchChatTypeFilter payloads, streaming flags, and bounded worker pool.
+/// @brief Unit tests for Universal Search CLI parsing, subcommand routing,
+/// TDLib SearchChatTypeFilter/SearchMessagesFilter payloads, StreamEmitter
+/// thread safety, file merge/slice, and BoundedSearchPool nested tasks.
 #include "grm/app.hpp"
+#include "grm/cmd_search.hpp"
 #include "grm/command_registry.hpp"
 #include "grm/formatter.hpp"
+#include "grm/json_utils.hpp"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
-#include <expected>
-#include <functional>
 #include <iostream>
-#include <optional>
 #include <sstream>
 #include <string>
-#include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
-
-namespace grm::search_detail {
-
-constexpr size_t kMaxSearchWorkers = 8;
-
-struct ParsedSearchQuery {
-  std::string query;
-  int limit{20};
-  int offset{0};
-  int64_t chat_id{0};
-  int64_t topic_id{0};
-  std::string type_filter{"doc"};
-  bool type_explicit{false};
-  int64_t since_timestamp{0};
-  int64_t until_timestamp{0};
-  std::string chat_list;
-  std::string raw_chat_type;
-  bool stream{false};
-  bool verbose{false};
-};
-
-void run_bounded_tasks(const std::vector<std::function<void()>> &tasks,
-                       size_t max_workers = kMaxSearchWorkers);
-
-std::expected<ParsedSearchQuery, std::string>
-parse_search_args_for_test(const std::vector<std::string> &args,
-                           int default_limit = 20);
-
-std::expected<std::string, std::string>
-resolve_search_chat_type_filter_for_test(std::string_view raw);
-
-std::string
-build_search_chats_request_for_test(std::string_view query, int limit,
-                                    std::string_view td_type_filter);
-
-std::string build_search_public_chats_request_for_test(
-    std::string_view query, std::optional<std::string_view> td_type_filter);
-
-} // namespace grm::search_detail
 
 static void test_assert(bool cond, const char *msg, int line) {
   if (!cond) {
@@ -246,6 +206,26 @@ void test_search_cli_validation() {
   TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);
   TEST_ASSERT(r17.error().contains("Conflicting"));
 
+  // Flag before subcommand (`grm search -n 5 files`) routes to `files`
+  auto sub_flag = app.run({
+      "search",
+      "-n",
+      "5",
+      "files",
+      "report",
+      "--type",
+      "invalid_kind",
+  });
+  TEST_ASSERT(!sub_flag.has_value());
+  TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);
+  TEST_ASSERT(sub_flag.error().contains("Invalid file type"));
+
+  // Flag value equal to subcommand keyword (`--type channel`) must NOT hijack
+  // subcommand routing when positional query is `foo`.
+  auto flag_val_sub = app.run({"search", "--type", "channel", "foo"});
+  TEST_ASSERT(!flag_val_sub.has_value());
+  TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Auth);
+
   // Valid filter & scope combinations pass validation and reach auth check.
   for (const auto &valid_args : std::vector<std::vector<std::string>>{
            {"search", "foo", "--stream", "--type", "bot", "-o", "2", "-n", "5"},
@@ -329,6 +309,7 @@ void test_search_cli_validation() {
        }) {
     auto res = app.run(valid_args);
     TEST_ASSERT(!res.has_value());
+    TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Auth);
     TEST_ASSERT(res.error().contains("api_id") ||
                 res.error().contains("credentials"));
   }
@@ -388,7 +369,54 @@ void test_search_stream_type_and_payload_helpers() {
   std::cout << "[TEST PASS] test_search_stream_type_and_payload_helpers\n";
 }
 
-void test_bounded_worker_pool() {
+void test_resolve_search_message_filter_and_file_merge() {
+  auto f_doc = grm::search_detail::resolve_search_message_filter("document");
+  TEST_ASSERT(f_doc.has_value());
+  TEST_ASSERT(f_doc->td_type == "searchMessagesFilterDocument");
+  TEST_ASSERT(!f_doc->chat_only);
+
+  auto f_pav =
+      grm::search_detail::resolve_search_message_filter("photo-and-video");
+  TEST_ASSERT(f_pav.has_value());
+  TEST_ASSERT(f_pav->td_type == "searchMessagesFilterPhotoAndVideo");
+  TEST_ASSERT(!f_pav->chat_only);
+
+  auto f_pin = grm::search_detail::resolve_search_message_filter("pinned");
+  TEST_ASSERT(f_pin.has_value());
+  TEST_ASSERT(f_pin->td_type == "searchMessagesFilterPinned");
+  TEST_ASSERT(f_pin->chat_only);
+
+  auto f_um =
+      grm::search_detail::resolve_search_message_filter("unread_mention");
+  TEST_ASSERT(f_um.has_value());
+  TEST_ASSERT(f_um->td_type == "searchMessagesFilterUnreadMention");
+  TEST_ASSERT(f_um->chat_only);
+
+  TEST_ASSERT(!grm::search_detail::resolve_search_message_filter("invalid")
+                   .has_value());
+
+  std::vector<grm::fmt::MessageItem> items = {
+      {10, -1001, 0, 100, "", "old", false, ""},
+      {20, -1001, 0, 300, "", "newest", false, ""},
+      {20, -1001, 0, 300, "", "dup_newest", false, ""},
+      {15, -1002, 0, 200, "", "mid_b", false, ""},
+      {15, -1001, 0, 200, "", "mid_a", false, ""},
+      {30, -1001, 0, 250, "", "second", false, ""},
+  };
+  grm::search_detail::ParsedSearchQuery sq;
+  sq.offset = 1;
+  sq.limit = 3;
+  auto sliced = grm::search_detail::merge_and_slice_file_results(items, sq);
+  TEST_ASSERT(sliced.size() == 3);
+  TEST_ASSERT(sliced[0].id == 30);
+  TEST_ASSERT(sliced[1].id == 15 && sliced[1].chat_id == -1001);
+  TEST_ASSERT(sliced[2].id == 15 && sliced[2].chat_id == -1002);
+
+  std::cout
+      << "[TEST PASS] test_resolve_search_message_filter_and_file_merge\n";
+}
+
+void test_bounded_worker_pool_and_nested_tasks() {
   // Empty tasks must return cleanly
   grm::search_detail::run_bounded_tasks({});
 
@@ -425,7 +453,125 @@ void test_bounded_worker_pool() {
     TEST_ASSERT(std::cmp_equal(slots[i], i + 1));
   }
 
-  std::cout << "[TEST PASS] test_bounded_worker_pool\n";
+  // Nested BoundedSearchPool enqueue + wait_all
+  grm::search_detail::BoundedSearchPool pool(4);
+  TEST_ASSERT(pool.worker_count() == 4);
+  std::atomic<int> nested_done{0};
+  for (int outer = 0; outer < 6; ++outer) {
+    pool.enqueue([&pool, &nested_done] {
+      for (int inner = 0; inner < 4; ++inner) {
+        pool.enqueue([&nested_done] {
+          nested_done.fetch_add(1, std::memory_order_relaxed);
+        });
+      }
+    });
+  }
+  pool.wait_all();
+  TEST_ASSERT(nested_done.load() == 24);
+
+  std::cout << "[TEST PASS] test_bounded_worker_pool_and_nested_tasks\n";
+}
+
+void test_stream_emitter_multithread_integrity() {
+  constexpr int kThreads = 8;
+  constexpr int kPerThread = 15;
+
+  // 1. JSONL mode: zero line interleaving, every line parses as JSON
+  {
+    std::ostringstream oss;
+    grm::search_detail::StreamEmitter emitter(
+        true, grm::fmt::OutputFormat::JsonL, oss);
+    {
+      std::vector<std::jthread> threads;
+      threads.reserve(static_cast<size_t>(kThreads));
+      for (int t = 0; t < kThreads; ++t) {
+        threads.emplace_back([&, t] {
+          for (int k = 0; k < kPerThread; ++k) {
+            if (k % 3 == 0) {
+              emitter.emit_chat("chats",
+                                {(t * 100) + k, "Supergroup", "Chat", 0, 0});
+            } else if (k % 3 == 1) {
+              emitter.emit_user({(t * 100) + k, "User", "", "u", "", ""});
+            } else {
+              const grm::fmt::MessageItem msg{
+                  (t * 100) + k, -1001, 0, 0, "alice", "hello", false, "",
+              };
+              emitter.emit_message("messages", msg);
+            }
+          }
+        });
+      }
+    }
+    emitter.finish();
+    const auto expected_total =
+        static_cast<size_t>(kThreads) * static_cast<size_t>(kPerThread);
+    TEST_ASSERT(emitter.emitted_count() == expected_total);
+
+    std::istringstream iss(oss.str());
+    std::string line;
+    size_t lines = 0;
+    while (std::getline(iss, line)) {
+      auto parsed = grm::JsonValue::parse(line);
+      TEST_ASSERT(parsed.has_value());
+      TEST_ASSERT(parsed->is_object());
+      ++lines;
+    }
+    TEST_ASSERT(lines == expected_total);
+  }
+
+  // 2. JSON mode: valid single JSON array document
+  {
+    std::ostringstream oss;
+    grm::search_detail::StreamEmitter emitter(
+        true, grm::fmt::OutputFormat::Json, oss);
+    {
+      std::vector<std::jthread> threads;
+      threads.reserve(4);
+      for (int t = 0; t < 4; ++t) {
+        threads.emplace_back([&, t] {
+          for (int k = 0; k < 5; ++k) {
+            emitter.emit_chat("chats", {(t * 10) + k, "", "C", 0, 0});
+          }
+        });
+      }
+    }
+    emitter.finish();
+    auto parsed = grm::JsonValue::parse(oss.str());
+    TEST_ASSERT(parsed.has_value());
+    TEST_ASSERT(parsed->is_array());
+    TEST_ASSERT(parsed->as_array().size() == 20);
+  }
+
+  // 3. CSV mode: single header + exact row count
+  {
+    std::ostringstream oss;
+    grm::search_detail::StreamEmitter emitter(true, grm::fmt::OutputFormat::Csv,
+                                              oss);
+    {
+      std::vector<std::jthread> threads;
+      threads.reserve(4);
+      for (int t = 0; t < 4; ++t) {
+        threads.emplace_back([&, t] {
+          for (int k = 0; k < 5; ++k) {
+            emitter.emit_user({(t * 10) + k, "Alice", "", "", "", ""});
+          }
+        });
+      }
+    }
+    emitter.finish();
+    std::istringstream iss(oss.str());
+    std::string line;
+    size_t lines = 0;
+    while (std::getline(iss, line)) {
+      if (lines == 0) {
+        TEST_ASSERT(line == "domain,id,title,sender,date_iso,text");
+      }
+      ++lines;
+    }
+    TEST_ASSERT(lines == 21);
+  }
+
+  std::cout << "[TEST PASS] test_stream_emitter_multithread_integrity\n";
 }
 
 int main() {
@@ -433,7 +579,9 @@ int main() {
   test_search_formatter();
   test_search_cli_validation();
   test_search_stream_type_and_payload_helpers();
-  test_bounded_worker_pool();
+  test_resolve_search_message_filter_and_file_merge();
+  test_bounded_worker_pool_and_nested_tasks();
+  test_stream_emitter_multithread_integrity();
   std::cout << "All search unit tests passed successfully!\n";
   return 0;
 }
