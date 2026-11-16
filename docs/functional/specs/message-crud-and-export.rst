@@ -63,7 +63,22 @@ The system must support full CRUD management for messages in chats and forum top
 
 [FUNC-006] Message Export Engine
 --------------------------------
-The system must export chat and topic histories to structured files:
+The system must export chat and topic histories to structured and human-readable transcript files with optional media bundling:
 
-1. ``grm msg export [-f|--format csv|json|jsonl|markdown] [-o|--output <file>] [-t|--topic <id>] [-n|--limit <N>] [-S|--since <time>] [--until <time>] [-F|--filter <pattern>] [-r|--reverse] <chat_id>``:
-   Extract up to ``N`` filtered messages and write to JSON, JsonL/NDJSON, CSV, or Markdown output.
+1. ``grm msg export [-f|--format csv|json|jsonl|markdown|html|txt] [-o|--output <file>] [-t|--topic <id>] [-n|--limit <N>]``
+   ``[-S|--since <time>] [--until <time>] [-F|--filter <pattern>] [--sender <user_or_chat_id>] [--with-media <dir>]``
+   ``[-r|--reverse] <chat_id>``: Extract up to ``N`` filtered messages and write to JSON, JsonL/NDJSON, CSV, Markdown,
+   standalone HTML, or plain-text transcripts via ``Exporter``.
+2. **Export Filtering**: Supports ``--since``, ``--until``, ``--filter`` (regex/substring text filter), and ``--sender``
+   (restrict exported messages to a specific sender ID or username).
+3. **Export Formats**:
+
+   - ``json``/``jsonl``: Programmatic JSON array or newline-delimited JSON records.
+   - ``csv``: RFC 4180 escaped CSV records.
+   - ``markdown``: GitHub Flavored Markdown transcript.
+   - ``html``: Self-contained HTML5 transcript with escaped message text, sender headers, timestamps, and relative media links
+     when ``--with-media`` is provided.
+   - ``txt``: Clean chronological plain-text transcript (``[ISO-8601] Sender: body``).
+
+4. **Media Attachment Bundling (``--with-media <dir>``)**: Downloads attached media files from exported messages into
+   ``<dir>`` (creating the directory if absent) and records sanitized relative attachment paths in exported records/transcripts.

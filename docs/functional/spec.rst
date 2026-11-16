@@ -17,6 +17,8 @@ grm Functional Specification
    specs/cli-subcommand-help-and-autocompletion
    specs/output-formatting-and-llm-modes
    specs/automation-profiles-and-config
+   specs/live-watch-and-daemon-ipc
+   specs/member-invite-user-session-admin
 
 Overview
 ========
@@ -41,4 +43,7 @@ Core Functional Requirements
 * **[FUNC-014]**: Universal Cross-Domain Search (Unified server-side and local search across chats, messages, and contacts).
 * **[FUNC-015]**: Telegram Stories & Custom Emoji Status Management (Full story lifecycle, interactive sticker overlays, viewers analytics, profile pinning, reactions, privacy management, stealth mode, and custom status badges).
 * **[FUNC-016]**: Automation, Multi-Profile Isolation, Configuration Management & Diagnostics (``--profile``, ``--dry-run``, ``--fields``, ``--stdin``/``--batch``, ``config``, ``doctor``, semantic exit codes, and structured JSON/JsonL mutation/error output).
+* **[FUNC-017]**: Live Event Watch Stream (``grm watch``/``grm msg tail``) & Persistent Profile Daemon IPC (``grm daemon``).
+* **[FUNC-018]**: Member Moderation, Invite Link & Join Request Workflows, User/Contact/Saved-Tag Management, and Active
+  Session Control (``grm member``, ``grm invite``, ``grm user``, ``grm session``).
 

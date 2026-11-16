@@ -19,6 +19,8 @@ grm Technical Architecture
    specs/threat-model
    specs/release-procedure
    specs/automation-profiles-architecture
+   specs/daemon-ipc-and-watch-architecture
+   specs/administration-suites-architecture
 
 Architectural Blueprint
 =======================
@@ -66,5 +68,11 @@ Technical Traceability Matrix
 +-------------------+----------------------------+-----------------------+
 | ``[TECH-011]``    | Automation, Profiles &     | ``[FUNC-016]``        |
 |                   | Exit-Code Engine           |                       |
++-------------------+----------------------------+-----------------------+
+| ``[TECH-012]``    | Daemon IPC & Live Watch    | ``[FUNC-017]``        |
+|                   | Engine                     |                       |
++-------------------+----------------------------+-----------------------+
+| ``[TECH-013]``    | Administration Suites &    | ``[FUNC-018]``        |
+|                   | TDLib 1.8.70 Payloads      |                       |
 +-------------------+----------------------------+-----------------------+
 

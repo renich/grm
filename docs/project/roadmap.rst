@@ -15,6 +15,7 @@ grm Project Roadmap
    roadmaps/phase-8-packaging
    roadmaps/phase-9-stories-and-status
    roadmaps/phase-10-automation-rich-messaging-and-tdlib-1.8.70
+   roadmaps/phase-11-daemon-watch-admin-and-search-export
    development-workflow
    release-procedure
    audits/index
@@ -36,5 +37,14 @@ Phase Breakdown
 * **Phase 7 (Rich Text, Topic Emojis & Branding)**: Telegram Rich Text Entities, Supergroup Custom Topic Emojis, and Crystal Shard Visual Brand Assets. *(Completed & Deployed)*
 * **Phase 8 (Automated Release Pipeline & FHS 3.0 Packaging)**: Tag-Triggered GitLab/GitHub Release Pipelines, POSIX Release Notes Extraction, and FHS 3.0/XDG Base Directory User Packaging. *(Completed & Deployed)*
 * **Phase 9 (Stories & Custom Emoji Status Management)**: Photo/Video Stories, Interactive Sticker Overlays, Analytics, Pinning, Reactions, Privacy/Stealth Controls, Custom Emoji Status Badges, and Upstream Fallback Architecture. *(Completed & Deployed)*
-* **Phase 10 (v0.11.0 Automation, Rich Messaging, Symmetry & TDLib 1.8.70)**: Isolated XDG profiles, ``config``/``doctor``, semantic exit codes, ``--dry-run``/``--fields``/``--batch``, structured JSON/JsonL mutation/error payloads, full ``Uploader`` media/album parity, message reactions/scheduling/drafts/links/read-receipts, CRUD symmetry across ``auth``/``chat``/``folder``/``topic``/``file``/``search``/``status``, and option-complete Bash/Zsh/Fish completions. *(In Progress)*
+* **Phase 10 (v0.11.0 Automation, Rich Messaging, Symmetry & TDLib 1.8.70)**: Isolated XDG profiles, ``config``/``doctor``,
+  semantic exit codes, ``--dry-run``/``--fields``/``--batch``, structured JSON/JsonL mutation/error payloads, full ``Uploader``
+  media/album parity, message reactions/scheduling/drafts/links/read-receipts, CRUD symmetry across
+  ``auth``/``chat``/``folder``/``topic``/``file``/``search``/``status``, and option-complete Bash/Zsh/Fish completions.
+  *(Completed & Deployed)*
+* **Phase 11 (v0.12.0 Daemon IPC, Live Watch, Admin Suites & Search/Export)**: Persistent per-profile ``AF_UNIX`` daemon
+  (``grm daemon``), real-time TDLib event streaming (``grm watch``/``grm msg tail`` with safe ``--exec``), modular
+  ``member``/``invite``/``user``/``session`` administration suites, bounded parallel search with progressive NDJSON streaming,
+  and ``Exporter`` ``html``/``txt`` transcripts with ``--with-media`` bundling (see
+  `Phase 11 Roadmap <roadmaps/phase-11-daemon-watch-admin-and-search-export.rst>`_). *(In Progress)*
 
