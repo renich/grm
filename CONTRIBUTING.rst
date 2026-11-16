@@ -18,7 +18,7 @@ Core Engineering Precepts
 * **DRY (Don't Repeat Yourself)**: Consolidate duplicated logic into reusable functions or domain helpers.
 * **SOLID**: Enforce single responsibility boundaries, composition over inheritance, and consumer-side interfaces.
 * **Boy Scout Rule**: Leave any code or documentation cleaner than you found it.
-* **Dual Human/AI UX**: Ensure CLI output supports both rich ANSI terminal interaction and structured machine parsing (JSON/NDJSON).
+* **Dual Human/AI UX**: Ensure CLI output supports both rich ANSI terminal interaction and structured machine parsing (JSON/NDJSON/CSV).
 
 Getting Started
 ===============
@@ -53,7 +53,7 @@ Feature Addition Procedure (9-Step Protocol)
 
 1. **Branching**: Create topic branch `git checkout -b feat/<feature-name>`.
 2. **Domain Interfaces**: Define clean C++23 interfaces in `include/grm/` (SOLID/KISS).
-3. **Single-Source Help**: Register `get_<module>_spec()` in `CommandRegistry` (`src/cmd_<module>.cpp` & `src/command_registry.cpp`) to auto-generate `--help`, `-F json --help`, and shell completions (`grm completion bash`).
+3. **Single-Source Help**: Register ``get_<module>_spec()`` in ``src/command_specs.cpp`` and ``CommandRegistry`` (``src/command_registry.cpp``) to auto-generate ``--help``, ``-F json --help``, and shell completions (``grm completion bash|zsh|fish``).
 4. **Documentation Sync**: Update man page (`docs/man/grm.1.rst`), user guide (`docs/user/grm.rst`), and `README.rst` (succinct & general). Verify syntax with `make doc-check`.
 5. **Automated Testing**: Add TDD test suite in `tests/` and register target in `CMakeLists.txt`.
 6. **Local Build & Test**: Run `make check` (100% CTest pass) and test `./build/grm` with live account.
