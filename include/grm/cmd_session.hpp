@@ -5,6 +5,7 @@
 
 #include "grm/cmd_admin_runtime.hpp"
 #include "grm/command_registry.hpp"
+#include "grm/command_specs.hpp"
 #include <cstdint>
 #include <expected>
 #include <iostream>
@@ -16,8 +17,6 @@ namespace grm {
 struct SessionTerminateOptions {
   int64_t session_id{0};
 };
-
-[[nodiscard]] CommandSpec get_session_spec();
 
 [[nodiscard]] bool
 parse_session_terminate_args(const std::vector<std::string> &args,

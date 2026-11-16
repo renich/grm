@@ -290,6 +290,125 @@ int main() {
     }
   }
 
+  // Test 19: Stage 3 routing for daemon, watch, msg tail, member, invite,
+  // user, and session
+  {
+    TEST_ASSERT(app.run({"daemon"}).value_or(-1) == 0);
+    TEST_ASSERT(app.run({"daemon", "--help"}).value_or(-1) == 0);
+    for (const auto &sub : {"run", "start", "stop", "status", "systemd"}) {
+      TEST_ASSERT(app.run({"daemon", sub, "--help"}).value_or(-1) == 0);
+    }
+    auto daemon_bad = app.run({"daemon", "bogus"});
+    TEST_ASSERT(!daemon_bad.has_value());
+    TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);
+
+    {
+      std::stringstream buf;
+      std::streambuf *old = std::cout.rdbuf(buf.rdbuf());
+      auto unit_res = app.run({"daemon", "systemd"});
+      std::cout.rdbuf(old);
+      TEST_ASSERT(unit_res.has_value() && *unit_res == 0);
+      TEST_ASSERT(buf.str().contains("ExecStart=/usr/bin/grm"));
+      TEST_ASSERT(buf.str().contains("daemon run"));
+    }
+
+    TEST_ASSERT(app.run({"watch", "--help"}).value_or(-1) == 0);
+    auto watch_bad = app.run({"watch", "--bogus-flag"});
+    TEST_ASSERT(!watch_bad.has_value());
+    TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);
+
+    auto watch_auth = app.run({"watch", "-t", "message", "-n", "1"});
+    TEST_ASSERT(!watch_auth.has_value());
+    TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Auth);
+
+    {
+      std::stringstream buf;
+      std::streambuf *old = std::cout.rdbuf(buf.rdbuf());
+      auto tail_help = app.run({"msg", "tail", "--help"});
+      std::cout.rdbuf(old);
+      TEST_ASSERT(tail_help.has_value() && *tail_help == 0);
+      TEST_ASSERT(buf.str().contains("Usage: grm msg tail"));
+    }
+    auto tail_bad = app.run({"msg", "tail", "--timeout", "0"});
+    TEST_ASSERT(!tail_bad.has_value());
+    TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);
+
+    auto tail_auth = app.run({"msg", "tail", "-t", "message"});
+    TEST_ASSERT(!tail_auth.has_value());
+    TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Auth);
+
+    TEST_ASSERT(app.run({"member"}).value_or(-1) == 0);
+    TEST_ASSERT(app.run({"member", "--help"}).value_or(-1) == 0);
+    for (const auto &sub : {
+             "ls",
+             "info",
+             "add",
+             "ban",
+             "unban",
+             "kick",
+             "promote",
+             "restrict",
+             "tag",
+             "transfer-owner",
+             "audit-log",
+         }) {
+      TEST_ASSERT(app.run({"member", sub, "--help"}).value_or(-1) == 0);
+    }
+    auto member_bad = app.run({"member", "bogus"});
+    TEST_ASSERT(!member_bad.has_value());
+    TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);
+
+    TEST_ASSERT(app.run({"invite"}).value_or(-1) == 0);
+    TEST_ASSERT(app.run({"invite", "--help"}).value_or(-1) == 0);
+    for (const auto &sub : {
+             "ls",
+             "create",
+             "edit",
+             "revoke",
+             "check",
+             "join",
+             "requests",
+             "approve",
+             "deny",
+         }) {
+      TEST_ASSERT(app.run({"invite", sub, "--help"}).value_or(-1) == 0);
+    }
+    auto invite_bad = app.run({"invite", "bogus"});
+    TEST_ASSERT(!invite_bad.has_value());
+    TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);
+
+    TEST_ASSERT(app.run({"user"}).value_or(-1) == 0);
+    TEST_ASSERT(app.run({"user", "--help"}).value_or(-1) == 0);
+    for (const auto &sub : {
+             "contacts",
+             "add-contact",
+             "rm-contact",
+             "import-contacts",
+             "info",
+             "photos",
+             "block",
+             "unblock",
+             "blocked",
+             "saved-tags",
+             "saved-tag-label",
+             "saved-search",
+         }) {
+      TEST_ASSERT(app.run({"user", sub, "--help"}).value_or(-1) == 0);
+    }
+    auto user_bad = app.run({"user", "bogus"});
+    TEST_ASSERT(!user_bad.has_value());
+    TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);
+
+    TEST_ASSERT(app.run({"session"}).value_or(-1) == 0);
+    TEST_ASSERT(app.run({"session", "--help"}).value_or(-1) == 0);
+    for (const auto &sub : {"ls", "terminate", "terminate-others"}) {
+      TEST_ASSERT(app.run({"session", sub, "--help"}).value_or(-1) == 0);
+    }
+    auto session_bad = app.run({"session", "bogus"});
+    TEST_ASSERT(!session_bad.has_value());
+    TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);
+  }
+
   // Test 7: login usage codes, --dry-run on login/logout, auth whoami,
   // and parse_formatted_text contracts
   {

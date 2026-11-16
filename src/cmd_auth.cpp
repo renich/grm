@@ -95,33 +95,6 @@ void launch_xdg_open(const std::string &path) {
 }
 
 std::expected<std::string, std::string>
-read_secure_password(std::string_view prompt) {
-  std::cout << prompt;
-  std::cout.flush();
-
-  std::string password;
-  bool got_password = false;
-  {
-    TermiosGuard guard;
-    while (std::getline(std::cin, password)) {
-      if (!password.empty() && password.back() == '\r') {
-        password.pop_back();
-      }
-      if (!password.empty()) {
-        got_password = true;
-        break;
-      }
-    }
-  }
-
-  std::cout << '\n';
-  if (!got_password) {
-    return std::unexpected("Authentication aborted (end-of-file on input).");
-  }
-  return password;
-}
-
-std::expected<std::string, std::string>
 read_password_from_file(const std::filesystem::path &path) {
   std::error_code ec;
   if (!std::filesystem::exists(path, ec) || ec) {
@@ -159,6 +132,33 @@ std::expected<std::string, std::string> read_password_from_stdin() {
 }
 
 } // namespace
+
+std::expected<std::string, std::string>
+App::read_secure_password(std::string_view prompt) {
+  std::cout << prompt;
+  std::cout.flush();
+
+  std::string password;
+  bool got_password = false;
+  {
+    TermiosGuard guard;
+    while (std::getline(std::cin, password)) {
+      if (!password.empty() && password.back() == '\r') {
+        password.pop_back();
+      }
+      if (!password.empty()) {
+        got_password = true;
+        break;
+      }
+    }
+  }
+
+  std::cout << '\n';
+  if (!got_password) {
+    return std::unexpected("Authentication aborted (end-of-file on input).");
+  }
+  return password;
+}
 
 std::expected<int, std::string> App::cmd_login() {
   if (config_.api_id == 0 || config_.api_hash.empty()) {

@@ -5,6 +5,7 @@
 
 #include "grm/cmd_admin_runtime.hpp"
 #include "grm/command_registry.hpp"
+#include "grm/command_specs.hpp"
 #include <cstdint>
 #include <expected>
 #include <iostream>
@@ -61,8 +62,6 @@ struct InviteProcessRequestOptions {
   bool all{false};
   bool approve{true};
 };
-
-[[nodiscard]] CommandSpec get_invite_spec();
 
 [[nodiscard]] bool parse_invite_ls_args(const std::vector<std::string> &args,
                                         InviteListOptions &opts,

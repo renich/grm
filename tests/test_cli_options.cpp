@@ -1,5 +1,7 @@
 // TestCliOptions validates GNU short & long option flag parsing across all
 // subcommands
+#include "grm/cmd_watch.hpp"
+#include "grm/config.hpp"
 #include "grm/list_options.hpp"
 #include <charconv>
 #include <cstdlib>
@@ -229,11 +231,35 @@ void test_list_options_parse() {
   std::cout << "[PASS] test_list_options_parse\n";
 }
 
+void test_daemon_and_watch_options_defaults() {
+  grm::CliOptions opts;
+  TEST_ASSERT(!opts.force_daemon);
+  TEST_ASSERT(!opts.no_daemon);
+
+  grm::Config cfg;
+  TEST_ASSERT(!cfg.daemon_auto_start);
+
+  grm::WatchOptions wopts;
+  std::string err;
+  TEST_ASSERT(
+      grm::parse_watch_args({"--chat=-100123", "--type=message,reaction",
+                             "--limit=10", "--timeout=2.5"},
+                            wopts, err));
+  TEST_ASSERT(wopts.chat_id == -100123);
+  TEST_ASSERT(wopts.matches_type("message"));
+  TEST_ASSERT(wopts.matches_type("reaction"));
+  TEST_ASSERT(!wopts.matches_type("story"));
+  TEST_ASSERT(wopts.limit == 10);
+  TEST_ASSERT(wopts.timeout_seconds == 2.5);
+  std::cout << "[PASS] test_daemon_and_watch_options_defaults\n";
+}
+
 int main() {
   std::cout << "Running test_cli_options...\n";
   test_msg_send_option_parsing();
   test_export_option_parsing();
   test_list_options_parse();
+  test_daemon_and_watch_options_defaults();
   std::cout << "All test_cli_options unit tests passed successfully.\n";
   return 0;
 }

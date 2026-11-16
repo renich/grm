@@ -46,7 +46,9 @@ Why grm?
 * **Dual Human/AI UX Engine**: Optimized both for interactive terminal use (ANSI TTY tables, color schemes) and automated AI agent workflows (JSON/JSONL/CSV output, ``--fields`` projection, ``--dry-run`` previews, and deterministic exit codes ``0``–``6``).
 * **Native TDLib Engine**: Direct C++ bindings to ``libtdjson`` for zero-hallucination, full MTProto protocol fidelity.
 * **Multi-Profile & Configuration Diagnostics**: Isolated multi-account TDLib profiles via ``--profile``/``GRM_PROFILE``, ``grm config``, and ``grm doctor``.
-* **Universal Cross-Domain Search Suite**: Fast multi-entity discovery across chats, supergroups, channels, users, messages, and files (``grm search``).
+* **Persistent Daemon & Live Watch**: Per-profile ``AF_UNIX`` NDJSON daemon (``grm daemon``), transparent IPC auto-routing (``--daemon``/``--no-daemon``), and injection-safe event streaming (``grm watch`` and ``grm msg tail``).
+* **Universal Cross-Domain Search Suite**: Bounded-pool parallel search and progressive streaming across chats, supergroups, channels, users, messages, and files (``grm search``).
+* **Administration Suites**: Complete member moderation, admin rights, tags, and audit logs (``grm member``), invite links and join requests (``grm invite``), contacts, blocklist, and Saved Messages tags (``grm user``), and active session management (``grm session``).
 * **Chat Folder Management**: Organize and filter chats by custom categories, invite links, and Telegram chat list folders (``grm folder``).
 * **Supergroup & Forum Topic First**: Complete lifecycle management for Telegram Supergroups, Forum Topics, custom emoji icons, and thread messages.
 * **Message & Media Forwarding Engine**: Full-fidelity message and album forwarding across chats and forum topics with copy mode and caption removal.
@@ -238,10 +240,20 @@ Usage Highlights
    # Send inline reply with native Telegram Markdown formatting (or preview via --dry-run)
    grm --dry-run msg send -r 42 -t 2 -1003750297693 "Deployment **successful** to production!"
 
-   # React to a message, manage synchronized drafts, and export history
+   # React to a message, manage synchronized drafts, and export history (JSONL/HTML/TXT with media)
    grm msg react -1003750297693 42 "👍"
    grm msg draft -t 2 -1003750297693 "WIP deployment notes"
-   grm msg export -f jsonl -o history.jsonl -t 2 -1003750297693
+   grm msg export -f html -o history.html --with-media ./media -t 2 -1003750297693
+
+   # Start per-profile daemon and stream live normalized events
+   grm daemon start
+   grm watch -t message,edit -n 10 -F jsonl
+
+   # Manage members, invite links, contacts/saved tags, and active sessions
+   grm member ls --filter admins -1003750297693
+   grm invite create --name "Ops Invite" --expire 7d -1003750297693
+   grm user saved-search --tag "🔥" -n 10
+   grm session ls
 
    # Upload media with spoiler/TTL or bulk download photos from a forum topic
    grm file upload -m --spoiler -t 2 -C "Preview" -1003750297693 shot.png

@@ -74,6 +74,12 @@ Global Options
 --dry-run
    Validate arguments and preview planned mutations without sending modifying TDLib requests.
 
+--daemon
+   Auto-start and route command through the persistent per-profile daemon over AF_UNIX IPC.
+
+--no-daemon
+   Bypass daemon IPC routing and execute the command directly in-process.
+
 -T, --test-dc
    Connect to Telegram Test Data Center (DC) environment.
 
@@ -135,20 +141,57 @@ grm login [-p|--phone <num>] [-k|--code <code>] [-q|--qr] [--password-file <path
 grm logout
    Log out from Telegram, terminate the active TDLib session, and clear local session state.
 
-grm config init [--api-id <id>] [--api-hash <hash>] [--profile <name>] [--format <fmt>] [--color <mode>] [--force]
+grm config init [--api-id <id>] [--api-hash <hash>] [--profile <name>] [--format <fmt>] [--color <mode>] [--sender-name-format <fmt>] [--force]
    Initialize a new ``config.json`` with secure ``0600`` permissions.
 
 grm config path
    Print resolved configuration file path and active profile paths.
 
 grm config get [<key>]
-   Display active configuration or retrieve a single setting.
+   Display active configuration or retrieve a single setting (supports ``daemon_auto_start``).
 
 grm config set <key> <value>
-   Update a configuration key in ``config.json``.
+   Update a configuration key in ``config.json`` (including ``daemon_auto_start``).
 
 grm doctor
    Run local environment, config, profile, credentials, and TDLib diagnostics.
+
+Profile Daemon & Live Watch
+---------------------------
+
+grm daemon run
+   Run the persistent per-profile TDLib AF_UNIX daemon in the foreground.
+
+grm daemon start
+   Start a detached background daemon for the active profile and await readiness.
+
+grm daemon stop
+   Gracefully stop the running profile daemon and remove its socket.
+
+grm daemon status
+   Display daemon reachability, PID, UID, socket path, ping latency, active watches, and uptime.
+
+grm daemon systemd [--exec-path <path>]
+   Print a ``systemd`` user unit template (``Type=simple``) for the active profile.
+
+grm watch [-c|--chat <id>] [-t|--type <types>] [--exec <cmd>] [-n|--limit <N>] [--timeout <sec>] [<chat_id>]
+   Stream live normalized TDLib events (``message``, ``edit``, ``delete``, ``reaction``, ``story``, ``chat``). Also aliased
+   as ``grm msg tail``.
+
+   -c, --chat <chat_id>
+      Filter events to a single chat ID.
+
+   -t, --type <types>
+      Comma-separated event types: ``message``, ``edit``, ``delete``, ``reaction``, ``story``, ``chat``, or ``all``.
+
+   --exec <cmd>
+      Spawn subprocess directly without ``/bin/sh``, piping event JSON on stdin and setting ``GRM_*`` environment variables.
+
+   -n, --limit <N>
+      Stop after emitting ``N`` events.
+
+   --timeout <sec>
+      Stop after ``<sec>`` seconds.
 
 Chat & Group Management
 -----------------------
@@ -276,11 +319,11 @@ grm msg unpin [-a|--all] <chat_id> [<message_ids...>]
    -a, --all
       Unpin all pinned messages in the chat.
 
-grm msg export [-f|--format csv|json|jsonl|ndjson] [-o|--output <file>] [-t|--topic <id>] [-n|--limit <N>] <chat_id>
-   Export chat or topic history to a CSV, JSON, or JSONL/NDJSON file.
+grm msg export [-f|--format csv|json|jsonl|ndjson|markdown|html|txt] [-o|--output <file>] [-t|--topic <id>] [-n|--limit <N>] [-S|--since <time>] [-U|--until <time>] [-F|--filter <pattern>] [--sender <pattern>] [--with-media <dir>] [-r|--reverse] <chat_id>
+   Export chat or topic history to CSV, JSON, JSONL/NDJSON, Markdown, standalone HTML, or plain text.
 
    -f, --format <fmt>
-      Export file format: ``csv``, ``json``, ``jsonl``, or ``ndjson``.
+      Export file format: ``csv``, ``json``, ``jsonl``, ``ndjson``, ``markdown``, ``html``, or ``txt``.
 
    -o, --output <file>
       Output target file path.
@@ -290,6 +333,21 @@ grm msg export [-f|--format csv|json|jsonl|ndjson] [-o|--output <file>] [-t|--to
 
    -n, --limit <N>
       Maximum number of messages to export.
+
+   -S, --since <time>, -U, --until <time>
+      Filter exported messages by start/end timestamp or duration.
+
+   -F, --filter <pattern>, --sender <pattern>
+      Filter exported messages by content or sender regex pattern.
+
+   --with-media <dir>
+      Download referenced media attachments into ``<dir>`` and record relative paths.
+
+   -r, --reverse
+      Export messages in reverse chronological order.
+
+grm msg tail [-c|--chat <id>] [-t|--type <types>] [--exec <cmd>] [-n|--limit <N>] [--timeout <sec>] [<chat_id>]
+   Stream live message and chat updates (alias for ``grm watch``).
 
 grm msg search [-t|--topic <id>] [-q|--query "<query>"] [-S|--since <time>] [-f|--filter <pat>] [--sender <pat>] [-n <N>] <chat_id>
    Search message history using query pattern or regex.
@@ -676,11 +734,17 @@ grm folder invite [ls|create|delete] [--create|--delete <link>] [-N|--name "<lab
 Universal Cross-Domain Search
 -----------------------------
 
-grm search <query> [-n|--limit <count>] [-o|--offset <count>] [-v|--verbose]
-   Execute an aggregated multi-domain search across chats, users, messages, and files.
+grm search <query> [-t|--type <all|bot|channel>] [-n|--limit <count>] [-o|--offset <count>] [--stream] [-v|--verbose]
+   Execute an aggregated parallel multi-domain search across chats, users, messages, and files.
+
+   -t, --type <kind>
+      Filter chat results by type: ``all``, ``bot``, or ``channel``.
+
+   --stream
+      Emit matching results progressively as workers resolve.
 
    -n, --limit <count>
-      Maximum search results per domain category (default: 20).
+      Maximum search results per domain category (default: 10).
 
    -o, --offset <count>
       Offset starting result index (default: 0).
@@ -688,16 +752,16 @@ grm search <query> [-n|--limit <count>] [-o|--offset <count>] [-v|--verbose]
    -v, --verbose
       Display verbose entity metadata.
 
-grm search chats <query> [-n|--limit <count>] [-o|--offset <count>] [-v|--verbose]
+grm search chats <query> [-t|--type <all|bot|channel>] [-n|--limit <count>] [-o|--offset <count>] [--stream] [-v|--verbose]
    Search public and private chats, supergroups, and broadcast channels.
 
-grm search supergroups <query> [-n|--limit <count>] [-o|--offset <count>] [-v|--verbose]
+grm search supergroups <query> [-n|--limit <count>] [-o|--offset <count>] [--stream] [-v|--verbose]
    Search supergroups specifically, including forum supergroups.
 
-grm search channels <query> [-n|--limit <count>] [-o|--offset <count>] [-v|--verbose]
+grm search channels <query> [-n|--limit <count>] [-o|--offset <count>] [--stream] [-v|--verbose]
    Search broadcast channels specifically.
 
-grm search msgs <query> [-c|--chat <chat_id>] [--topic <id>] [-t|--type <kind>] [-S|--since <time>] [-U|--until <time>] [options]
+grm search msgs <query> [-c|--chat <chat_id>] [--topic <id>] [-t|--type <kind>] [-S|--since <time>] [-U|--until <time>] [--stream] [options]
    Search message history globally across all chats or scoped to a specific chat/topic.
 
    -c, --chat <chat_id>
@@ -716,16 +780,135 @@ grm search msgs <query> [-c|--chat <chat_id>] [--topic <id>] [-t|--type <kind>] 
    --chat-list <main|archive>, --chat-type <private|group|channel|community>
       Scope global message search to chat list or chat type (cannot combine with ``-c``).
 
-grm search users <query> [-n|--limit <count>] [-o|--offset <count>] [-v|--verbose]
+grm search users <query> [-n|--limit <count>] [-o|--offset <count>] [--stream] [-v|--verbose]
    Search contacts, direct messages, and public user profiles.
 
-grm search files <query> [-t|--type <kind>] [-c|--chat <chat_id>] [--topic <id>] [-S|--since <time>] [-U|--until <time>] [options]
+grm search files <query> [-t|--type <kind>] [-c|--chat <chat_id>] [--topic <id>] [-S|--since <time>] [-U|--until <time>] [--stream] [options]
    Search file attachments and media across chats.
 
    -t, --type <type>
       Filter attachment type: ``doc``, ``document``, ``photo``, ``image``, ``video``, ``audio``, ``voice``, ``video_note``,
-      ``animation``, ``gif``, or ``all`` (default: ``doc``). Also supports ``--chat-list``, ``--chat-type``, ``-n``, ``-o``,
-      and ``-v``.
+      ``animation``, ``gif``, or ``all`` (default: ``doc``). Also supports ``--chat-list``, ``--chat-type``, ``--stream``,
+      ``-n``, ``-o``, and ``-v``.
+
+Member Moderation & Rights
+--------------------------
+
+grm member ls [-f|--filter <type>] [-q|--query <text>] [-t|--topic <id>] [-o|--offset <N>] [-n|--limit <N>] <chat_id>
+   List or search chat members (``recent``, ``admins``, ``banned``, ``restricted``, ``bots``, ``contacts``, ``mention``,
+   ``search``).
+
+grm member info <chat_id> <user_id>
+   Inspect member status, custom tag, and administrator rights.
+
+grm member add [-f|--forward-limit <N>] <chat_id> <user_ids...>
+   Add one or more users to a chat.
+
+grm member ban [--until <ts|duration>] [--revoke] <chat_id> <user_id>
+   Ban a member permanently or until a timestamp/duration.
+
+grm member unban <chat_id> <user_id>
+   Lift a ban on a member.
+
+grm member kick <chat_id> <user_id>
+   Remove a member without permanent ban.
+
+grm member promote [rights...] <chat_id> <user_id>
+   Grant or update granular administrator rights (e.g. ``--all``, ``--manage-chat``, ``--pin-messages``, ``--manage-tags``,
+   ``--anonymous``).
+
+grm member restrict [permissions...] [--until <ts|duration>] <chat_id> <user_id>
+   Restrict member permissions (e.g. ``--no-send-messages``, ``--no-send-photos``, ``--until 24h``).
+
+grm member tag [--clear] <chat_id> <user_id> [<tag>]
+   Assign or clear a member custom tag.
+
+grm member transfer-owner [--password-file <path>|--password-stdin] <chat_id> <user_id>
+   Transfer chat ownership using 2FA cloud password.
+
+grm member audit-log [-q|--query <text>] [-f|--filter <types>] [-u|--user <id>] [--from-event <id>] [-n|--limit <N>] <chat_id>
+   Query chat administrative audit log.
+
+Invite Links & Join Requests
+----------------------------
+
+grm invite ls [--revoked] [--creator <user_id>] [-n|--limit <N>] <chat_id>
+   List active or revoked invite links.
+
+grm invite create [--name <label>] [--expire <ts|duration>] [--limit <N>] [--request] <chat_id>
+   Create a new chat invite link.
+
+grm invite edit [--name <label>] [--expire <ts|duration>] [--limit <N>] [--request|--no-request] <chat_id> <invite_link>
+   Modify an existing invite link.
+
+grm invite revoke <chat_id> <invite_link>
+   Revoke an invite link.
+
+grm invite check <invite_link>
+   Inspect invite link metadata without joining.
+
+grm invite join <invite_link>
+   Join a chat or submit a join request via invite link.
+
+grm invite requests [-l|--link <invite_link>] [-q|--query <text>] [-n|--limit <N>] <chat_id>
+   List pending join requests.
+
+grm invite approve [--all] [-l|--link <invite_link>] <chat_id> [<user_id>]
+   Approve a single or all pending join requests.
+
+grm invite deny [--all] [-l|--link <invite_link>] <chat_id> [<user_id>]
+   Deny a single or all pending join requests.
+
+User, Contacts, Blocklist & Saved Tags
+--------------------------------------
+
+grm user contacts
+   List address-book contacts.
+
+grm user add-contact --phone <number> --first-name <name> [--last-name <name>] [--note <text>] [--share-phone] [<user_id>]
+   Add or update a contact.
+
+grm user rm-contact <user_ids...>
+   Remove contacts by user ID.
+
+grm user import-contacts [-f|--file <json|csv>] [--format json|csv]
+   Batch-import contacts from JSON/CSV file or stdin.
+
+grm user info <user_id|@username>
+   Inspect user profile and full info.
+
+grm user photos [-o|--offset <N>] [-n|--limit <N>] <user_id>
+   List user profile photos.
+
+grm user block [--stories] <sender_id>
+   Block a user or chat.
+
+grm user unblock <sender_id>
+   Unblock a user or chat.
+
+grm user blocked [--stories] [-o|--offset <N>] [-n|--limit <N>]
+   List blocked users and chats.
+
+grm user saved-tags [-t|--topic <saved_topic_id>]
+   List Saved Messages reaction tags.
+
+grm user saved-tag-label [--custom-emoji-id <id>] [--clear] <emoji> [<label>]
+   Set or clear a Saved Messages tag label.
+
+grm user saved-search [-t|--topic <saved_topic_id>] [--tag <emoji>] [--custom-emoji-id <id>] [-q|--query <text>] [--from-message <id>] [-o|--offset <N>] [-n|--limit <N>]
+   Search Saved Messages.
+
+Active Sessions
+---------------
+
+grm session ls
+   List active Telegram sessions.
+
+grm session terminate <session_id>
+   Terminate a specific active session.
+
+grm session terminate-others
+   Terminate all other active sessions except current.
 
 Shell Autocompletion
 --------------------
@@ -816,8 +999,10 @@ The following features and specifications have been implemented and verified:
 - [x] **File Upload & Download Engine**: ``grm file upload`` (8 media kinds, albums, spoilers, TTL) and ``grm file get [-a|-A|--all] <chat_id> [<message_ids...>]``.
 - [x] **Message Lifecycle & Automation**: ``react``, ``reactions``, ``scheduled``, ``read``, ``draft``, ``link``, ``--stdin``, ``--batch``, ``--dry-run``, and ``--fields``.
 - [x] **Chat Folder Management**: Full CRUD plus ``info`` and ``invite`` via ``grm folder``.
-- [x] **Universal Cross-Domain Search**: Multi-domain search via ``grm search [chats|supergroups|channels|msgs|users|files]``.
+- [x] **Universal Cross-Domain Search**: Bounded-pool parallel search and progressive streaming via ``grm search [chats|supergroups|channels|msgs|users|files]``.
 - [x] **Story & Emoji Status Management**: Full lifecycle support via ``grm story`` and ``grm status`` (including ``current``).
+- [x] **Profile Daemon & Live Watch**: Persistent per-profile AF_UNIX NDJSON daemon (``grm daemon``), auto-routing (``--daemon``/``--no-daemon``), and injection-safe ``grm watch`` (aliased as ``grm msg tail``).
+- [x] **Administration Suites**: Member moderation (``grm member``), invite links and join requests (``grm invite``), contacts/blocklist/saved tags (``grm user``), and active sessions (``grm session``).
 
 Exit Status
 ===========

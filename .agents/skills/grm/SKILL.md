@@ -103,6 +103,8 @@ grm [GLOBAL_OPTIONS] <COMMAND> [<SUBCOMMAND>] [OPTIONS] [ARGS]
 - `-c, --config <file>`: Override configuration file path.
 - `--profile <name>`: Select isolated session profile (overrides `GRM_PROFILE` and config default).
 - `--dry-run`: Validate and preview planned mutations without executing TDLib mutating calls.
+- `--daemon`: Auto-start and route command through per-profile daemon over `AF_UNIX` IPC.
+- `--no-daemon`: Bypass daemon IPC routing and execute directly in-process.
 - `-T, --test-dc`: Connect to Telegram Test Data Center environment.
 - `-F, --format <fmt>`: Output format (`human`, `markdown`, `json`, `jsonl`, `ndjson`, `plain`, `csv`).
 - `-p, -P, --pretty`: Pretty-print JSON output when combined with `-F json`.
@@ -123,7 +125,14 @@ grm config init --api-id 123456 --api-hash "<hash>" --profile default
 grm config path
 grm config get
 grm config set format json
+grm config set daemon_auto_start true
 grm doctor
+
+# Manage persistent per-profile daemon & systemd unit
+grm daemon start
+grm daemon status -F json
+grm daemon systemd > ~/.config/systemd/user/grm-default.service
+grm daemon stop
 
 # Interactive or non-interactive login (with optional --profile isolation)
 grm login
@@ -211,6 +220,8 @@ grm msg draft -t 2 --clear -1002312480906
 grm msg link --thread -1002312480906 3801088000
 grm msg search -q "outage" -n 10 -1002312480906
 grm msg export -f jsonl -o /tmp/history.jsonl -n 500 -1002312480906
+grm msg export -f html -o /tmp/history.html --since "7 days ago" --with-media /tmp/media -1002312480906
+grm msg tail -t message,edit -n 10 -1002312480906
 
 # Pin/unpin and delete messages
 grm msg pin --silent --only-for-self -1002312480906 3801088000
@@ -294,10 +305,11 @@ grm folder delete 4
 Unified server-side and local search across all Telegram domains.
 
 ```bash
-# Search chats, supergroups, channels, and users
-grm search chats "devops" -n 10 -F json
-grm search supergroups "linux" -n 15
-grm search channels "security" -n 10
+# Search chats, supergroups, channels, and users (supports --stream and --offset)
+grm search "devops" --stream -F jsonl -n 10
+grm search chats "bot" --type bot -n 10 -F json
+grm search supergroups "linux" -n 15 -o 0
+grm search channels "security" -n 10 --stream
 grm search users "renich" -n 5
 
 # Search messages globally (with chat-list/chat-type) or scoped to chat/topic/kind/date
@@ -355,7 +367,66 @@ grm status clear
 
 ---
 
-### 5.10 Shell Autocompletion (`completion`)
+### 5.10 Live Event Watching (`watch`)
+
+Stream normalized TDLib updates (`message`, `edit`, `delete`, `reaction`, `story`, `chat`) with optional shell-free `--exec`:
+
+```bash
+grm watch -t message,edit -n 20 -F jsonl
+grm watch -c -1002312480906 --timeout 30 --exec '/usr/local/bin/on_event.bash'
+```
+
+---
+
+### 5.11 Administration Suites (`member`, `invite`, `user`, `session`)
+
+```bash
+# Members, rights, restrictions, tags, ownership transfer, and audit log
+grm member ls --filter admins -n 50 -1002312480906
+grm member info -1002312480906 123456789
+grm member add -1002312480906 123456789
+grm member promote --manage-chat --pin-messages --manage-tags -1002312480906 123456789
+grm member restrict --no-send-messages --until 24h -1002312480906 123456789
+grm member ban --until 7d --revoke -1002312480906 123456789
+grm member unban -1002312480906 123456789
+grm member kick -1002312480906 123456789
+grm member tag -1002312480906 123456789 "On-Call SRE"
+grm member transfer-owner --password-file ~/.secret/tg2fa -1002312480906 123456789
+grm member audit-log -f promotions,bans -n 25 -1002312480906
+
+# Invite links and pending join requests
+grm invite ls -1002312480906
+grm invite create --name "Ops Onboarding" --expire 7d --request -1002312480906
+grm invite edit --limit 50 -1002312480906 "https://t.me/+..."
+grm invite check "https://t.me/+..."
+grm invite join "https://t.me/+..."
+grm invite requests -1002312480906
+grm invite approve --all -1002312480906
+grm invite deny -1002312480906 123456789
+grm invite revoke -1002312480906 "https://t.me/+..."
+
+# Users, contacts, blocklist, and Saved Messages tags
+grm user contacts -F json
+grm user add-contact --phone +523312345678 --first-name "Alice" --note "SRE"
+grm user import-contacts --file contacts.csv
+grm user info @username
+grm user photos 123456789
+grm user block --stories 123456789
+grm user blocked
+grm user unblock 123456789
+grm user saved-tags
+grm user saved-tag-label "🔥" "Incidents"
+grm user saved-search --tag "🔥" -n 20
+
+# Active Telegram sessions
+grm session ls -F json
+grm session terminate 987654321
+grm session terminate-others
+```
+
+---
+
+### 5.12 Shell Autocompletion (`completion`)
 
 Generate shell completion scripts directly from the C++ `CommandRegistry`:
 

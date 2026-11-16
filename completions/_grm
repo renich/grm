@@ -13,12 +13,18 @@ _grm() {
     'logout:Log out from Telegram and terminate TDLib session'
     'config:Initialize, inspect, and update grm configuration'
     'doctor:Run local environment, config, profile, and TDLib diagnostics'
+    'daemon:Manage persistent per-profile TDLib AF_UNIX IPC daemon'
+    'watch:Stream live normalized TDLib updates with optional subprocess --exec'
     'chat:Manage Telegram chats, groups, and channels'
     'msg:Inspect, send, edit, search, pin, and export messages'
     'topic:Manage supergroup forum topics'
     'file:Inspect, upload, and download attachments and media files'
     'folder:Manage Telegram chat folders and organization filters'
     'search:Universal cross-domain search across chats, supergroups, channels, users, messages, and files'
+    'member:Inspect and moderate chat members, rights, tags, ownership, and audit logs'
+    'invite:Manage chat invite links and pending join requests'
+    'user:Manage contacts, user profiles, blocklist, and Saved Messages tags'
+    'session:Inspect and terminate active Telegram sessions'
     'story:Manage and publish Telegram Stories'
     'status:Manage Telegram custom emoji statuses'
     'completion:Generate shell autocompletion script for bash, zsh, or fish'
@@ -35,6 +41,8 @@ _grm() {
     '--profile[Active profile name (default: default)]:value:' \
     '(-T --test-dc)'{-T,--test-dc}'[Connect to Telegram Test Data Center environment]' \
     '--dry-run[Preview mutating operations without sending to Telegram]' \
+    '--daemon[Auto-start and route command through per-profile daemon]' \
+    '--no-daemon[Bypass daemon and execute command directly in-process]' \
     '(-F --format)'{-F,--format}'[Output format: human, markdown, json, jsonl, plain, csv (default: auto)]:value:(human markdown json jsonl plain csv)' \
     '(-p -P --pretty)'{-p,-P,--pretty}'[Pretty-print JSON output formatting (with -F json)]' \
     '--fields[Comma-separated field projection for structured/table output]:value:' \
@@ -102,6 +110,7 @@ _grm() {
                   '--profile[Default profile name]:value:' \
                   '--format[Default output format]:value:(auto human markdown json jsonl plain csv)' \
                   '--color[Default color mode]:value:(auto always never)' \
+                  '--sender-name-format[Default sender name format (username or fullname)]:value:(username fullname)' \
                   '--force[Overwrite existing config file]' \
                   '(-h --help)'{-h,--help}'[Show config init help]'
                 ;;
@@ -123,6 +132,44 @@ _grm() {
         doctor)
           _arguments -s \
             '(-h --help)'{-h,--help}'[Show doctor help message]'
+          ;;
+        daemon)
+          if (( CURRENT == 2 )); then
+            _arguments '1:subcommand:(run start stop status systemd)'
+          else
+            case $words[2] in
+              run)
+                _arguments -s \
+                  '(-h --help)'{-h,--help}'[Show daemon run help]'
+                ;;
+              start)
+                _arguments -s \
+                  '(-h --help)'{-h,--help}'[Show daemon start help]'
+                ;;
+              stop)
+                _arguments -s \
+                  '(-h --help)'{-h,--help}'[Show daemon stop help]'
+                ;;
+              status)
+                _arguments -s \
+                  '(-h --help)'{-h,--help}'[Show daemon status help]'
+                ;;
+              systemd)
+                _arguments -s \
+                  '--exec-path[Path to grm executable in unit file (default: /usr/bin/grm)]:file:_files' \
+                  '(-h --help)'{-h,--help}'[Show daemon systemd help]'
+                ;;
+            esac
+          fi
+          ;;
+        watch)
+          _arguments -s \
+            '(-c --chat)'{-c,--chat}'[Filter events to a single chat ID]:value:' \
+            '(-t --type)'{-t,--type}'[Filter event types: message, edit, delete, reaction, story, chat, all (default: all)]:value:(message edit delete reaction story chat all)' \
+            '--exec[Spawn command per event (JSON on stdin, GRM_* env vars, no shell)]:value:' \
+            '(-n --limit)'{-n,--limit}'[Stop after emitting N events]:value:' \
+            '--timeout[Stop after <sec> seconds]:value:' \
+            '(-h --help)'{-h,--help}'[Show watch help message]'
           ;;
         chat)
           if (( CURRENT == 2 )); then
@@ -210,7 +257,7 @@ _grm() {
           ;;
         msg)
           if (( CURRENT == 2 )); then
-            _arguments '1:subcommand:(ls send forward info edit search export pin unpin delete react reactions scheduled read draft link)'
+            _arguments '1:subcommand:(ls send forward info edit search export tail pin unpin delete react reactions scheduled read draft link)'
           else
             case $words[2] in
               ls)
@@ -291,11 +338,26 @@ _grm() {
                 ;;
               export)
                 _arguments -s \
-                  '(-f --format)'{-f,--format}'[Export format: csv, json, jsonl, or ndjson (default: json)]:value:(csv json jsonl ndjson)' \
+                  '(-f --format)'{-f,--format}'[Export format: csv, json, jsonl, ndjson, markdown, html, or txt (default: json)]:value:(csv json jsonl ndjson markdown html txt)' \
                   '(-o --output)'{-o,--output}'[Destination export filepath]:file:_files' \
                   '(-t --topic)'{-t,--topic}'[Target specific forum topic thread ID]:value:' \
                   '(-n --limit)'{-n,--limit}'[Maximum messages to export]:value:' \
+                  '(-S --since)'{-S,--since}'[Export messages at or after timestamp/duration]:value:' \
+                  '(-U --until)'{-U,--until}'[Export messages at or before timestamp/duration]:value:' \
+                  '(-F --filter)'{-F,--filter}'[Filter messages by text or sender pattern (regex)]:value:' \
+                  '--sender[Filter messages by sender name, @username, or ID]:value:' \
+                  '--with-media[Download media attachments into <dir> and link paths]:value:' \
+                  '(-r --reverse)'{-r,--reverse}'[Export messages in reverse chronological order]' \
                   '(-h --help)'{-h,--help}'[Show export help message]'
+                ;;
+              tail)
+                _arguments -s \
+                  '(-c --chat)'{-c,--chat}'[Filter events to a single chat ID]:value:' \
+                  '(-t --type)'{-t,--type}'[Filter event types: message, edit, delete, reaction, story, chat, all (default: all)]:value:(message edit delete reaction story chat all)' \
+                  '--exec[Spawn command per event (JSON on stdin, GRM_* env vars, no shell)]:value:' \
+                  '(-n --limit)'{-n,--limit}'[Stop after emitting N events]:value:' \
+                  '--timeout[Stop after <sec> seconds]:value:' \
+                  '(-h --help)'{-h,--help}'[Show tail help message]'
                 ;;
               pin)
                 _arguments -s \
@@ -540,6 +602,8 @@ _grm() {
             case $words[2] in
               chats)
                 _arguments -s \
+                  '(-t --type)'{-t,--type}'[Filter chat type: all, bot, or channel]:value:(all bot channel)' \
+                  '--stream[Stream matching results progressively]' \
                   '(-n --limit)'{-n,--limit}'[Maximum search results (default: 20)]:value:' \
                   '(-o --offset)'{-o,--offset}'[Offset starting result index (default: 0)]:value:' \
                   '(-v --verbose)'{-v,--verbose}'[Show verbose search metadata]' \
@@ -547,6 +611,7 @@ _grm() {
                 ;;
               supergroups)
                 _arguments -s \
+                  '--stream[Stream matching results progressively]' \
                   '(-n --limit)'{-n,--limit}'[Maximum search results (default: 20)]:value:' \
                   '(-o --offset)'{-o,--offset}'[Offset starting result index (default: 0)]:value:' \
                   '(-v --verbose)'{-v,--verbose}'[Show verbose search metadata]' \
@@ -554,6 +619,7 @@ _grm() {
                 ;;
               channels)
                 _arguments -s \
+                  '--stream[Stream matching results progressively]' \
                   '(-n --limit)'{-n,--limit}'[Maximum search results (default: 20)]:value:' \
                   '(-o --offset)'{-o,--offset}'[Offset starting result index (default: 0)]:value:' \
                   '(-v --verbose)'{-v,--verbose}'[Show verbose search metadata]' \
@@ -568,6 +634,7 @@ _grm() {
                   '(-U --until)'{-U,--until}'[Filter messages up to date/duration]:value:' \
                   '--chat-list[Scope global search to chat list (main or archive)]:value:(main archive)' \
                   '--chat-type[Scope global search by chat type (private, group, channel, community)]:value:(private group channel community)' \
+                  '--stream[Stream matching results progressively]' \
                   '(-n --limit)'{-n,--limit}'[Maximum search results (default: 20)]:value:' \
                   '(-o --offset)'{-o,--offset}'[Offset starting result index (default: 0)]:value:' \
                   '(-v --verbose)'{-v,--verbose}'[Show verbose search metadata]' \
@@ -575,6 +642,7 @@ _grm() {
                 ;;
               users)
                 _arguments -s \
+                  '--stream[Stream matching results progressively]' \
                   '(-n --limit)'{-n,--limit}'[Maximum search results (default: 20)]:value:' \
                   '(-o --offset)'{-o,--offset}'[Offset starting result index (default: 0)]:value:' \
                   '(-v --verbose)'{-v,--verbose}'[Show verbose search metadata]' \
@@ -589,10 +657,280 @@ _grm() {
                   '(-U --until)'{-U,--until}'[Filter files up to date/duration]:value:' \
                   '--chat-list[Scope global search to chat list (main or archive)]:value:(main archive)' \
                   '--chat-type[Scope global search by chat type (private, group, channel, community)]:value:(private group channel community)' \
+                  '--stream[Stream matching results progressively]' \
                   '(-n --limit)'{-n,--limit}'[Maximum search results (default: 20)]:value:' \
                   '(-o --offset)'{-o,--offset}'[Offset starting result index (default: 0)]:value:' \
                   '(-v --verbose)'{-v,--verbose}'[Show verbose search metadata]' \
                   '(-h --help)'{-h,--help}'[Show search files help message]'
+                ;;
+            esac
+          fi
+          ;;
+        member)
+          if (( CURRENT == 2 )); then
+            _arguments '1:subcommand:(ls info add ban unban kick promote restrict tag transfer-owner audit-log)'
+          else
+            case $words[2] in
+              ls)
+                _arguments -s \
+                  '(-f --filter)'{-f,--filter}'[Member filter]:value:(recent admins banned restricted bots contacts mention search)' \
+                  '(-q --query)'{-q,--query}'[Search query]:value:' \
+                  '(-t --topic)'{-t,--topic}'[Forum topic ID]:value:' \
+                  '(-o --offset)'{-o,--offset}'[Pagination offset]:value:' \
+                  '(-n --limit)'{-n,--limit}'[Maximum results (1-200)]:value:' \
+                  '(-h --help)'{-h,--help}'[Show member ls help]'
+                ;;
+              info)
+                _arguments -s \
+                  '(-h --help)'{-h,--help}'[Show member info help]'
+                ;;
+              add)
+                _arguments -s \
+                  '(-f --forward-limit)'{-f,--forward-limit}'[Messages to forward to new member]:value:' \
+                  '(-h --help)'{-h,--help}'[Show member add help]'
+                ;;
+              ban)
+                _arguments -s \
+                  '--until[Expiration timestamp or duration]:value:' \
+                  '--revoke[Delete recent messages]' \
+                  '--no-revoke[Keep recent messages]' \
+                  '(-h --help)'{-h,--help}'[Show member ban help]'
+                ;;
+              unban)
+                _arguments -s \
+                  '(-h --help)'{-h,--help}'[Show member unban help]'
+                ;;
+              kick)
+                _arguments -s \
+                  '(-h --help)'{-h,--help}'[Show member kick help]'
+                ;;
+              promote)
+                _arguments -s \
+                  '--all[Grant all admin rights]' \
+                  '--can-be-edited[Allow editing admin rights]' \
+                  '--no-can-be-edited[Disallow editing admin rights]' \
+                  '--manage-chat[Manage chat access]' \
+                  '--change-info[Edit chat info]' \
+                  '--post-messages[Post messages]' \
+                  '--edit-messages[Edit messages]' \
+                  '--delete-messages[Delete messages]' \
+                  '--invite-users[Invite users]' \
+                  '--restrict-members[Restrict members]' \
+                  '--pin-messages[Pin messages]' \
+                  '--manage-topics[Manage forum topics]' \
+                  '--promote-members[Promote members]' \
+                  '--manage-video-chats[Manage video chats]' \
+                  '--post-stories[Post stories]' \
+                  '--edit-stories[Edit stories]' \
+                  '--delete-stories[Delete stories]' \
+                  '--manage-direct-messages[Manage direct messages]' \
+                  '--manage-tags[Manage member tags]' \
+                  '--send-welcome[Send welcome messages]' \
+                  '--anonymous[Remain anonymous]' \
+                  '(-h --help)'{-h,--help}'[Show member promote help]'
+                ;;
+              restrict)
+                _arguments -s \
+                  '--until[Restriction expiration timestamp or duration]:value:' \
+                  '--send-messages[Allow basic messages]' \
+                  '--send-audios[Allow sending audios]' \
+                  '--send-documents[Allow sending documents]' \
+                  '--send-photos[Allow sending photos]' \
+                  '--send-videos[Allow sending videos]' \
+                  '--send-video-notes[Allow sending video notes]' \
+                  '--send-voice-notes[Allow sending voice notes]' \
+                  '--send-polls[Allow sending polls]' \
+                  '--send-other[Allow stickers/GIFs]' \
+                  '--add-previews[Allow link previews]' \
+                  '--react[Allow message reactions]' \
+                  '--edit-tag[Allow editing own tag]' \
+                  '--change-info[Allow changing info]' \
+                  '--invite-users[Allow inviting users]' \
+                  '--pin-messages[Allow pinning messages]' \
+                  '--create-topics[Allow creating topics]' \
+                  '(-h --help)'{-h,--help}'[Show member restrict help]'
+                ;;
+              tag)
+                _arguments -s \
+                  '--clear[Clear existing custom tag]' \
+                  '(-h --help)'{-h,--help}'[Show member tag help]'
+                ;;
+              transfer-owner)
+                _arguments -s \
+                  '--password-file[Read 2FA password from file]:file:_files' \
+                  '--password-stdin[Read 2FA password from stdin]' \
+                  '(-h --help)'{-h,--help}'[Show member transfer-owner help]'
+                ;;
+              audit-log)
+                _arguments -s \
+                  '(-q --query)'{-q,--query}'[Search query]:value:' \
+                  '(-f --filter)'{-f,--filter}'[Comma-separated event filter types]:value:' \
+                  '(-u --user)'{-u,--user}'[Filter by actor user ID(s)]:value:' \
+                  '--from-event[Pagination starting event ID]:value:' \
+                  '(-n --limit)'{-n,--limit}'[Maximum events (1-100)]:value:' \
+                  '(-h --help)'{-h,--help}'[Show member audit-log help]'
+                ;;
+            esac
+          fi
+          ;;
+        invite)
+          if (( CURRENT == 2 )); then
+            _arguments '1:subcommand:(ls create edit revoke check join requests approve deny)'
+          else
+            case $words[2] in
+              ls)
+                _arguments -s \
+                  '--revoked[List revoked invite links]' \
+                  '--creator[Filter by creator user ID]:value:' \
+                  '(-n --limit)'{-n,--limit}'[Maximum links to return (1-100)]:value:' \
+                  '(-h --help)'{-h,--help}'[Show invite ls help]'
+                ;;
+              create)
+                _arguments -s \
+                  '--name[Invite link label]:value:' \
+                  '--expire[Link expiration timestamp or duration]:value:' \
+                  '--limit[Maximum member join limit (0-99999)]:value:' \
+                  '--request[Require admin approval for join requests]' \
+                  '(-h --help)'{-h,--help}'[Show invite create help]'
+                ;;
+              edit)
+                _arguments -s \
+                  '--name[Invite link label]:value:' \
+                  '--expire[Link expiration timestamp or duration]:value:' \
+                  '--limit[Maximum member join limit (0-99999)]:value:' \
+                  '--request[Require admin approval for join requests]' \
+                  '--no-request[Disable join-request approval requirement]' \
+                  '(-h --help)'{-h,--help}'[Show invite edit help]'
+                ;;
+              revoke)
+                _arguments -s \
+                  '(-h --help)'{-h,--help}'[Show invite revoke help]'
+                ;;
+              check)
+                _arguments -s \
+                  '(-h --help)'{-h,--help}'[Show invite check help]'
+                ;;
+              join)
+                _arguments -s \
+                  '(-h --help)'{-h,--help}'[Show invite join help]'
+                ;;
+              requests)
+                _arguments -s \
+                  '(-l --link)'{-l,--link}'[Filter by invite link URL]:value:' \
+                  '(-q --query)'{-q,--query}'[Filter by requester name/username]:value:' \
+                  '(-n --limit)'{-n,--limit}'[Maximum requests (1-100)]:value:' \
+                  '(-h --help)'{-h,--help}'[Show invite requests help]'
+                ;;
+              approve)
+                _arguments -s \
+                  '--all[Approve all pending join requests]' \
+                  '(-l --link)'{-l,--link}'[Scope --all approval to invite link]:value:' \
+                  '(-h --help)'{-h,--help}'[Show invite approve help]'
+                ;;
+              deny)
+                _arguments -s \
+                  '--all[Deny all pending join requests]' \
+                  '(-l --link)'{-l,--link}'[Scope --all denial to invite link]:value:' \
+                  '(-h --help)'{-h,--help}'[Show invite deny help]'
+                ;;
+            esac
+          fi
+          ;;
+        user)
+          if (( CURRENT == 2 )); then
+            _arguments '1:subcommand:(contacts add-contact rm-contact import-contacts info photos block unblock blocked saved-tags saved-tag-label saved-search)'
+          else
+            case $words[2] in
+              contacts)
+                _arguments -s \
+                  '(-h --help)'{-h,--help}'[Show user contacts help]'
+                ;;
+              add-contact)
+                _arguments -s \
+                  '--phone[Contact phone number]:value:' \
+                  '--first-name[First name]:value:' \
+                  '--last-name[Last name]:value:' \
+                  '--note[Contact note text]:value:' \
+                  '--share-phone[Share phone number]' \
+                  '(-h --help)'{-h,--help}'[Show user add-contact help]'
+                ;;
+              rm-contact)
+                _arguments -s \
+                  '(-h --help)'{-h,--help}'[Show user rm-contact help]'
+                ;;
+              import-contacts)
+                _arguments -s \
+                  '(-f --file)'{-f,--file}'[Input JSON/CSV file path (or - for stdin)]:file:_files' \
+                  '--format[Input format (json|csv)]:value:(json csv)' \
+                  '(-h --help)'{-h,--help}'[Show user import-contacts help]'
+                ;;
+              info)
+                _arguments -s \
+                  '(-h --help)'{-h,--help}'[Show user info help]'
+                ;;
+              photos)
+                _arguments -s \
+                  '(-o --offset)'{-o,--offset}'[Pagination offset]:value:' \
+                  '(-n --limit)'{-n,--limit}'[Maximum photos (1-100)]:value:' \
+                  '(-h --help)'{-h,--help}'[Show user photos help]'
+                ;;
+              block)
+                _arguments -s \
+                  '--stories[Block from viewing stories only]' \
+                  '(-h --help)'{-h,--help}'[Show user block help]'
+                ;;
+              unblock)
+                _arguments -s \
+                  '(-h --help)'{-h,--help}'[Show user unblock help]'
+                ;;
+              blocked)
+                _arguments -s \
+                  '--stories[List story-blocked senders]' \
+                  '(-o --offset)'{-o,--offset}'[Pagination offset]:value:' \
+                  '(-n --limit)'{-n,--limit}'[Maximum results (1-100)]:value:' \
+                  '(-h --help)'{-h,--help}'[Show user blocked help]'
+                ;;
+              saved-tags)
+                _arguments -s \
+                  '(-t --topic)'{-t,--topic}'[Saved Messages topic ID]:value:' \
+                  '(-h --help)'{-h,--help}'[Show user saved-tags help]'
+                ;;
+              saved-tag-label)
+                _arguments -s \
+                  '--custom-emoji-id[Custom emoji ID for tag]:value:' \
+                  '--clear[Clear existing tag label]' \
+                  '(-h --help)'{-h,--help}'[Show user saved-tag-label help]'
+                ;;
+              saved-search)
+                _arguments -s \
+                  '(-t --topic)'{-t,--topic}'[Saved Messages topic ID]:value:' \
+                  '--tag[Reaction tag emoji]:value:' \
+                  '--custom-emoji-id[Custom emoji tag ID]:value:' \
+                  '(-q --query)'{-q,--query}'[Search query]:value:' \
+                  '--from-message[Starting message ID]:value:' \
+                  '(-o --offset)'{-o,--offset}'[Offset (<= 0)]:value:' \
+                  '(-n --limit)'{-n,--limit}'[Maximum results (1-100)]:value:' \
+                  '(-h --help)'{-h,--help}'[Show user saved-search help]'
+                ;;
+            esac
+          fi
+          ;;
+        session)
+          if (( CURRENT == 2 )); then
+            _arguments '1:subcommand:(ls terminate terminate-others)'
+          else
+            case $words[2] in
+              ls)
+                _arguments -s \
+                  '(-h --help)'{-h,--help}'[Show session ls help]'
+                ;;
+              terminate)
+                _arguments -s \
+                  '(-h --help)'{-h,--help}'[Show session terminate help]'
+                ;;
+              terminate-others)
+                _arguments -s \
+                  '(-h --help)'{-h,--help}'[Show session terminate-others help]'
                 ;;
             esac
           fi

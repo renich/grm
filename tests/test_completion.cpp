@@ -45,18 +45,70 @@ int main() {
     TEST_ASSERT(res_help.has_value() && *res_help == 0);
   }
 
-  // Test 7: Registry completion output contains v0.11.0 global flags & commands
+  // Test 7: Registry completion output contains all 20 commands & global flags
   const auto &registry = grm::CommandRegistry::get_instance();
   for (const auto &sh : {"bash", "zsh"}) {
     const std::string script = registry.render_completion(sh);
-    for (const auto *needle :
-         {"--profile", "--dry-run", "--fields", "doctor", "config", "auth"}) {
+    for (const auto *needle : {
+             "--profile",
+             "--dry-run",
+             "--fields",
+             "--daemon",
+             "--no-daemon",
+             "auth",
+             "login",
+             "logout",
+             "config",
+             "doctor",
+             "daemon",
+             "watch",
+             "chat",
+             "msg",
+             "topic",
+             "file",
+             "folder",
+             "search",
+             "member",
+             "invite",
+             "user",
+             "session",
+             "story",
+             "status",
+             "completion",
+             "systemd",
+             "--exec-path",
+             "--exec",
+             "--stream",
+             "--with-media",
+             "transfer-owner",
+             "audit-log",
+             "approve",
+             "saved-search",
+             "terminate-others",
+         }) {
       TEST_ASSERT(script.contains(needle));
     }
   }
   const std::string fish_script = registry.render_completion("fish");
-  for (const auto *needle :
-       {"-l profile", "-l dry-run", "-l fields", "doctor", "config", "auth"}) {
+  for (const auto *needle : {
+           "-l profile",    "-l dry-run",
+           "-l fields",     "-l daemon",
+           "-l no-daemon",  "auth",
+           "login",         "logout",
+           "config",        "doctor",
+           "daemon",        "watch",
+           "chat",          "msg",
+           "topic",         "file",
+           "folder",        "search",
+           "member",        "invite",
+           "user",          "session",
+           "story",         "status",
+           "completion",    "-l exec-path",
+           "-l exec",       "-l stream",
+           "-l with-media", "transfer-owner",
+           "audit-log",     "approve",
+           "saved-search",  "terminate-others",
+       }) {
     TEST_ASSERT(fish_script.contains(needle));
   }
 

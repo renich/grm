@@ -20,6 +20,10 @@
 
 namespace grm {
 
+struct AdminRuntime;
+struct DaemonCallbacks;
+struct WatchCallbacks;
+
 /// Structured process exit codes surfaced via `App::last_exit_code()`.
 enum class ExitCode : std::uint8_t {
   Ok = 0,
@@ -104,7 +108,21 @@ public:
   print_story_help(fmt::OutputFormat format = fmt::OutputFormat::Auto);
   static void
   print_status_help(fmt::OutputFormat format = fmt::OutputFormat::Auto);
+  static void
+  print_daemon_help(fmt::OutputFormat format = fmt::OutputFormat::Auto);
+  static void
+  print_watch_help(fmt::OutputFormat format = fmt::OutputFormat::Auto);
+  static void
+  print_member_help(fmt::OutputFormat format = fmt::OutputFormat::Auto);
+  static void
+  print_invite_help(fmt::OutputFormat format = fmt::OutputFormat::Auto);
+  static void
+  print_user_help(fmt::OutputFormat format = fmt::OutputFormat::Auto);
+  static void
+  print_session_help(fmt::OutputFormat format = fmt::OutputFormat::Auto);
   static bool is_help_requested(const std::vector<std::string> &args);
+  [[nodiscard]] static std::expected<std::string, std::string>
+  read_secure_password(std::string_view prompt);
   [[nodiscard]] static std::expected<int64_t, std::string>
   parse_since_timestamp(std::string_view raw_str);
 
@@ -306,6 +324,25 @@ private:
   cmd_status_clear(const std::vector<std::string> &args);
   [[nodiscard]] std::expected<int, std::string>
   cmd_status_current(const std::vector<std::string> &args);
+
+  // Daemon, Live Watch & Administration Suites
+  [[nodiscard]] AdminRuntime make_admin_runtime();
+  [[nodiscard]] DaemonCallbacks make_daemon_callbacks();
+  [[nodiscard]] static WatchCallbacks make_watch_callbacks();
+  [[nodiscard]] int execute_daemon_rpc(const struct DaemonRequest &req,
+                                       std::ostream &err);
+  [[nodiscard]] std::expected<int, std::string>
+  cmd_daemon(const std::vector<std::string> &args);
+  [[nodiscard]] std::expected<int, std::string>
+  cmd_watch(const std::vector<std::string> &args);
+  [[nodiscard]] std::expected<int, std::string>
+  cmd_member(const std::vector<std::string> &args);
+  [[nodiscard]] std::expected<int, std::string>
+  cmd_invite(const std::vector<std::string> &args);
+  [[nodiscard]] std::expected<int, std::string>
+  cmd_user(const std::vector<std::string> &args);
+  [[nodiscard]] std::expected<int, std::string>
+  cmd_session(const std::vector<std::string> &args);
 
   [[nodiscard]] std::filesystem::path effective_db_dir() const;
   [[nodiscard]] std::expected<void, std::string> ensure_authenticated();

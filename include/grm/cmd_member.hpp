@@ -5,6 +5,7 @@
 
 #include "grm/cmd_admin_runtime.hpp"
 #include "grm/command_registry.hpp"
+#include "grm/command_specs.hpp"
 #include "grm/payloads.hpp"
 #include <cstdint>
 #include <expected>
@@ -82,8 +83,6 @@ struct MemberAuditLogOptions {
   payloads::ChatEventLogFiltersOptions filters{};
   std::vector<int64_t> user_ids;
 };
-
-[[nodiscard]] CommandSpec get_member_spec();
 
 [[nodiscard]] bool parse_member_ls_args(const std::vector<std::string> &args,
                                         MemberListOptions &opts,

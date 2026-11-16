@@ -55,7 +55,7 @@ Feature Addition Procedure (9-Step Protocol)
 2. **Domain Interfaces**: Define clean C++23 interfaces in `include/grm/` (SOLID/KISS).
 3. **Single-Source Help**: Register ``get_<module>_spec()`` in ``src/command_specs.cpp`` and ``CommandRegistry`` (``src/command_registry.cpp``) to auto-generate ``--help``, ``-F json --help``, and shell completions (``grm completion bash|zsh|fish``).
 4. **Documentation Sync**: Update man page (`docs/man/grm.1.rst`), user guide (`docs/user/grm.rst`), and `README.rst` (succinct & general). Verify syntax with `make doc-check`.
-5. **Automated Testing**: Add TDD test suite in `tests/` and register target in `CMakeLists.txt`.
+5. **Automated Testing**: Add TDD test suite in `tests/` and register target in `CMakeLists.txt`. Use `TEST_ASSERT` rather than `<cassert>` `assert()`.
 6. **Local Build & Test**: Run `make check` (100% CTest pass) and test `./build/grm` with live account.
 7. **Local User Installation**: Run `make install-user` (PREFIX `~/.local`) and verify `~/.local/bin/grm`.
 8. **Static Analysis**: Run `make format` (`clang-format`), `make lint` (`clang-tidy`), and `make analyze`.

@@ -9,6 +9,29 @@ The format is based on `Keep a Changelog 1.1.0 <https://keepachangelog.com/en/1.
 [Unreleased]
 ============
 
+.. rubric:: Added
+
+* Added persistent per-profile ``AF_UNIX`` NDJSON daemon (``grm daemon run|start|stop|status|systemd``), ``--daemon``/``--no-daemon``
+  global IPC routing, ``daemon_auto_start`` config setting, and ``systemd`` user unit generation.
+* Added live normalized TDLib event streaming via ``grm watch`` and ``grm msg tail`` with ``--chat``, ``--type``, ``--limit``,
+  ``--timeout``, and shell-free ``--exec`` subprocess dispatch.
+* Added ``grm member`` (``ls``, ``info``, ``add``, ``ban``, ``unban``, ``kick``, ``promote``, ``restrict``, ``tag``,
+  ``transfer-owner``, ``audit-log``), ``grm invite`` (``ls``, ``create``, ``edit``, ``revoke``, ``check``, ``join``,
+  ``requests``, ``approve``, ``deny``), ``grm user`` (``contacts``, ``add-contact``, ``rm-contact``, ``import-contacts``,
+  ``info``, ``photos``, ``block``, ``unblock``, ``blocked``, ``saved-tags``, ``saved-tag-label``, ``saved-search``), and
+  ``grm session`` (``ls``, ``terminate``, ``terminate-others``).
+* Added bounded worker-pool parallel search, progressive streaming (``--stream``), ``--offset`` pagination, and
+  ``--type bot|channel`` filtering in ``grm search``.
+* Extended ``grm msg export`` with ``html``, ``txt``, and ``markdown`` output, ``--since``/``--until`` time windows,
+  ``--filter``/``--sender`` regex filters, ``--with-media <dir>`` attachment bundling, and ``--reverse`` ordering.
+
+.. rubric:: Changed
+
+* Wired ``src/main.cpp``, ``src/app.cpp``, ``include/grm/app.hpp``, ``src/command_specs.cpp``, and ``src/command_registry.cpp``
+  across all 20 top-level commands, regenerated Bash/Zsh/Fish completions, and synchronized docs, man page, and skills.
+* Corrected ``[TECH-013]`` supergroup member filter names (``supergroupMembersFilterRecent``) in
+  ``docs/technical/specs/administration-suites-architecture.rst``.
+
 [0.11.0] — 2026-11-15
 =====================
 

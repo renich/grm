@@ -187,6 +187,83 @@ int main() {
   TEST_ASSERT(fish_v11.contains("-n 'not __grm_cmd >/dev/null'"));
   TEST_ASSERT(fish_v11.contains("whoami"));
 
+  // Test 11: Stage 3 registry specs for all 20 commands and v0.12.0 options
+  for (const auto *cmd : {
+           "auth",   "login",   "logout", "config", "doctor",
+           "daemon", "watch",   "chat",   "msg",    "topic",
+           "file",   "folder",  "search", "member", "invite",
+           "user",   "session", "story",  "status", "completion",
+       }) {
+    TEST_ASSERT(global_help.contains(cmd));
+    TEST_ASSERT(all_help.contains(std::string(cmd) + ": "));
+    TEST_ASSERT(
+        all_json_pretty.contains(std::string(R"("name": ")") + cmd + "\""));
+  }
+
+  TEST_ASSERT(global_help.contains("--daemon"));
+  TEST_ASSERT(global_help.contains("--no-daemon"));
+  TEST_ASSERT(all_help.contains("--daemon"));
+  TEST_ASSERT(all_help.contains("--no-daemon"));
+  TEST_ASSERT(all_json_pretty.contains("--daemon"));
+  TEST_ASSERT(all_json_pretty.contains("--no-daemon"));
+
+  const std::string daemon_help = registry.render_command_help("daemon");
+  TEST_ASSERT(daemon_help.contains("grm daemon run"));
+  TEST_ASSERT(daemon_help.contains("grm daemon start"));
+  TEST_ASSERT(daemon_help.contains("grm daemon stop"));
+  TEST_ASSERT(daemon_help.contains("grm daemon status"));
+  TEST_ASSERT(daemon_help.contains("grm daemon systemd"));
+
+  const std::string watch_help = registry.render_command_help("watch");
+  TEST_ASSERT(watch_help.contains("Usage: grm watch"));
+  TEST_ASSERT(watch_help.contains("--exec"));
+  TEST_ASSERT(watch_help.contains("--timeout"));
+  TEST_ASSERT(watch_help.contains("--type"));
+
+  const std::string msg_tail_help =
+      registry.render_subcommand_help("msg", "tail");
+  TEST_ASSERT(msg_tail_help.contains("Usage: grm msg tail"));
+  TEST_ASSERT(msg_tail_help.contains("--exec"));
+
+  const std::string msg_export_help =
+      registry.render_subcommand_help("msg", "export");
+  TEST_ASSERT(msg_export_help.contains("markdown"));
+  TEST_ASSERT(msg_export_help.contains("html"));
+  TEST_ASSERT(msg_export_help.contains("txt"));
+  TEST_ASSERT(msg_export_help.contains("--since"));
+  TEST_ASSERT(msg_export_help.contains("--until"));
+  TEST_ASSERT(msg_export_help.contains("--filter"));
+  TEST_ASSERT(msg_export_help.contains("--sender"));
+  TEST_ASSERT(msg_export_help.contains("--with-media"));
+
+  const std::string search_help = registry.render_command_help("search");
+  TEST_ASSERT(search_help.contains("--stream"));
+  TEST_ASSERT(search_help.contains("--type"));
+  TEST_ASSERT(search_help.contains("--offset"));
+  const std::string search_chats_help =
+      registry.render_subcommand_help("search", "chats");
+  TEST_ASSERT(search_chats_help.contains("bot"));
+  TEST_ASSERT(search_chats_help.contains("channel"));
+  TEST_ASSERT(search_chats_help.contains("--stream"));
+
+  const std::string config_help = registry.render_command_help("config");
+  TEST_ASSERT(config_help.contains("daemon_auto_start"));
+
+  const std::string member_help = registry.render_command_help("member");
+  TEST_ASSERT(member_help.contains("transfer-owner"));
+  TEST_ASSERT(member_help.contains("audit-log"));
+
+  const std::string invite_help = registry.render_command_help("invite");
+  TEST_ASSERT(invite_help.contains("approve"));
+  TEST_ASSERT(invite_help.contains("requests"));
+
+  const std::string user_help = registry.render_command_help("user");
+  TEST_ASSERT(user_help.contains("import-contacts"));
+  TEST_ASSERT(user_help.contains("saved-search"));
+
+  const std::string session_help = registry.render_command_help("session");
+  TEST_ASSERT(session_help.contains("terminate-others"));
+
   std::cout << "All CommandRegistry unit tests passed successfully!" << '\n';
   return 0;
 }

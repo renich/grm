@@ -1,4 +1,11 @@
 #include "grm/app.hpp"
+#include "grm/cmd_admin_runtime.hpp"
+#include "grm/cmd_daemon.hpp"
+#include "grm/cmd_invite.hpp"
+#include "grm/cmd_member.hpp"
+#include "grm/cmd_session.hpp"
+#include "grm/cmd_user.hpp"
+#include "grm/cmd_watch.hpp"
 #include "grm/command_registry.hpp"
 #include "grm/formatter.hpp"
 #include "grm/json_utils.hpp"
@@ -8,9 +15,11 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cstdlib>
 #include <format>
 #include <iostream>
 #include <span>
+#include <sstream>
 #include <system_error>
 #include <td/telegram/td_json_client.h>
 #include <thread>
@@ -166,6 +175,30 @@ void App::print_topic_help(fmt::OutputFormat format) {
 
 void App::print_file_help(fmt::OutputFormat format) {
   print_command_help("file", format);
+}
+
+void App::print_daemon_help(fmt::OutputFormat format) {
+  print_command_help("daemon", format);
+}
+
+void App::print_watch_help(fmt::OutputFormat format) {
+  print_command_help("watch", format);
+}
+
+void App::print_member_help(fmt::OutputFormat format) {
+  print_command_help("member", format);
+}
+
+void App::print_invite_help(fmt::OutputFormat format) {
+  print_command_help("invite", format);
+}
+
+void App::print_user_help(fmt::OutputFormat format) {
+  print_command_help("user", format);
+}
+
+void App::print_session_help(fmt::OutputFormat format) {
+  print_command_help("session", format);
 }
 
 std::string App::get_auth_state() const {
@@ -819,6 +852,24 @@ std::expected<int, std::string> App::run(const std::vector<std::string> &args) {
   if (cmd == "doctor") {
     return cmd_doctor(sub_args);
   }
+  if (cmd == "daemon") {
+    return cmd_daemon(sub_args);
+  }
+  if (cmd == "watch") {
+    return cmd_watch(sub_args);
+  }
+  if (cmd == "member") {
+    return cmd_member(sub_args);
+  }
+  if (cmd == "invite") {
+    return cmd_invite(sub_args);
+  }
+  if (cmd == "user") {
+    return cmd_user(sub_args);
+  }
+  if (cmd == "session") {
+    return cmd_session(sub_args);
+  }
   if (cmd == "search") {
     return cmd_search(sub_args);
   }
@@ -872,6 +923,14 @@ std::expected<int, std::string> App::run(const std::vector<std::string> &args) {
   }
 
   if (cmd == "msg") {
+    if (!sub_args.empty() && sub_args[0] == "tail") {
+      std::vector<std::string> tail_args(sub_args.begin() + 1, sub_args.end());
+      if (is_help_requested(tail_args)) {
+        print_subcommand_help("msg", "tail");
+        return 0;
+      }
+      return cmd_watch(tail_args);
+    }
     static constexpr std::array<SubcmdRoute, 16> kMsgRoutes = {
         {
             {"ls", &App::cmd_msg_ls},
@@ -1092,6 +1151,348 @@ App::parse_formatted_text(const std::string &text, const std::string &mode) {
     return JsonValue::parse(plain_payload);
   }
 
+  return *res;
+}
+
+namespace {
+
+[[nodiscard]] std::string_view rpc_exit_code_name(ExitCode code) noexcept {
+  switch (code) {
+  case ExitCode::Ok:
+    return "ok";
+  case ExitCode::Error:
+    return "error";
+  case ExitCode::Usage:
+    return "usage_error";
+  case ExitCode::Auth:
+    return "auth_error";
+  case ExitCode::TdError:
+    return "tdlib_error";
+  case ExitCode::Timeout:
+    return "timeout";
+  case ExitCode::PartialBatch:
+    return "partial_batch";
+  }
+  return "error";
+}
+
+[[nodiscard]] bool
+is_daemon_disallowed_rpc(const std::vector<std::string> &argv) noexcept {
+  if (argv.empty()) {
+    return false;
+  }
+  const std::string_view cmd = argv[0];
+  if (cmd == "daemon" || cmd == "login" || cmd == "logout") {
+    return true;
+  }
+  return cmd == "auth" && argv.size() >= 2 &&
+         (argv[1] == "login" || argv[1] == "logout");
+}
+
+void emit_daemon_rpc_error(ExitCode code, const std::string &msg,
+                           const CliOptions &opts, std::ostream &err) {
+  const auto resolved = fmt::resolve_format(opts.format);
+  if (resolved == fmt::OutputFormat::Json ||
+      resolved == fmt::OutputFormat::JsonL ||
+      resolved == fmt::OutputFormat::Csv) {
+    fmt::Formatter::print_error(
+        {
+            .code = static_cast<int>(code),
+            .error_type = std::string(rpc_exit_code_name(code)),
+            .message = msg,
+            .remediation = "",
+        },
+        opts.format, opts.color_mode, err, opts.pretty);
+  } else {
+    log::error(msg);
+  }
+}
+
+[[nodiscard]] CliOptions
+cli_options_from_daemon_request(const DaemonRequest &req,
+                                bool resolve_auto_for_rpc) {
+  CliOptions opts;
+  opts.format = req.format;
+  opts.color_mode = req.color_mode;
+  if (resolve_auto_for_rpc) {
+    if (opts.format == fmt::OutputFormat::Auto) {
+      opts.format =
+          req.is_tty ? fmt::OutputFormat::Human : fmt::OutputFormat::Plain;
+    }
+    if (opts.color_mode == fmt::ColorMode::Auto) {
+      const char *no_color = std::getenv("NO_COLOR");
+      const bool no_color_set = (no_color != nullptr && no_color[0] != '\0');
+      opts.color_mode = (req.is_tty && !no_color_set) ? fmt::ColorMode::Always
+                                                      : fmt::ColorMode::Never;
+    }
+  }
+  opts.name_format = req.name_format;
+  opts.verbosity = req.verbosity;
+  opts.fields = req.fields;
+  opts.pretty = req.pretty;
+  opts.dry_run = req.dry_run;
+  return opts;
+}
+
+} // namespace
+
+AdminRuntime App::make_admin_runtime() {
+  return AdminRuntime{
+      .client = client_.get(),
+      .config = &config_,
+      .options = &options_,
+      .ensure_authenticated = [this] -> std::expected<TdClient *, AdminError> {
+        if (auto auth = this->ensure_authenticated(); !auth) {
+          const ExitCode code = (last_exit_code_ != ExitCode::Ok)
+                                    ? last_exit_code_
+                                    : classify_error(auth.error());
+          return std::unexpected(
+              AdminError{.code = code, .message = auth.error()});
+        }
+        return client_.get();
+      },
+      .ensure_chat_loaded =
+          [this](int64_t chat_id) { this->ensure_chat_loaded(chat_id); },
+      .print_help =
+          [this](std::string_view cmd, std::string_view subcmd) {
+            if (subcmd.empty()) {
+              print_command_help(std::string(cmd));
+            } else {
+              print_subcommand_help(std::string(cmd), std::string(subcmd));
+            }
+          },
+      .read_password = [](std::string_view prompt)
+          -> std::expected<std::string, AdminError> {
+        auto pw = App::read_secure_password(prompt);
+        if (!pw) {
+          return std::unexpected(
+              AdminError{.code = ExitCode::Auth, .message = pw.error()});
+        }
+        return *pw;
+      },
+      .resolve_sender_info = [this](const JsonValue &msg) -> SenderInfo {
+        return this->resolve_sender_info(msg);
+      },
+  };
+}
+
+WatchCallbacks App::make_watch_callbacks() {
+  return WatchCallbacks{
+      .on_output = [](std::string_view chunk) -> bool {
+        std::cout << chunk << std::flush;
+        return static_cast<bool>(std::cout);
+      },
+      .on_error = [](std::string_view msg) -> bool {
+        std::cerr << msg << std::flush;
+        return static_cast<bool>(std::cerr);
+      },
+      .poll_cancelled = {},
+  };
+}
+
+int App::execute_daemon_rpc(const DaemonRequest &req, std::ostream &err) {
+  const CliOptions saved_opts = options_;
+  const ExitCode saved_exit = last_exit_code_;
+  const log::VerbosityLevel saved_verb = log::get_verbosity();
+
+  options_ = cli_options_from_daemon_request(req, true);
+  options_.profile = saved_opts.profile;
+  options_.custom_config_path = saved_opts.custom_config_path;
+  options_.use_test_dc = saved_opts.use_test_dc;
+  last_exit_code_ = ExitCode::Ok;
+  log::set_verbosity(options_.verbosity);
+
+  int exit_code = 0;
+  if (is_daemon_disallowed_rpc(req.argv)) {
+    const std::string msg =
+        "Command '" + req.argv[0] + "' must execute locally outside the daemon";
+    emit_daemon_rpc_error(ExitCode::Usage, msg, options_, err);
+    exit_code = static_cast<int>(ExitCode::Usage);
+  } else {
+    auto res = run(req.argv);
+    if (!res) {
+      const ExitCode code = (last_exit_code_ != ExitCode::Ok)
+                                ? last_exit_code_
+                                : classify_error(res.error());
+      emit_daemon_rpc_error(code, res.error(), options_, err);
+      exit_code = static_cast<int>(code);
+    } else {
+      exit_code = *res;
+    }
+  }
+
+  options_ = saved_opts;
+  last_exit_code_ = saved_exit;
+  log::set_verbosity(saved_verb);
+  return exit_code;
+}
+
+DaemonCallbacks App::make_daemon_callbacks() {
+  return DaemonCallbacks{
+      .start_tdlib = [this] { return ensure_authenticated(); },
+      .stop_tdlib =
+          [this] {
+            if (client_) {
+              client_->stop();
+              client_.reset();
+            }
+          },
+      .handle_rpc = [this](const DaemonRequest &req, std::ostream & /*out*/,
+                           std::ostream &err) -> int {
+        return execute_daemon_rpc(req, err);
+      },
+      .handle_watch =
+          [this](const DaemonRequest &req,
+                 const std::function<bool(std::string_view)> &emit_out,
+                 const std::function<bool(std::string_view)> &emit_err,
+                 const std::function<bool()> &is_cancelled) -> int {
+        const CliOptions watch_opts =
+            cli_options_from_daemon_request(req, false);
+        if (!client_) {
+          (void)emit_err("TDLib client is not initialized\n");
+          return static_cast<int>(ExitCode::Auth);
+        }
+
+        std::vector<std::string> watch_args;
+        if (req.argv.size() >= 2 && req.argv[0] == "msg" &&
+            req.argv[1] == "tail") {
+          watch_args.assign(req.argv.begin() + 2, req.argv.end());
+        } else if (!req.argv.empty() && req.argv[0] == "watch") {
+          watch_args.assign(req.argv.begin() + 1, req.argv.end());
+        } else {
+          watch_args = req.argv;
+        }
+
+        ExitCode watch_exit = ExitCode::Ok;
+        WatchCallbacks wcb{
+            .on_output = emit_out,
+            .on_error = emit_err,
+            .poll_cancelled = is_cancelled,
+        };
+        auto res = run_watch_command(*client_, watch_opts, watch_args,
+                                     std::move(wcb), watch_exit);
+        if (!res) {
+          const auto resolved = fmt::resolve_format(watch_opts.format);
+          if (resolved == fmt::OutputFormat::Json ||
+              resolved == fmt::OutputFormat::JsonL ||
+              resolved == fmt::OutputFormat::Csv) {
+            std::ostringstream err_oss;
+            fmt::Formatter::print_error(
+                {
+                    .code = static_cast<int>(watch_exit),
+                    .error_type = std::string(rpc_exit_code_name(watch_exit)),
+                    .message = res.error(),
+                    .remediation = "",
+                },
+                watch_opts.format, watch_opts.color_mode, err_oss,
+                watch_opts.pretty);
+            (void)emit_err(err_oss.str());
+          } else {
+            (void)emit_err(std::format("[ERROR] {}\n", res.error()));
+          }
+          return static_cast<int>(watch_exit);
+        }
+        return *res;
+      },
+      .executable_path = {},
+  };
+}
+
+std::expected<int, std::string>
+App::cmd_daemon(const std::vector<std::string> &args) {
+  if (args.empty()) {
+    print_command_help("daemon");
+    return 0;
+  }
+  if (args[0] == "-h" || args[0] == "--help" || args[0] == "--help=all") {
+    print_command_help("daemon");
+    return 0;
+  }
+  if (args.size() >= 2) {
+    const std::vector<std::string> tail(args.begin() + 1, args.end());
+    if (is_help_requested(tail)) {
+      if (args[0] == "run" || args[0] == "start" || args[0] == "stop" ||
+          args[0] == "status" || args[0] == "systemd") {
+        print_subcommand_help("daemon", args[0]);
+      } else {
+        print_command_help("daemon");
+      }
+      return 0;
+    }
+  }
+
+  ExitCode exit_code = ExitCode::Ok;
+  auto res = run_daemon_command(config_, options_, args,
+                                make_daemon_callbacks(), exit_code);
+  if (!res) {
+    return fail(exit_code, res.error());
+  }
+  return *res;
+}
+
+std::expected<int, std::string>
+App::cmd_watch(const std::vector<std::string> &args) {
+  if (is_help_requested(args)) {
+    print_command_help("watch");
+    return 0;
+  }
+
+  WatchOptions parsed_opts;
+  std::string parse_err;
+  if (!parse_watch_args(args, parsed_opts, parse_err)) {
+    return fail(ExitCode::Usage, parse_err);
+  }
+
+  if (auto auth = ensure_authenticated(); !auth) {
+    return std::unexpected(auth.error());
+  }
+
+  ExitCode exit_code = ExitCode::Ok;
+  auto res = run_watch_command(*client_, options_, args, make_watch_callbacks(),
+                               exit_code);
+  if (!res) {
+    return fail(exit_code, res.error());
+  }
+  return *res;
+}
+
+std::expected<int, std::string>
+App::cmd_member(const std::vector<std::string> &args) {
+  AdminRuntime rt = make_admin_runtime();
+  auto res = grm::cmd_member(rt, args);
+  if (!res) {
+    return fail(res.error().code, res.error().message);
+  }
+  return *res;
+}
+
+std::expected<int, std::string>
+App::cmd_invite(const std::vector<std::string> &args) {
+  AdminRuntime rt = make_admin_runtime();
+  auto res = grm::cmd_invite(rt, args);
+  if (!res) {
+    return fail(res.error().code, res.error().message);
+  }
+  return *res;
+}
+
+std::expected<int, std::string>
+App::cmd_user(const std::vector<std::string> &args) {
+  AdminRuntime rt = make_admin_runtime();
+  auto res = grm::cmd_user(rt, args);
+  if (!res) {
+    return fail(res.error().code, res.error().message);
+  }
+  return *res;
+}
+
+std::expected<int, std::string>
+App::cmd_session(const std::vector<std::string> &args) {
+  AdminRuntime rt = make_admin_runtime();
+  auto res = grm::cmd_session(rt, args);
+  if (!res) {
+    return fail(res.error().code, res.error().message);
+  }
   return *res;
 }
 

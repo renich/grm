@@ -5,6 +5,7 @@
 
 #include "grm/cmd_admin_runtime.hpp"
 #include "grm/command_registry.hpp"
+#include "grm/command_specs.hpp"
 #include "grm/payloads.hpp"
 #include <cstdint>
 #include <expected>
@@ -72,8 +73,6 @@ struct UserSavedSearchOptions {
   int32_t offset{0};
   int32_t limit{50};
 };
-
-[[nodiscard]] CommandSpec get_user_spec();
 
 [[nodiscard]] bool
 parse_user_add_contact_args(const std::vector<std::string> &args,

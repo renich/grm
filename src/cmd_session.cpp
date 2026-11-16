@@ -138,18 +138,39 @@ CommandSpec get_session_spec() {
       "session",
       "Inspect and terminate active Telegram sessions",
       {
-          SubcommandSpec{"ls", "", "List active Telegram sessions", {}},
+          SubcommandSpec{
+              "ls",
+              "[-h|--help]",
+              "List active Telegram sessions",
+              {OptionSpec{"-h", "--help", "", "Show session ls help", {}}},
+          },
           SubcommandSpec{
               "terminate",
               "<session_id>",
               "Terminate a specific active session",
-              {},
+              {
+                  OptionSpec{
+                      "-h",
+                      "--help",
+                      "",
+                      "Show session terminate help",
+                      {},
+                  },
+              },
           },
           SubcommandSpec{
               "terminate-others",
-              "",
+              "[-h|--help]",
               "Terminate all other active sessions except current",
-              {},
+              {
+                  OptionSpec{
+                      "-h",
+                      "--help",
+                      "",
+                      "Show session terminate-others help",
+                      {},
+                  },
+              },
           },
       },
       {},

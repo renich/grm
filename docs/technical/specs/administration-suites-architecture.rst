@@ -33,9 +33,12 @@ All field names below are verified against TDLib ``1.8.70`` (``td_api.h``):
 
 1. **Member Suite Builders**:
 
-   * ``build_get_supergroup_members_payload`` and ``build_search_chat_members_payload``: Use ``chatMembersFilterRecent``,
-     ``chatMembersFilterAdministrators``, ``chatMembersFilterBanned``, ``chatMembersFilterRestricted``,
-     ``chatMembersFilterBots``, ``chatMembersFilterMembers``.
+   * ``build_get_supergroup_members_payload`` and ``build_search_chat_members_payload``: Use ``supergroupMembersFilterRecent``,
+     ``supergroupMembersFilterContacts``, ``supergroupMembersFilterAdministrators``, ``supergroupMembersFilterSearch``,
+     ``supergroupMembersFilterRestricted``, ``supergroupMembersFilterBanned``, ``supergroupMembersFilterMention``, and
+     ``supergroupMembersFilterBots`` for supergroups, and ``chatMembersFilterContacts``, ``chatMembersFilterAdministrators``,
+     ``chatMembersFilterMembers``, ``chatMembersFilterRestricted``, ``chatMembersFilterBanned``, ``chatMembersFilterBots``, and
+     ``chatMembersFilterMention`` for ``searchChatMembers``.
    * ``build_get_chat_member_payload`` (``getChatMember``): ``chat_id``, ``member_id`` (``messageSenderUser``).
    * ``build_add_chat_member_payload`` and ``build_add_chat_members_payload``: ``chat_id``, ``user_id``/``user_ids``,
      ``forward_limit``.

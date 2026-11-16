@@ -149,7 +149,8 @@ CommandSpec get_config_spec() {
           SubcommandSpec{
               "init",
               "[--api-id <id>] [--api-hash <hash>] [--profile <name>] "
-              "[--format <fmt>] [--color <mode>] [--force]",
+              "[--format <fmt>] [--color <mode>] [--sender-name-format <fmt>] "
+              "[--force]",
               "Initialize a new config.json with secure 0600 permissions",
               {
                   OptionSpec{"", "--api-id", "<id>", "Telegram API ID", {}},
@@ -191,6 +192,13 @@ CommandSpec get_config_spec() {
                   },
                   OptionSpec{
                       "",
+                      "--sender-name-format",
+                      "<fmt>",
+                      "Default sender name format (username or fullname)",
+                      {"username", "fullname"},
+                  },
+                  OptionSpec{
+                      "",
                       "--force",
                       "",
                       "Overwrite existing config file",
@@ -208,13 +216,16 @@ CommandSpec get_config_spec() {
           SubcommandSpec{
               "get",
               "[<key>]",
-              "Display active configuration or retrieve a single setting",
+              "Display active configuration or retrieve a setting (api_id, "
+              "api_hash, profile, db_dir, config_path, format, color, "
+              "sender_name_format, daemon_auto_start)",
               {OptionSpec{"-h", "--help", "", "Show config get help", {}}},
           },
           SubcommandSpec{
               "set",
               "<key> <value>",
-              "Update a configuration key in config.json",
+              "Update a configuration key (api_id, api_hash, profile, db_dir, "
+              "format, color, sender_name_format, daemon_auto_start)",
               {OptionSpec{"-h", "--help", "", "Show config set help", {}}},
           },
       },
@@ -232,6 +243,127 @@ CommandSpec get_doctor_spec() {
               "[-h|--help]",
               "Inspect config, profile DB directory, credentials, and TDLib",
               {OptionSpec{"-h", "--help", "", "Show doctor help message", {}}},
+          },
+      },
+      {},
+  };
+}
+
+CommandSpec get_daemon_spec() {
+  return CommandSpec{
+      "daemon",
+      "Manage persistent per-profile TDLib AF_UNIX IPC daemon",
+      {
+          SubcommandSpec{
+              "run",
+              "[-h|--help]",
+              "Run profile daemon in the foreground",
+              {OptionSpec{"-h", "--help", "", "Show daemon run help", {}}},
+          },
+          SubcommandSpec{
+              "start",
+              "[-h|--help]",
+              "Start detached profile daemon and await readiness",
+              {OptionSpec{"-h", "--help", "", "Show daemon start help", {}}},
+          },
+          SubcommandSpec{
+              "stop",
+              "[-h|--help]",
+              "Stop running profile daemon gracefully",
+              {OptionSpec{"-h", "--help", "", "Show daemon stop help", {}}},
+          },
+          SubcommandSpec{
+              "status",
+              "[-h|--help]",
+              "Display daemon reachability, PID, socket, and active watches",
+              {OptionSpec{"-h", "--help", "", "Show daemon status help", {}}},
+          },
+          SubcommandSpec{
+              "systemd",
+              "[--exec-path <path>]",
+              "Print systemd user unit template for this profile",
+              {
+                  OptionSpec{
+                      "",
+                      "--exec-path",
+                      "<path>",
+                      "Path to grm executable in unit file (default: "
+                      "/usr/bin/grm)",
+                      {},
+                  },
+                  OptionSpec{
+                      "-h",
+                      "--help",
+                      "",
+                      "Show daemon systemd help",
+                      {},
+                  },
+              },
+          },
+      },
+      {},
+  };
+}
+
+CommandSpec get_watch_spec() {
+  return CommandSpec{
+      "watch",
+      "Stream live normalized TDLib updates with optional subprocess --exec",
+      {
+          SubcommandSpec{
+              "watch",
+              "[-c|--chat <id>] [-t|--type <types>] [--exec <cmd>] "
+              "[-n|--limit <N>] [--timeout <sec>] [<chat_id>]",
+              "Stream real-time message, edit, delete, reaction, story, and "
+              "chat events",
+              {
+                  OptionSpec{
+                      "-c",
+                      "--chat",
+                      "<chat_id>",
+                      "Filter events to a single chat ID",
+                      {},
+                  },
+                  OptionSpec{
+                      "-t",
+                      "--type",
+                      "<types>",
+                      "Filter event types: message, edit, delete, reaction, "
+                      "story, chat, all (default: all)",
+                      {
+                          "message",
+                          "edit",
+                          "delete",
+                          "reaction",
+                          "story",
+                          "chat",
+                          "all",
+                      },
+                  },
+                  OptionSpec{
+                      "",
+                      "--exec",
+                      "<cmd>",
+                      "Spawn command per event (JSON on stdin, GRM_* env "
+                      "vars, no shell)",
+                      {},
+                  },
+                  OptionSpec{
+                      "-n",
+                      "--limit",
+                      "<N>",
+                      "Stop after emitting N events",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--timeout",
+                      "<sec>",
+                      "Stop after <sec> seconds",
+                      {},
+                  },
+                  OptionSpec{"-h", "--help", "", "Show watch help message", {}},
+              },
           },
       },
       {},
@@ -1007,17 +1139,29 @@ CommandSpec get_msg_spec() {
           },
           SubcommandSpec{
               "export",
-              "[-f|--format csv|json|jsonl|ndjson] [-o|--output <file>] "
-              "[-t|--topic <id>] [-n|--limit <N>] <chat_id>",
-              "Export chat history to CSV, JSON, or JSONL file",
+              "[-f|--format csv|json|jsonl|ndjson|markdown|html|txt] "
+              "[-o|--output <file>] [-t|--topic <id>] [-n|--limit <N>] "
+              "[-S|--since <time>] [-U|--until <time>] [-F|--filter <pattern>] "
+              "[--sender <pattern>] [--with-media <dir>] [-r|--reverse] "
+              "<chat_id>",
+              "Export chat history to CSV, JSON, JSONL, Markdown, HTML, or "
+              "plain text",
               {
                   OptionSpec{
                       "-f",
                       "--format",
                       "<fmt>",
-                      "Export format: csv, json, jsonl, or ndjson (default: "
-                      "json)",
-                      {"csv", "json", "jsonl", "ndjson"},
+                      "Export format: csv, json, jsonl, ndjson, markdown, "
+                      "html, or txt (default: json)",
+                      {
+                          "csv",
+                          "json",
+                          "jsonl",
+                          "ndjson",
+                          "markdown",
+                          "html",
+                          "txt",
+                      },
                   },
                   OptionSpec{
                       "-o",
@@ -1041,12 +1185,108 @@ CommandSpec get_msg_spec() {
                       {},
                   },
                   OptionSpec{
+                      "-S",
+                      "--since",
+                      "<time>",
+                      "Export messages at or after timestamp/duration",
+                      {},
+                  },
+                  OptionSpec{
+                      "-U",
+                      "--until",
+                      "<time>",
+                      "Export messages at or before timestamp/duration",
+                      {},
+                  },
+                  OptionSpec{
+                      "-F",
+                      "--filter",
+                      "<pattern>",
+                      "Filter messages by text or sender pattern (regex)",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--sender",
+                      "<pattern>",
+                      "Filter messages by sender name, @username, or ID",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--with-media",
+                      "<dir>",
+                      "Download media attachments into <dir> and link paths",
+                      {},
+                  },
+                  OptionSpec{
+                      "-r",
+                      "--reverse",
+                      "",
+                      "Export messages in reverse chronological order",
+                      {},
+                  },
+                  OptionSpec{
                       "-h",
                       "--help",
                       "",
                       "Show export help message",
                       {},
                   },
+              },
+          },
+          SubcommandSpec{
+              "tail",
+              "[-c|--chat <id>] [-t|--type <types>] [--exec <cmd>] "
+              "[-n|--limit <N>] [--timeout <sec>] [<chat_id>]",
+              "Stream live message and chat events (alias for grm watch)",
+              {
+                  OptionSpec{
+                      "-c",
+                      "--chat",
+                      "<chat_id>",
+                      "Filter events to a single chat ID",
+                      {},
+                  },
+                  OptionSpec{
+                      "-t",
+                      "--type",
+                      "<types>",
+                      "Filter event types: message, edit, delete, reaction, "
+                      "story, chat, all (default: all)",
+                      {
+                          "message",
+                          "edit",
+                          "delete",
+                          "reaction",
+                          "story",
+                          "chat",
+                          "all",
+                      },
+                  },
+                  OptionSpec{
+                      "",
+                      "--exec",
+                      "<cmd>",
+                      "Spawn command per event (JSON on stdin, GRM_* env "
+                      "vars, no shell)",
+                      {},
+                  },
+                  OptionSpec{
+                      "-n",
+                      "--limit",
+                      "<N>",
+                      "Stop after emitting N events",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--timeout",
+                      "<sec>",
+                      "Stop after <sec> seconds",
+                      {},
+                  },
+                  OptionSpec{"-h", "--help", "", "Show tail help message", {}},
               },
           },
           SubcommandSpec{
@@ -2101,12 +2341,58 @@ CommandSpec get_search_spec() {
   spec.name = "search";
   spec.description = "Universal cross-domain search across chats, supergroups, "
                      "channels, users, messages, and files";
+  spec.global_options = {
+      {
+          "-t",
+          "--type",
+          "<kind>",
+          "Filter chat type: all, bot, or channel",
+          {"all", "bot", "channel"},
+      },
+      {
+          "",
+          "--stream",
+          "",
+          "Stream matching results progressively as they resolve",
+          {},
+      },
+      {
+          "-n",
+          "--limit",
+          "<count>",
+          "Maximum search results per domain (default: 10)",
+          {},
+      },
+      {
+          "-o",
+          "--offset",
+          "<count>",
+          "Offset starting result index (default: 0)",
+          {},
+      },
+      {"-v", "--verbose", "", "Show verbose search metadata", {}},
+  };
   spec.subcommands = {
       {
           "chats",
-          "<query> [-n|--limit <count>] [-o|--offset <count>] [-v|--verbose]",
+          "<query> [-t|--type <all|bot|channel>] [-n|--limit <count>] "
+          "[-o|--offset <count>] [--stream] [-v|--verbose]",
           "Search public and private chats, supergroups, and channels",
           {
+              {
+                  "-t",
+                  "--type",
+                  "<kind>",
+                  "Filter chat type: all, bot, or channel",
+                  {"all", "bot", "channel"},
+              },
+              {
+                  "",
+                  "--stream",
+                  "",
+                  "Stream matching results progressively",
+                  {},
+              },
               {
                   "-n",
                   "--limit",
@@ -2127,9 +2413,17 @@ CommandSpec get_search_spec() {
       },
       {
           "supergroups",
-          "<query> [-n|--limit <count>] [-o|--offset <count>] [-v|--verbose]",
+          "<query> [-n|--limit <count>] [-o|--offset <count>] [--stream] "
+          "[-v|--verbose]",
           "Search supergroups specifically (including forum supergroups)",
           {
+              {
+                  "",
+                  "--stream",
+                  "",
+                  "Stream matching results progressively",
+                  {},
+              },
               {
                   "-n",
                   "--limit",
@@ -2150,9 +2444,17 @@ CommandSpec get_search_spec() {
       },
       {
           "channels",
-          "<query> [-n|--limit <count>] [-o|--offset <count>] [-v|--verbose]",
+          "<query> [-n|--limit <count>] [-o|--offset <count>] [--stream] "
+          "[-v|--verbose]",
           "Search broadcast channels specifically",
           {
+              {
+                  "",
+                  "--stream",
+                  "",
+                  "Stream matching results progressively",
+                  {},
+              },
               {
                   "-n",
                   "--limit",
@@ -2176,9 +2478,8 @@ CommandSpec get_search_spec() {
           "<query> [-c|--chat <chat_id>] [--topic <id>] [-t|--type <kind>] "
           "[-S|--since <time>] [-U|--until <time>] "
           "[--chat-list <main|archive>] "
-          "[--chat-type <private|group|channel|community>] [-n|--limit "
-          "<count>] "
-          "[-o|--offset <count>] [-v|--verbose]",
+          "[--chat-type <private|group|channel|community>] [--stream] "
+          "[-n|--limit <count>] [-o|--offset <count>] [-v|--verbose]",
           "Search message history across all chats or scoped to a target chat",
           {
               {
@@ -2259,6 +2560,13 @@ CommandSpec get_search_spec() {
                   {"private", "group", "channel", "community"},
               },
               {
+                  "",
+                  "--stream",
+                  "",
+                  "Stream matching results progressively",
+                  {},
+              },
+              {
                   "-n",
                   "--limit",
                   "<count>",
@@ -2278,9 +2586,17 @@ CommandSpec get_search_spec() {
       },
       {
           "users",
-          "<query> [-n|--limit <count>] [-o|--offset <count>] [-v|--verbose]",
+          "<query> [-n|--limit <count>] [-o|--offset <count>] [--stream] "
+          "[-v|--verbose]",
           "Search contacts, DMs, and public user profiles",
           {
+              {
+                  "",
+                  "--stream",
+                  "",
+                  "Stream matching results progressively",
+                  {},
+              },
               {
                   "-n",
                   "--limit",
@@ -2305,9 +2621,8 @@ CommandSpec get_search_spec() {
           "animation|all>] [-c|--chat <chat_id>] [--topic <id>] "
           "[-S|--since <time>] [-U|--until <time>] "
           "[--chat-list <main|archive>] "
-          "[--chat-type <private|group|channel|community>] [-n|--limit "
-          "<count>] "
-          "[-o|--offset <count>] [-v|--verbose]",
+          "[--chat-type <private|group|channel|community>] [--stream] "
+          "[-n|--limit <count>] [-o|--offset <count>] [-v|--verbose]",
           "Search file and media attachments",
           {
               {
@@ -2373,6 +2688,13 @@ CommandSpec get_search_spec() {
                   "Scope global search by chat type (private, group, channel, "
                   "community)",
                   {"private", "group", "channel", "community"},
+              },
+              {
+                  "",
+                  "--stream",
+                  "",
+                  "Stream matching results progressively",
+                  {},
               },
               {
                   "-n",

@@ -42,6 +42,20 @@ namespace {
           {},
       },
       {
+          "",
+          "--daemon",
+          "",
+          "Auto-start and route command through per-profile daemon",
+          {},
+      },
+      {
+          "",
+          "--no-daemon",
+          "",
+          "Bypass daemon and execute command directly in-process",
+          {},
+      },
+      {
           "-F",
           "--format",
           "<fmt>",
@@ -268,12 +282,18 @@ CommandRegistry::CommandRegistry() {
   commands_.push_back(get_logout_spec());
   commands_.push_back(get_config_spec());
   commands_.push_back(get_doctor_spec());
+  commands_.push_back(get_daemon_spec());
+  commands_.push_back(get_watch_spec());
   commands_.push_back(get_chat_spec());
   commands_.push_back(get_msg_spec());
   commands_.push_back(get_topic_spec());
   commands_.push_back(get_file_spec());
   commands_.push_back(get_folder_spec());
   commands_.push_back(get_search_spec());
+  commands_.push_back(get_member_spec());
+  commands_.push_back(get_invite_spec());
+  commands_.push_back(get_user_spec());
+  commands_.push_back(get_session_spec());
   commands_.push_back(get_story_spec());
   commands_.push_back(get_status_spec());
   commands_.push_back(get_completion_spec());
@@ -462,27 +482,22 @@ std::string CommandRegistry::render_all_help() const {
   std::stringstream ss;
   ss << "grm: Telegram CLI client " << BANNER_VERSION << "\n\n"
      << "Usage: grm [OPTION]... [COMMAND] [ARGS]...\n\n"
-     << "Global Options:\n"
-     << "  -h, --help            Show summary help screen\n"
-     << "  -H, --help=all        Show exhaustive help for all commands and "
-        "subcommands\n"
-     << "  -V, --version         Display version and build environment info\n"
-     << "  -v, --verbose         Enable verbose TDLib state output\n"
-     << "  -d, --debug           Enable debug tracing\n"
-     << "  -q, --quiet           Suppress non-error informational messages\n"
-     << "  -c, --config <file>   Path to custom configuration file\n"
-     << "  -T, --test-dc         Connect to Telegram Test Data Center "
-        "environment\n"
-     << "  -F, --format <fmt>    Output format: human, markdown, json, jsonl, "
-        "plain (default: auto)\n"
-     << "  -p, -P, --pretty      Pretty-print JSON output\n"
-     << "  -N, --name-format <f> Sender name format: full, username\n"
-     << "  -u, --username        Display sender @username instead of full "
-        "name\n"
-     << "      --full-name       Display sender full name\n"
-     << "      --color <mode>    Set ANSI color mode: auto, always, never (or "
-        "--no-color)\n\n"
-     << "Commands:\n\n";
+     << "Global Options:\n";
+  for (const auto &opt : global_option_specs()) {
+    std::string flags;
+    if (!opt.short_flag.empty() && !opt.long_flag.empty()) {
+      flags = std::format("{}, {}", opt.short_flag, opt.long_flag);
+    } else if (!opt.short_flag.empty()) {
+      flags = opt.short_flag;
+    } else {
+      flags = "    " + opt.long_flag;
+    }
+    if (!opt.value_hint.empty()) {
+      flags += " " + opt.value_hint;
+    }
+    ss << std::format("  {:<25} {}\n", flags, opt.description);
+  }
+  ss << "\nCommands:\n\n";
 
   for (size_t c_idx = 0; c_idx < commands_.size(); ++c_idx) {
     const auto &cmd = commands_[c_idx];

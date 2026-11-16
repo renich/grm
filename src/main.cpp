@@ -1,13 +1,16 @@
 #include "grm/app.hpp"
 #include "grm/config.hpp"
+#include "grm/daemon.hpp"
 #include "grm/formatter.hpp"
 #include "grm/logger.hpp"
 #include "grm/string_utils.hpp"
 
 #include <csignal>
+#include <filesystem>
 #include <iostream>
 #include <span>
 #include <string_view>
+#include <system_error>
 #include <termios.h>
 #include <unistd.h>
 #include <vector>
@@ -221,6 +224,10 @@ parse_global_cli_args(std::span<char *> args, grm::CliOptions &options,
       options.use_test_dc = true;
     } else if (arg == "--dry-run") {
       options.dry_run = true;
+    } else if (arg == "--daemon") {
+      options.force_daemon = true;
+    } else if (arg == "--no-daemon") {
+      options.no_daemon = true;
     } else if (arg == "--no-color") {
       options.color_mode = grm::fmt::ColorMode::Never;
     } else if (arg == "-u" || arg == "--username") {
@@ -283,6 +290,9 @@ parse_global_cli_args(std::span<char *> args, grm::CliOptions &options,
       return std::unexpected("Unknown global option: " + std::string(arg));
     }
   }
+  if (options.force_daemon && options.no_daemon) {
+    return std::unexpected("Cannot specify both --daemon and --no-daemon");
+  }
   return {};
 }
 
@@ -295,8 +305,8 @@ is_read_only_invocation(const grm::CliOptions &options,
   }
   const std::string_view cmd = command_args[0];
   if (cmd == "doctor" || cmd == "help" || cmd == "version" ||
-      cmd == "completion" || cmd == "-h" || cmd == "--help" || cmd == "-V" ||
-      cmd == "--version") {
+      cmd == "completion" || cmd == "-h" || cmd == "--help" || cmd == "-H" ||
+      cmd == "--help=all" || cmd == "-V" || cmd == "--version") {
     return true;
   }
   if (grm::App::is_help_requested(command_args)) {
@@ -306,7 +316,48 @@ is_read_only_invocation(const grm::CliOptions &options,
       (command_args[1] == "path" || command_args[1] == "get")) {
     return true;
   }
+  if (cmd == "daemon" && command_args.size() >= 2 &&
+      (command_args[1] == "status" || command_args[1] == "systemd")) {
+    return true;
+  }
   return false;
+}
+
+[[nodiscard]] bool
+is_local_only_command(const grm::CliOptions &options,
+                      const std::vector<std::string> &command_args) {
+  if (options.help || options.help_all || options.version || options.dry_run ||
+      command_args.empty()) {
+    return true;
+  }
+  if (grm::App::is_help_requested(command_args)) {
+    return true;
+  }
+  const std::string_view cmd = command_args[0];
+  if (cmd == "daemon" || cmd == "login" || cmd == "logout" || cmd == "config" ||
+      cmd == "doctor" || cmd == "completion" || cmd == "help" ||
+      cmd == "version" || cmd == "-h" || cmd == "--help" || cmd == "-H" ||
+      cmd == "--help=all" || cmd == "-V" || cmd == "--version") {
+    return true;
+  }
+  if (cmd == "auth" && (command_args.size() < 2 || command_args[1] == "login" ||
+                        command_args[1] == "logout")) {
+    return true;
+  }
+  return false;
+}
+
+[[nodiscard]] std::filesystem::path
+resolve_self_executable_path(const char *argv0) {
+  std::error_code ec;
+  auto self_exe = std::filesystem::read_symlink("/proc/self/exe", ec);
+  if (!ec && !self_exe.empty()) {
+    return self_exe;
+  }
+  if (argv0 != nullptr && argv0[0] != '\0') {
+    return {argv0};
+  }
+  return "/usr/bin/grm";
 }
 
 void apply_config_defaults(grm::CliOptions &options, const grm::Config &cfg,
@@ -353,6 +404,50 @@ int main(int argc, char *argv[]) {
 
   grm::Config cfg = std::move(*cfg_res);
   apply_config_defaults(options, cfg, name_format_explicit);
+
+  if (!options.no_daemon && !is_local_only_command(options, command_args)) {
+    auto sock_res = grm::resolve_daemon_socket_path(cfg.profile);
+    if (!sock_res) {
+      if (options.force_daemon) {
+        return emit_cli_error(grm::ExitCode::Error, sock_res.error(), options);
+      }
+    } else {
+      const grm::DaemonClient client(*sock_res);
+      bool daemon_ready = client.ping(250).has_value();
+      if (!daemon_ready && (options.force_daemon || cfg.daemon_auto_start)) {
+        const std::filesystem::path self_exe =
+            resolve_self_executable_path(!args.empty() ? args[0] : nullptr);
+        if (auto start_res = grm::ensure_daemon_running(cfg.profile, self_exe);
+            !start_res) {
+          return emit_cli_error(grm::ExitCode::Error,
+                                "Failed to start daemon for profile '" +
+                                    cfg.profile + "': " + start_res.error(),
+                                options);
+        }
+        daemon_ready = true;
+      }
+      if (daemon_ready) {
+        grm::DaemonRequest req;
+        req.argv = std::move(command_args);
+        req.format = options.format;
+        req.color_mode = options.color_mode;
+        req.name_format = options.name_format;
+        req.verbosity = options.verbosity;
+        req.fields = options.fields;
+        req.pretty = options.pretty;
+        req.dry_run = options.dry_run;
+        req.is_tty = (::isatty(STDOUT_FILENO) != 0);
+
+        auto exec_res = client.execute(req, std::cout, std::cerr);
+        if (!exec_res) {
+          return emit_cli_error(
+              grm::ExitCode::Error,
+              "Daemon IPC execution failed: " + exec_res.error(), options);
+        }
+        return *exec_res;
+      }
+    }
+  }
 
   grm::App app(cfg, options);
   auto result = app.run(command_args);
