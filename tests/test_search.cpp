@@ -1,9 +1,62 @@
+/// @file test_search.cpp
+/// @brief Unit tests for Universal Search CLI parsing, TDLib 1.8.70
+/// SearchChatTypeFilter payloads, streaming flags, and bounded worker pool.
 #include "grm/app.hpp"
 #include "grm/command_registry.hpp"
 #include "grm/formatter.hpp"
+#include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cstdlib>
+#include <expected>
+#include <functional>
 #include <iostream>
+#include <optional>
 #include <sstream>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <utility>
+#include <vector>
+
+namespace grm::search_detail {
+
+constexpr size_t kMaxSearchWorkers = 8;
+
+struct ParsedSearchQuery {
+  std::string query;
+  int limit{20};
+  int offset{0};
+  int64_t chat_id{0};
+  int64_t topic_id{0};
+  std::string type_filter{"doc"};
+  bool type_explicit{false};
+  int64_t since_timestamp{0};
+  int64_t until_timestamp{0};
+  std::string chat_list;
+  std::string raw_chat_type;
+  bool stream{false};
+  bool verbose{false};
+};
+
+void run_bounded_tasks(const std::vector<std::function<void()>> &tasks,
+                       size_t max_workers = kMaxSearchWorkers);
+
+std::expected<ParsedSearchQuery, std::string>
+parse_search_args_for_test(const std::vector<std::string> &args,
+                           int default_limit = 20);
+
+std::expected<std::string, std::string>
+resolve_search_chat_type_filter_for_test(std::string_view raw);
+
+std::string
+build_search_chats_request_for_test(std::string_view query, int limit,
+                                    std::string_view td_type_filter);
+
+std::string build_search_public_chats_request_for_test(
+    std::string_view query, std::optional<std::string_view> td_type_filter);
+
+} // namespace grm::search_detail
 
 static void test_assert(bool cond, const char *msg, int line) {
   if (!cond) {
@@ -183,8 +236,32 @@ void test_search_cli_validation() {
   TEST_ASSERT(!r15.has_value());
   TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);
 
+  auto r16 = app.run({"search", "chats", "foo", "--type", "bogus"});
+  TEST_ASSERT(!r16.has_value());
+  TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);
+
+  auto r17 = app.run(
+      {"search", "chats", "foo", "--type", "bot", "--chat-type", "channel"});
+  TEST_ASSERT(!r17.has_value());
+  TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);
+  TEST_ASSERT(r17.error().contains("Conflicting"));
+
   // Valid filter & scope combinations pass validation and reach auth check.
   for (const auto &valid_args : std::vector<std::vector<std::string>>{
+           {"search", "foo", "--stream", "--type", "bot", "-o", "2", "-n", "5"},
+           {
+               "search",
+               "chats",
+               "foo",
+               "--type",
+               "channel",
+               "--offset",
+               "5",
+               "--stream",
+           },
+           {"search", "supergroups", "dev", "--type", "all", "--offset", "3"},
+           {"search", "channels", "news", "--type", "channel", "--offset", "1"},
+           {"search", "users", "botfather", "--type", "bot", "--offset", "0"},
            {
                "search",
                "msgs",
@@ -199,6 +276,7 @@ void test_search_cli_validation() {
                "main",
                "--chat-type",
                "group",
+               "--stream",
            },
            {
                "search",
@@ -213,7 +291,7 @@ void test_search_cli_validation() {
            {"search", "files", "report", "--type", "voice"},
            {"search", "files", "clip", "--type", "video_note"},
            {"search", "files", "gif", "--type", "animation"},
-           {"search", "files", "report", "--type", "all"},
+           {"search", "files", "report", "--type", "all", "--stream"},
            {
                "search",
                "files",
@@ -258,10 +336,104 @@ void test_search_cli_validation() {
   std::cout << "[TEST PASS] test_search_cli_validation\n";
 }
 
+void test_search_stream_type_and_payload_helpers() {
+  auto parsed = grm::search_detail::parse_search_args_for_test(
+      {"linux", "--stream", "--type", "bot", "-o", "4", "-n", "15"}, 10);
+  TEST_ASSERT(parsed.has_value());
+  TEST_ASSERT(parsed->query == "linux");
+  TEST_ASSERT(parsed->stream);
+  TEST_ASSERT(parsed->type_explicit);
+  TEST_ASSERT(parsed->type_filter == "bot");
+  TEST_ASSERT(parsed->offset == 4);
+  TEST_ASSERT(parsed->limit == 15);
+
+  auto bot_filter =
+      grm::search_detail::resolve_search_chat_type_filter_for_test("bot");
+  TEST_ASSERT(bot_filter.has_value());
+  TEST_ASSERT(*bot_filter == "searchChatTypeFilterBot");
+
+  auto ch_filter =
+      grm::search_detail::resolve_search_chat_type_filter_for_test("channel");
+  TEST_ASSERT(ch_filter.has_value());
+  TEST_ASSERT(*ch_filter == "searchChatTypeFilterChannel");
+
+  auto all_filter =
+      grm::search_detail::resolve_search_chat_type_filter_for_test("all");
+  TEST_ASSERT(all_filter.has_value());
+  TEST_ASSERT(all_filter->empty());
+
+  auto bad_filter =
+      grm::search_detail::resolve_search_chat_type_filter_for_test("group");
+  TEST_ASSERT(!bad_filter.has_value());
+
+  const std::string req_bot =
+      grm::search_detail::build_search_chats_request_for_test(
+          "my\"bot", 25, "searchChatTypeFilterBot");
+  TEST_ASSERT(req_bot.contains(R"("query": "my\"bot")"));
+  TEST_ASSERT(req_bot.contains(R"("limit": 25)"));
+  TEST_ASSERT(req_bot.contains(
+      R"("type_filter": {"@type": "searchChatTypeFilterBot"})"));
+
+  const std::string req_all =
+      grm::search_detail::build_search_public_chats_request_for_test(
+          "news", std::nullopt);
+  TEST_ASSERT(!req_all.contains("type_filter"));
+
+  const std::string req_pub_chan =
+      grm::search_detail::build_search_public_chats_request_for_test(
+          "news", "searchChatTypeFilterChannel");
+  TEST_ASSERT(req_pub_chan.contains(
+      R"("type_filter": {"@type": "searchChatTypeFilterChannel"})"));
+
+  std::cout << "[TEST PASS] test_search_stream_type_and_payload_helpers\n";
+}
+
+void test_bounded_worker_pool() {
+  // Empty tasks must return cleanly
+  grm::search_detail::run_bounded_tasks({});
+
+  constexpr size_t kTaskCount = 24;
+  std::atomic<size_t> active{0};
+  std::atomic<size_t> max_active{0};
+  std::atomic<size_t> completed{0};
+  std::vector<int> slots(kTaskCount, 0);
+
+  std::vector<std::function<void()>> tasks;
+  tasks.reserve(kTaskCount);
+  for (size_t i = 0; i < kTaskCount; ++i) {
+    tasks.emplace_back([&, idx = i] {
+      const size_t cur = active.fetch_add(1, std::memory_order_acq_rel) + 1;
+      size_t prev_max = max_active.load(std::memory_order_relaxed);
+      while (cur > prev_max &&
+             !max_active.compare_exchange_weak(prev_max, cur)) {
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+      slots[idx] = static_cast<int>(idx + 1);
+      completed.fetch_add(1, std::memory_order_release);
+      active.fetch_sub(1, std::memory_order_acq_rel);
+    });
+  }
+
+  // Requesting 32 workers must still clamp to kMaxSearchWorkers (8).
+  grm::search_detail::run_bounded_tasks(tasks, 32);
+
+  TEST_ASSERT(completed.load() == kTaskCount);
+  TEST_ASSERT(active.load() == 0);
+  TEST_ASSERT(max_active.load() >= 1);
+  TEST_ASSERT(max_active.load() <= grm::search_detail::kMaxSearchWorkers);
+  for (size_t i = 0; i < kTaskCount; ++i) {
+    TEST_ASSERT(std::cmp_equal(slots[i], i + 1));
+  }
+
+  std::cout << "[TEST PASS] test_bounded_worker_pool\n";
+}
+
 int main() {
   test_search_spec_registration();
   test_search_formatter();
   test_search_cli_validation();
+  test_search_stream_type_and_payload_helpers();
+  test_bounded_worker_pool();
   std::cout << "All search unit tests passed successfully!\n";
   return 0;
 }
