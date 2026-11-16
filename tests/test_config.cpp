@@ -264,7 +264,7 @@ void test_config_cmd_and_doctor() {
     TEST_ASSERT(r_get.has_value() && *r_get == 0);
   }
 
-  // Doctor with valid config + TDLib 1.8.70
+  // Doctor with valid config + non-empty semantic TDLib version
   {
     cfg.api_id = 12345;
     cfg.api_hash = "secret123";
@@ -276,8 +276,18 @@ void test_config_cmd_and_doctor() {
     auto r_doc = app.run({"doctor"});
     std::cout.rdbuf(old_buf);
     TEST_ASSERT(r_doc.has_value() && *r_doc == 0);
-    TEST_ASSERT(oss.str().contains("\"tdlib_version\":\"1.8.70\""));
-    TEST_ASSERT(oss.str().contains("\"status\":\"healthy\""));
+    const std::string doc_json = oss.str();
+    TEST_ASSERT(doc_json.contains("\"status\":\"healthy\""));
+    TEST_ASSERT(!doc_json.contains("\"tdlib_version\":\"unknown\""));
+    const std::string ver_key = R"("tdlib_version":")";
+    const size_t pos = doc_json.find(ver_key);
+    TEST_ASSERT(pos != std::string::npos);
+    const size_t val_start = pos + ver_key.size();
+    const size_t val_end = doc_json.find('"', val_start);
+    TEST_ASSERT(val_end != std::string::npos && val_end > val_start);
+    const std::string tdlib_ver =
+        doc_json.substr(val_start, val_end - val_start);
+    TEST_ASSERT(tdlib_ver.contains('.'));
   }
 
   std::filesystem::remove_all(temp_dir);

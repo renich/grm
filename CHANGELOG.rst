@@ -9,7 +9,7 @@ The format is based on `Keep a Changelog 1.1.0 <https://keepachangelog.com/en/1.
 [Unreleased]
 ============
 
-[0.11.0] — 2026-11-13
+[0.11.0] — 2026-11-15
 =====================
 
 .. rubric:: Added
@@ -37,7 +37,9 @@ The format is based on `Keep a Changelog 1.1.0 <https://keepachangelog.com/en/1.
 * Aligned forum topic mutation payloads (``editForumTopic``, ``toggleForumTopicIsClosed``, ``deleteForumTopic``) and message
   ``topic_id`` union handling with TDLib ``1.8.70`` by removing obsolete ``message_thread_id`` fields.
 * Synchronized ``src/command_specs.cpp``, shell completions, ``docs/man/grm.1.rst``, ``docs/user/grm.rst``,
-  ``docs/functional/specs/``, ``README.rst``, and ``.agents/skills/grm/SKILL.md`` for ``v0.11.0``.
+  ``docs/functional/specs/``, ``README.rst``, ``CONTRIBUTING.rst``, and ``.agents/skills/grm/SKILL.md`` for ``v0.11.0``.
+* Hardened ``test_config`` ``doctor`` assertions to validate a non-empty semantic TDLib version rather than pinning a
+  single patch release.
 
 [0.10.3] — 2026-11-13
 =====================
