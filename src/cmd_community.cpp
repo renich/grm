@@ -92,6 +92,51 @@ format_community_chats_json_array(const std::vector<JsonValue> &chats) {
   return std::move(*res);
 }
 
+void ensure_joined_communities_loaded(const AdminRuntime &rt,
+                                      int64_t community_id) {
+  if (community_id == 0 || lookup_meta(rt, community_id).has_value()) {
+    return;
+  }
+  (void)try_rpc(rt, "getJoinedCommunities",
+                payloads::build_get_joined_communities_payload());
+}
+
+void ensure_community_loaded(const AdminRuntime &rt, int64_t community_id) {
+  if (community_id == 0 || lookup_meta(rt, community_id).has_value()) {
+    return;
+  }
+  (void)try_rpc(rt, "getJoinedCommunities",
+                payloads::build_get_joined_communities_payload());
+  (void)try_rpc(rt, "getCommunityFullInfo",
+                payloads::build_get_community_full_info_payload(community_id));
+}
+
+[[nodiscard]] std::expected<int, AdminError>
+execute_community_mutation(AdminRuntime &rt, int64_t community_id,
+                           admin_detail::MutationRequest req) {
+  if (admin_detail::maybe_emit_dry_run(rt, req.action,
+                                       std::move(req.dry_run_message),
+                                       req.details, req.payload)) {
+    return 0;
+  }
+  if (auto auth = admin_detail::ensure_runtime_ready(rt); !auth) {
+    return std::unexpected(auth.error());
+  }
+  ensure_community_loaded(rt, community_id);
+  if (req.chat_id != 0 && rt.ensure_chat_loaded) {
+    rt.ensure_chat_loaded(req.chat_id);
+  }
+  auto res = admin_detail::send_tdlib_admin(rt, req.method, req.payload,
+                                            req.timeout_sec, req.error_context);
+  if (!res) {
+    return std::unexpected(res.error());
+  }
+  admin_detail::emit_mutation(admin_detail::runtime_options(rt), req.action,
+                              std::move(req.success_message),
+                              std::move(req.details), false);
+  return 0;
+}
+
 [[nodiscard]] std::expected<int64_t, AdminError>
 parse_single_community_id(const std::vector<std::string> &args,
                           std::string_view usage) {
@@ -228,6 +273,7 @@ handle_community_info(AdminRuntime &rt, const std::vector<std::string> &args) {
   if (auto auth = admin_detail::ensure_runtime_ready(rt); !auth) {
     return std::unexpected(auth.error());
   }
+  ensure_joined_communities_loaded(rt, cid);
 
   auto full = admin_detail::send_tdlib_admin(
       rt, "getCommunityFullInfo",
@@ -382,8 +428,8 @@ handle_community_set_name(AdminRuntime &rt,
   if (!parse_community_set_name_args(args, opts, err)) {
     return std::unexpected(AdminError{ExitCode::Usage, std::move(err)});
   }
-  return admin_detail::execute_tdlib_mutation(
-      rt,
+  return execute_community_mutation(
+      rt, opts.community_id,
       {
           .action = "community.set_name",
           .method = "setCommunityName",
@@ -446,6 +492,7 @@ handle_community_set_photo(AdminRuntime &rt,
   if (auto auth = admin_detail::ensure_runtime_ready(rt); !auth) {
     return std::unexpected(auth.error());
   }
+  ensure_community_loaded(rt, opts.community_id);
   auto res = admin_detail::send_tdlib_admin(
       rt, "setCommunityPhoto", payload, 30.0,
       opts.photo.clear ? "Failed to remove community photo"
@@ -507,6 +554,7 @@ handle_community_chats(AdminRuntime &rt, const std::vector<std::string> &args) {
   }
 
   if (opts.member_id != 0) {
+    ensure_community_loaded(rt, opts.community_id);
     auto res = admin_detail::send_tdlib_admin(
         rt, "getCommunityMemberChats",
         payloads::build_get_community_member_chats_payload(opts.community_id,
@@ -539,6 +587,7 @@ handle_community_chats(AdminRuntime &rt, const std::vector<std::string> &args) {
     return 0;
   }
 
+  ensure_joined_communities_loaded(rt, opts.community_id);
   auto full = admin_detail::send_tdlib_admin(
       rt, "getCommunityFullInfo",
       payloads::build_get_community_full_info_payload(opts.community_id), 15.0,
@@ -585,8 +634,8 @@ handle_community_add_chat(AdminRuntime &rt,
   if (!parse_community_add_chat_args(args, opts, err)) {
     return std::unexpected(AdminError{ExitCode::Usage, std::move(err)});
   }
-  return admin_detail::execute_tdlib_mutation(
-      rt,
+  return execute_community_mutation(
+      rt, opts.community_id,
       {
           .action = "community.add_chat",
           .method = "addCommunityChat",
@@ -619,8 +668,8 @@ handle_community_rm_chat(AdminRuntime &rt,
   if (!parse_community_rm_chat_args(args, opts, err)) {
     return std::unexpected(AdminError{ExitCode::Usage, std::move(err)});
   }
-  return admin_detail::execute_tdlib_mutation(
-      rt,
+  return execute_community_mutation(
+      rt, opts.community_id,
       {
           .action = "community.rm_chat",
           .method = "removeCommunityChat",
@@ -656,6 +705,7 @@ handle_community_requests(AdminRuntime &rt,
   if (auto auth = admin_detail::ensure_runtime_ready(rt); !auth) {
     return std::unexpected(auth.error());
   }
+  ensure_community_loaded(rt, opts.community_id);
 
   auto res = admin_detail::send_tdlib_admin(
       rt, "getCommunityAddChatRequests",
@@ -715,8 +765,8 @@ handle_community_process(AdminRuntime &rt, const std::vector<std::string> &args,
     details.push_back({"chat_id", std::to_string(opts.chat_id), true});
   }
 
-  return admin_detail::execute_tdlib_mutation(
-      rt,
+  return execute_community_mutation(
+      rt, opts.community_id,
       {
           .action = approve ? "community.approve" : "community.deny",
           .method = opts.all ? "processCommunityAddChatRequests"
@@ -765,16 +815,17 @@ handle_community_delete(AdminRuntime &rt,
     return std::unexpected(cid_res.error());
   }
   const int64_t cid = *cid_res;
-  return admin_detail::execute_tdlib_mutation(
-      rt, {
-              .action = "community.delete",
-              .method = "deleteCommunity",
-              .payload = payloads::build_delete_community_payload(cid),
-              .details = {{"community_id", std::to_string(cid), true}},
-              .dry_run_message = std::format("Would delete community {}", cid),
-              .success_message = std::format("Deleted community {}", cid),
-              .error_context = "Failed to delete community",
-          });
+  return execute_community_mutation(
+      rt, cid,
+      {
+          .action = "community.delete",
+          .method = "deleteCommunity",
+          .payload = payloads::build_delete_community_payload(cid),
+          .details = {{"community_id", std::to_string(cid), true}},
+          .dry_run_message = std::format("Would delete community {}", cid),
+          .success_message = std::format("Deleted community {}", cid),
+          .error_context = "Failed to delete community",
+      });
 }
 
 } // namespace

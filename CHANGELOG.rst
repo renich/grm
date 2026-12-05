@@ -9,6 +9,14 @@ The format is based on `Keep a Changelog 1.1.0 <https://keepachangelog.com/en/1.
 [Unreleased]
 ============
 
+.. rubric:: Fixed
+
+* Fixed ``TDLib Error [400]: Community not found`` in single-shot ``grm community`` invocations by pre-warming TDLib's
+  session community cache via ``getJoinedCommunities`` and ``getCommunityFullInfo`` when ``lookup_community`` misses across
+  ``set-name``, ``set-photo``, ``chats --member``, ``add-chat``, ``rm-chat``, ``requests``, ``approve``, ``deny``, and
+  ``delete``, plus ``getJoinedCommunities`` pre-warming before ``info`` and default ``chats``, while skipping extra RPCs in
+  warmed daemon sessions and honoring ``--dry-run``.
+
 [0.13.0] - 2026-12-05
 =====================
 

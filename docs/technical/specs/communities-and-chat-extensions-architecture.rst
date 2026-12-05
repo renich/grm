@@ -41,6 +41,10 @@ TDLib ``1.8.71`` does not expose a synchronous ``getCommunity`` RPC; instead, ``
 #. ``AdminRuntime`` exposes an optional ``lookup_community`` callback wired to ``App::lookup_cached_community()``.
 #. ``grm community ls`` and ``grm community info`` merge cached ``community`` metadata with live ``getCommunityFullInfo``
    responses and degrade cleanly when cached metadata is absent.
+#. Because TDLib ``1.8.71`` rejects mutations and secondary community queries with ``400 Community not found`` until the
+   community object is loaded in the current session, ``src/cmd_community.cpp`` pre-warms cold sessions via
+   ``getJoinedCommunities`` and ``getCommunityFullInfo`` whenever ``lookup_community(community_id)`` misses, while skipping
+   redundant warming RPCs in warmed daemon sessions and never issuing RPCs under ``--dry-run``.
 
 TDLib 1.8.71 Payload Contracts
 ==============================

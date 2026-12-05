@@ -545,6 +545,191 @@ void test_community_mock_rpc_execution() {
   std::cout << "[PASS] test_community_mock_rpc_execution\n";
 }
 
+// Regression test for GitHub #4: single-shot CLI commands targeting a
+// community_id must pre-warm TDLib's community cache via getJoinedCommunities
+// and getCommunityFullInfo when lookup_community misses, while warmed sessions
+// skip redundant pre-warming RPCs and --dry-run issues zero RPCs.
+void test_community_cold_cache_prewarming() {
+  TempDirGuard tmp(std::filesystem::temp_directory_path() /
+                   "grm_comm_cold_test");
+  const auto logo = tmp.dir / "logo.jpg";
+  write_dummy_file(logo, "jpeg");
+
+  grm::Config cfg;
+  grm::CliOptions json_opts;
+  json_opts.format = grm::fmt::OutputFormat::Json;
+  json_opts.client_cwd = tmp.dir.string();
+
+  const std::vector<std::vector<std::string>> cold_commands = {
+      {"set-name", "9001", "Renamed"},
+      {"set-photo", "--static", "9001", "logo.jpg"},
+      {"chats", "--member", "77", "9001"},
+      {"add-chat", "9001", "-100333"},
+      {"rm-chat", "9001", "-100333"},
+      {"requests", "9001"},
+      {"approve", "9001", "-100444"},
+      {"deny", "--all", "9001"},
+      {"delete", "9001"},
+  };
+
+  for (const auto &cmd_args : cold_commands) {
+    bool joined_loaded = false;
+    bool full_info_loaded = false;
+    std::vector<std::string> methods;
+
+    // Empty cache simulates a cold single-shot CLI process.
+    grm::AdminRuntime cold_rt =
+        make_mock_community_runtime(cfg, json_opts, nullptr);
+    grm::admin_detail::ScopedRpcOverride
+        rpc([&](const std::string &method, std::string_view payload, double) -> std::
+                                                                                 expected<
+                                                                                     grm::
+                                                                                         JsonValue,
+                                                                                     std::
+                                                                                         string> {
+                                                                                   methods
+                                                                                       .push_back(
+                                                                                           method);
+                                                                                   if (method ==
+                                                                                       "getJoinedCommunities") {
+                                                                                     joined_loaded =
+                                                                                         true;
+                                                                                     return *grm::JsonValue::
+                                                                                         parse(
+                                                                                             R"({"@type":"communities","community_ids":[9001]})");
+                                                                                   }
+                                                                                   if (method ==
+                                                                                       "getCommunityFullInfo") {
+                                                                                     auto req =
+                                                                                         grm::JsonValue::
+                                                                                             parse(
+                                                                                                 payload);
+                                                                                     if (req &&
+                                                                                         req->get_int(
+                                                                                                "community_id")
+                                                                                                 .value_or(
+                                                                                                     0) ==
+                                                                                             9001) {
+                                                                                       full_info_loaded =
+                                                                                           true;
+                                                                                     }
+                                                                                     return *grm::JsonValue::
+                                                                                         parse(
+                                                                                             R"({"@type":"communityFullInfo","chats":[],"administrator_count":1,"banned_count":0,"add_chat_request_count":0})");
+                                                                                   }
+                                                                                   if (method ==
+                                                                                       "getChat") {
+                                                                                     return *grm::JsonValue::
+                                                                                         parse(
+                                                                                             R"({"@type":"chat","id":-100333,"title":"Chat","type":{"@type":"chatTypeSupergroup","supergroup_id":1,"is_channel":true}})");
+                                                                                   }
+                                                                                   // Simulate TDLib 1.8.71 rejecting cold community-ID RPCs with 400.
+                                                                                   if (!joined_loaded ||
+                                                                                       !full_info_loaded) {
+                                                                                     return *grm::JsonValue::
+                                                                                         parse(
+                                                                                             R"({"@type":"error","code":400,"message":"Community not found"})");
+                                                                                   }
+                                                                                   if (method ==
+                                                                                       "getCommunityMemberChats") {
+                                                                                     return *grm::JsonValue::
+                                                                                         parse(
+                                                                                             R"({"@type":"communityMemberChats","owned_chat_ids":[-100333],"joined_chat_ids":[]})");
+                                                                                   }
+                                                                                   if (method ==
+                                                                                       "getCommunityAddChatRequests") {
+                                                                                     return *grm::JsonValue::
+                                                                                         parse(
+                                                                                             R"({"@type":"communityAddChatRequests","total_count":0,"requests":[],"next_offset":""})");
+                                                                                   }
+                                                                                   return *grm::JsonValue::
+                                                                                       parse(
+                                                                                           R"({"@type":"ok"})");
+                                                                                 });
+
+    CoutCapture cap;
+    auto res = grm::cmd_community(cold_rt, cmd_args);
+    TEST_ASSERT(res.has_value() && *res == 0);
+    TEST_ASSERT(joined_loaded && full_info_loaded);
+    TEST_ASSERT(methods.size() >= 3 && methods[0] == "getJoinedCommunities" &&
+                methods[1] == "getCommunityFullInfo");
+  }
+
+  // Cold info and default chats warm getJoinedCommunities once before
+  // getCommunityFullInfo without calling getCommunityFullInfo twice.
+  for (const auto &cmd_args : std::vector<std::vector<std::string>>{
+           {"info", "9001"},
+           {"chats", "9001"},
+       }) {
+    std::vector<std::string> methods;
+    grm::AdminRuntime cold_rt =
+        make_mock_community_runtime(cfg, json_opts, nullptr);
+    grm::admin_detail::ScopedRpcOverride rpc([&](const std::string &method,
+                                                 std::string_view, double)
+                                                 -> std::expected<
+                                                     grm::JsonValue,
+                                                     std::string> {
+      methods.push_back(method);
+      if (method == "getJoinedCommunities") {
+        return *grm::JsonValue::parse(
+            R"({"@type":"communities","community_ids":[9001]})");
+      }
+      if (method == "getCommunityFullInfo") {
+        return *grm::JsonValue::parse(
+            R"({"@type":"communityFullInfo","chats":[],"administrator_count":1,"banned_count":0,"add_chat_request_count":0})");
+      }
+      return *grm::JsonValue::parse(R"({"@type":"ok"})");
+    });
+    CoutCapture cap;
+    auto res = grm::cmd_community(cold_rt, cmd_args);
+    TEST_ASSERT(res.has_value() && *res == 0);
+    TEST_ASSERT(methods.size() == 2 && methods[0] == "getJoinedCommunities" &&
+                methods[1] == "getCommunityFullInfo");
+  }
+
+  // Warmed cache (e.g. persistent daemon) skips redundant pre-warming RPCs.
+  {
+    std::unordered_map<int64_t, std::string> warm_cache;
+    warm_cache[9001] =
+        R"({"@type":"community","id":9001,"have_access":true,"name":"Warm"})";
+    grm::AdminRuntime warm_rt =
+        make_mock_community_runtime(cfg, json_opts, &warm_cache);
+    std::vector<std::string> methods;
+    grm::admin_detail::ScopedRpcOverride rpc(
+        [&](const std::string &method, std::string_view,
+            double) -> std::expected<grm::JsonValue, std::string> {
+          methods.push_back(method);
+          return *grm::JsonValue::parse(R"({"@type":"ok"})");
+        });
+    CoutCapture cap;
+    auto res = grm::cmd_community(
+        warm_rt, {"set-photo", "--static", "9001", "logo.jpg"});
+    TEST_ASSERT(res.has_value() && *res == 0);
+    TEST_ASSERT(methods.size() == 1 && methods[0] == "setCommunityPhoto");
+  }
+
+  // --dry-run must never issue pre-warming RPCs even when cold.
+  {
+    grm::CliOptions dry_opts = json_opts;
+    dry_opts.dry_run = true;
+    grm::AdminRuntime dry_rt =
+        make_mock_community_runtime(cfg, dry_opts, nullptr);
+    size_t rpc_count = 0;
+    grm::admin_detail::ScopedRpcOverride rpc(
+        [&](const std::string &, std::string_view,
+            double) -> std::expected<grm::JsonValue, std::string> {
+          ++rpc_count;
+          return *grm::JsonValue::parse(R"({"@type":"ok"})");
+        });
+    CoutCapture cap;
+    auto res = grm::cmd_community(dry_rt, {"set-name", "9001", "Dry"});
+    TEST_ASSERT(res.has_value() && *res == 0);
+    TEST_ASSERT(rpc_count == 0);
+  }
+
+  std::cout << "[PASS] test_community_cold_cache_prewarming\n";
+}
+
 } // namespace
 
 int main() {
@@ -552,6 +737,7 @@ int main() {
   test_community_arg_validation();
   test_community_dry_run_mutations();
   test_community_mock_rpc_execution();
+  test_community_cold_cache_prewarming();
   std::cout << "All test_community assertions passed successfully!\n";
   return 0;
 }
