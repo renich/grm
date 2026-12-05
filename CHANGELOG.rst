@@ -9,6 +9,9 @@ The format is based on `Keep a Changelog 1.1.0 <https://keepachangelog.com/en/1.
 [Unreleased]
 ============
 
+[0.13.0] - 2026-12-05
+=====================
+
 .. rubric:: Added
 
 * Added ``grm community`` command suite targeting TDLib ``1.8.71`` Communities APIs: ``ls``, ``info``, ``create``, ``set-name``,

@@ -1,7 +1,7 @@
 {
-  "current_phase": "Phase 12 - Telegram Communities & Chat Extensions (Completed)",
+  "current_phase": "Phase 12 - Telegram Communities & Chat Extensions (Released v0.13.0)",
   "journal_version": "0.2.0",
-  "objective": "Ready to commit/release v0.13.0 with photo suite, chat set-username, chat get-photo, enriched chat info, and grm community suite on Fedora system TDLib 1.8.71",
+  "objective": "Released v0.13.0 on Fedora system tdlib-1.8.71",
   "pjp_version": "0.8.0",
-  "version": "v0.12.0"
+  "version": "v0.13.0"
 }
