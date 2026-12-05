@@ -9,6 +9,9 @@ The format is based on `Keep a Changelog 1.1.0 <https://keepachangelog.com/en/1.
 [Unreleased]
 ============
 
+[0.13.1] - 2026-12-05
+=====================
+
 .. rubric:: Fixed
 
 * Fixed ``TDLib Error [400]: Story not found`` in single-shot ``grm story delete`` and ``grm story viewers`` invocations by

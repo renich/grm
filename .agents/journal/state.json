@@ -1,7 +1,7 @@
 {
-  "current_phase": "Phase 12 - Telegram Communities & Chat Extensions (Released v0.13.0)",
+  "current_phase": "Phase 12 - Telegram Communities & Chat Extensions (Released v0.13.1)",
   "journal_version": "0.2.0",
-  "objective": "Released v0.13.0 on Fedora system tdlib-1.8.71",
+  "objective": "Released v0.13.1 fixing single-shot TDLib cache warming for community (#4) and story (#5) commands",
   "pjp_version": "0.8.0",
-  "version": "v0.13.0"
+  "version": "v0.13.1"
 }
