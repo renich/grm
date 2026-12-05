@@ -242,13 +242,31 @@ grm chat create <group|channel> [--private|--public <username>] [--forum] [-d|--
       Initial group or channel description.
 
 grm chat info <chat_id>
-   Display detailed metadata for a specific chat or group.
+   Display detailed metadata for a specific chat or group, including active ``username`` and ``usernames``, ``has_photo``,
+   ``photo_id``, ``photo_file_id``, and non-zero ``community_id``.
 
 grm chat set-title <chat_id> "<new_title>"
    Update the title of a group or channel.
 
 grm chat set-desc <chat_id> "<description>"
    Update the description of a supergroup or channel.
+
+grm chat set-username [--clear] <chat_id> [<username>]
+   Assign, change, or clear the public ``@username`` of an existing supergroup or broadcast channel via
+   ``setSupergroupUsername``; supports ``--dry-run`` and ``-F json``.
+
+grm chat set-photo [options...] <chat_id|@username> [<file>]
+   Set, suggest, or clear a chat photo (groups, supergroups, channels via ``setChatPhoto``; private chats via
+   ``setUserPersonalProfilePhoto`` or ``--suggest``). Options: ``--animation``, ``--static``, ``--timestamp <sec>``,
+   ``--previous <id>``, ``--custom-emoji-id <id>``, ``--sticker <set:id>``, ``--bg-color <hex>``, ``--suggest``,
+   ``--clear``/``--delete``.
+
+grm chat get-photo [-o|--output <path>] [--small|--big] <chat_id|@username>
+   Download the active avatar photo of a basic group, supergroup, channel, or private chat via ``downloadFile``, returning
+   structured metadata with file path, dimensions, variant, ``file_id``, and ``photo_id``.
+
+grm chat rm-photo <chat_id|@username>
+   Remove a group/channel photo or clear a private-chat personal photo override.
 
 grm chat pin <chat_id>
    Pin a chat or group at the top of the chat list.
@@ -383,7 +401,8 @@ grm msg send [-a|-A|--attach <file>] [-m|--media] [-T|--type <kind>] [-C|--capti
       Caption text for file attachment.
 
    --parse-mode <mode>
-      Text parser mode: ``markdown`` (default), ``markdownv2``, ``html``, or ``plain``.
+      Text parser mode: ``markdown`` (default, via TDLib ``parseMarkdown``), ``markdownv2``, ``html``, or ``plain``.
+      Note: TDLib ``parseMarkdown`` does not support nested inline `` `code` `` inside ``**bold**``; use ``--parse-mode html`` with ``<b><code>...</code></b>`` for structured technical reports mixing bold and code spans.
 
    --stdin
       Read message body from stdin (also triggered by trailing ``-``).
@@ -875,11 +894,21 @@ grm user rm-contact <user_ids...>
 grm user import-contacts [-f|--file <json|csv>] [--format json|csv]
    Batch-import contacts from JSON/CSV file or stdin.
 
-grm user info <user_id|@username>
+grm user info <user_id|@username|me>
    Inspect user profile and full info.
 
-grm user photos [-o|--offset <N>] [-n|--limit <N>] <user_id>
+grm user photos [-o|--offset <N>] [-n|--limit <N>] <user_id|@username|me>
    List user profile photos.
+
+grm user set-photo [options...] [<target>] [<file>]
+   Set or clear profile photo for yourself (``setProfilePhoto``/``deleteProfilePhoto``), a contact's private chat
+   (``setUserPersonalProfilePhoto``), a user suggestion (``--suggest``), or an owned bot (``--bot``). Options:
+   ``--user <target>``, ``--bot <target>``, ``--public``, ``--suggest``, ``--animation``, ``--static``,
+   ``--timestamp <sec>``, ``--previous <id>``, ``--custom-emoji-id <id>``, ``--sticker <set:id>``, ``--bg-color <hex>``,
+   ``--clear``/``--delete``.
+
+grm user rm-photo [--current|--public] [--user <target>] [--bot <target>] [me|self|<photo_id...>]
+   Delete own profile photo(s) by ID, ``--current``, or ``--public``, or clear a contact/bot profile photo.
 
 grm user block [--stories] <sender_id>
    Block a user or chat.
@@ -910,6 +939,47 @@ grm session terminate <session_id>
 
 grm session terminate-others
    Terminate all other active sessions except current.
+
+Telegram Communities
+--------------------
+
+grm community ls
+   List joined Telegram Communities via ``getJoinedCommunities`` with ID, title, member status, chat count, chat IDs, and
+   pending request count.
+
+grm community info <community_id>
+   Display detailed Telegram Community metadata, photo presence, member chats, and administrator, banned, and request counts.
+
+grm community create [--chat <chat_id>] [--hidden] "<name>" [<chat_id>]
+   Create a new Telegram Community via ``createCommunity``, optionally attaching an initial chat and marking it hidden.
+
+grm community set-name <community_id> "<name>"
+   Rename an existing Telegram Community via ``setCommunityName``.
+
+grm community set-photo [options...] <community_id> [<file>]
+   Set or clear a Telegram Community logo photo via ``setCommunityPhoto``. Options: ``--animation``, ``--static``,
+   ``--timestamp <sec>``, ``--custom-emoji-id <id>``, ``--sticker <set:id>``, ``--bg-color <hex>``, ``--clear``/``--delete``.
+
+grm community chats [--suitable] [--member <user_id|chat_id>] [<community_id>]
+   List chats belonging to a community, eligible chats via ``--suitable``, or owned/joined chats for a member via ``--member``.
+
+grm community add-chat [--hidden] <community_id> <chat_id>
+   Add a channel or supergroup to a Telegram Community via ``addCommunityChat``.
+
+grm community rm-chat <community_id> <chat_id>
+   Remove a chat from a Telegram Community via ``removeCommunityChat``.
+
+grm community requests [--offset <token>] [-n|--limit <N>] <community_id>
+   List pending community add-chat requests via ``getCommunityAddChatRequests``.
+
+grm community approve [--all] <community_id> [<chat_id>]
+   Approve a single pending add-chat request or all pending requests with ``--all``.
+
+grm community deny [--all] <community_id> [<chat_id>]
+   Deny a single pending add-chat request or all pending requests with ``--all``.
+
+grm community delete <community_id>
+   Permanently delete a Telegram Community via ``deleteCommunity``.
 
 Shell Autocompletion
 --------------------
@@ -1004,6 +1074,7 @@ The following features and specifications have been implemented and verified:
 - [x] **Story & Emoji Status Management**: Full lifecycle support via ``grm story`` and ``grm status`` (including ``current``).
 - [x] **Profile Daemon & Live Watch**: Persistent per-profile AF_UNIX NDJSON daemon (``grm daemon``), auto-routing (``--daemon``/``--no-daemon``), and injection-safe ``grm watch`` (aliased as ``grm msg tail``).
 - [x] **Administration Suites**: Member moderation (``grm member``), invite links and join requests (``grm invite``), contacts/blocklist/saved tags (``grm user``), and active sessions (``grm session``).
+- [x] **Telegram Communities & Chat Extensions**: Full ``grm community`` suite, supergroup/channel ``grm chat set-username``, active avatar downloading via ``grm chat get-photo``, and enriched ``grm chat info`` metadata on TDLib ``1.8.71``.
 
 Exit Status
 ===========

@@ -126,6 +126,7 @@ grm::AdminRuntime make_test_runtime(const grm::Config &cfg,
         }
         return {};
       },
+      .lookup_community = nullptr,
   };
 }
 
@@ -1278,6 +1279,7 @@ void test_all_remaining_formatters() {
       "usernames": {"editable_username": "ada"},
       "phone_number": "+521234",
       "status": {"@type": "userStatusOnline"},
+      "profile_photo": {"@type": "profilePhoto", "id": "-9876543210123"},
       "is_contact": true,
       "is_mutual_contact": true,
       "is_premium": true
@@ -1285,6 +1287,7 @@ void test_all_remaining_formatters() {
     auto uf = grm::JsonValue::parse(R"({
       "bio": {"text": "Mathematician"},
       "note": {"text": "VIP"},
+      "public_photo": {"@type": "chatPhoto", "id": "444555666"},
       "personal_chat_id": 99,
       "group_in_common_count": 3,
       "block_list": {"@type": "blockListStories"}
@@ -1292,7 +1295,25 @@ void test_all_remaining_formatters() {
     TEST_ASSERT(u.has_value() && uf.has_value());
     std::ostringstream out1;
     grm::format_user_info_output(*u, &(*uf), rt, out1);
-    TEST_ASSERT(out1.str().contains("blockListStories"));
+    auto j1 = grm::JsonValue::parse(out1.str());
+    TEST_ASSERT(j1.has_value());
+    TEST_ASSERT(j1->get_string("block_list").value_or("") ==
+                "blockListStories");
+    TEST_ASSERT(j1->get_string("photo_id").value_or("") == "-9876543210123");
+    TEST_ASSERT(j1->get_string("public_photo_id").value_or("") == "444555666");
+
+    auto u_empty = grm::JsonValue::parse(R"({
+      "id": 43,
+      "first_name": "Grace",
+      "status": {"@type": "userStatusRecently"}
+    })");
+    TEST_ASSERT(u_empty.has_value());
+    std::ostringstream out_empty;
+    grm::format_user_info_output(*u_empty, nullptr, rt, out_empty);
+    auto j_empty = grm::JsonValue::parse(out_empty.str());
+    TEST_ASSERT(j_empty.has_value());
+    TEST_ASSERT(j_empty->get_string("photo_id").value_or("x").empty());
+    TEST_ASSERT(j_empty->get_string("public_photo_id").value_or("x").empty());
 
     auto photos = grm::JsonValue::parse(R"({
       "photos": [{

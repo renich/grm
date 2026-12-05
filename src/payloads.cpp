@@ -2,6 +2,7 @@
 /// @brief Centralized TDLib 1.8.70 JSON request payload builders.
 #include "grm/payloads.hpp"
 #include "grm/json_utils.hpp"
+#include "grm/string_utils.hpp"
 #include <algorithm>
 #include <filesystem>
 #include <format>
@@ -123,6 +124,11 @@ std::string build_set_supergroup_username_payload(int64_t supergroup_id,
   return std::format(
       R"({{"@type": "setSupergroupUsername", "supergroup_id": {}, "username": "{}"}})",
       supergroup_id, escape_json_string(username));
+}
+
+std::string build_get_supergroup_payload(int64_t supergroup_id) {
+  return std::format(R"({{"@type": "getSupergroup", "supergroup_id": {}}})",
+                     supergroup_id);
 }
 
 std::string build_get_basic_group_full_info_payload(int64_t basic_group_id) {
@@ -1099,6 +1105,101 @@ std::string build_get_user_profile_photos_payload(int64_t user_id,
       user_id, offset, limit);
 }
 
+ChatPhotoKind resolve_chat_photo_kind(const InputChatPhotoOptions &opts) {
+  if (opts.kind != ChatPhotoKind::Auto) {
+    return opts.kind;
+  }
+  const std::string ext = str::to_lower_ascii(
+      std::filesystem::path(opts.file_path).extension().string());
+  if (ext == ".mp4" || ext == ".m4v" || ext == ".mov" || ext == ".webm" ||
+      ext == ".mkv" || ext == ".avi") {
+    return ChatPhotoKind::Animation;
+  }
+  return ChatPhotoKind::Static;
+}
+
+std::string build_input_chat_photo_json(const InputChatPhotoOptions &opts) {
+  switch (resolve_chat_photo_kind(opts)) {
+  case ChatPhotoKind::Clear:
+    return "null";
+  case ChatPhotoKind::Previous:
+    return std::format(
+        R"({{"@type": "inputChatPhotoPrevious", "chat_photo_id": "{}"}})",
+        opts.previous_photo_id);
+  case ChatPhotoKind::Animation:
+    return std::format(
+        R"({{"@type": "inputChatPhotoAnimation", )"
+        R"("animation": {{"@type": "inputFileLocal", "path": "{}"}}, )"
+        R"("main_frame_timestamp": {}}})",
+        escape_json_string(safe_absolute_path(opts.file_path)),
+        opts.main_frame_timestamp);
+  case ChatPhotoKind::Sticker: {
+    const std::string sticker_type_json =
+        (opts.custom_emoji_id != 0)
+            ? std::format(R"({{"@type": "chatPhotoStickerTypeCustomEmoji", )"
+                          R"("custom_emoji_id": "{}"}})",
+                          opts.custom_emoji_id)
+            : std::format(R"({{"@type": "chatPhotoStickerTypeRegularOrMask", )"
+                          R"("sticker_set_id": "{}", "sticker_id": "{}"}})",
+                          opts.sticker_set_id, opts.sticker_id);
+    return std::format(
+        R"({{"@type": "inputChatPhotoSticker", "sticker": )"
+        R"({{"@type": "chatPhotoSticker", "type": {}, )"
+        R"("background_fill": {{"@type": "backgroundFillSolid", "color": {}}}}}}})",
+        sticker_type_json, opts.bg_color);
+  }
+  case ChatPhotoKind::Auto:
+  case ChatPhotoKind::Static:
+    return std::format(
+        R"({{"@type": "inputChatPhotoStatic", "photo": {{"@type": "inputFileLocal", "path": "{}"}}}})",
+        escape_json_string(safe_absolute_path(opts.file_path)));
+  }
+  return "null";
+}
+
+std::string build_set_profile_photo_payload(const InputChatPhotoOptions &photo,
+                                            bool is_public) {
+  return std::format(
+      R"({{"@type": "setProfilePhoto", "photo": {}, "is_public": {}}})",
+      build_input_chat_photo_json(photo), is_public ? "true" : "false");
+}
+
+std::string build_delete_profile_photo_payload(int64_t profile_photo_id) {
+  return std::format(
+      R"({{"@type": "deleteProfilePhoto", "profile_photo_id": "{}"}})",
+      profile_photo_id);
+}
+
+std::string build_set_chat_photo_payload(int64_t chat_id,
+                                         const InputChatPhotoOptions &photo) {
+  return std::format(
+      R"({{"@type": "setChatPhoto", "chat_id": {}, "photo": {}}})", chat_id,
+      build_input_chat_photo_json(photo));
+}
+
+std::string build_set_user_personal_profile_photo_payload(
+    int64_t user_id, const InputChatPhotoOptions &photo) {
+  return std::format(
+      R"({{"@type": "setUserPersonalProfilePhoto", "user_id": {}, "photo": {}}})",
+      user_id, build_input_chat_photo_json(photo));
+}
+
+std::string
+build_suggest_user_profile_photo_payload(int64_t user_id,
+                                         const InputChatPhotoOptions &photo) {
+  return std::format(
+      R"({{"@type": "suggestUserProfilePhoto", "user_id": {}, "photo": {}}})",
+      user_id, build_input_chat_photo_json(photo));
+}
+
+std::string
+build_set_bot_profile_photo_payload(int64_t bot_user_id,
+                                    const InputChatPhotoOptions &photo) {
+  return std::format(
+      R"({{"@type": "setBotProfilePhoto", "bot_user_id": {}, "photo": {}}})",
+      bot_user_id, build_input_chat_photo_json(photo));
+}
+
 std::string build_set_message_sender_block_list_payload(int64_t sender_id,
                                                         bool blocked,
                                                         bool stories_only) {
@@ -1156,6 +1257,91 @@ std::string build_terminate_session_payload(int64_t session_id) {
 
 std::string_view build_terminate_all_other_sessions_payload() {
   return R"({"@type": "terminateAllOtherSessions"})";
+}
+
+std::string_view build_get_joined_communities_payload() {
+  return R"({"@type": "getJoinedCommunities"})";
+}
+
+std::string build_get_community_full_info_payload(int64_t community_id) {
+  return std::format(
+      R"({{"@type": "getCommunityFullInfo", "community_id": {}}})",
+      community_id);
+}
+
+std::string build_get_community_member_chats_payload(int64_t community_id,
+                                                     int64_t member_id) {
+  return std::format(
+      R"({{"@type": "getCommunityMemberChats", "community_id": {}, "member_id": {}}})",
+      community_id, build_message_sender_json(member_id));
+}
+
+std::string_view build_get_suitable_community_chats_payload() {
+  return R"({"@type": "getSuitableCommunityChats"})";
+}
+
+std::string build_create_community_payload(std::string_view name,
+                                           int64_t chat_id,
+                                           bool is_chat_hidden) {
+  return std::format(
+      R"({{"@type": "createCommunity", "name": "{}", "chat_id": {}, "is_chat_hidden": {}}})",
+      escape_json_string(name), chat_id, is_chat_hidden ? "true" : "false");
+}
+
+std::string build_set_community_name_payload(int64_t community_id,
+                                             std::string_view name) {
+  return std::format(
+      R"({{"@type": "setCommunityName", "community_id": {}, "name": "{}"}})",
+      community_id, escape_json_string(name));
+}
+
+std::string
+build_set_community_photo_payload(int64_t community_id,
+                                  const InputChatPhotoOptions &photo) {
+  return std::format(
+      R"({{"@type": "setCommunityPhoto", "community_id": {}, "photo": {}}})",
+      community_id, build_input_chat_photo_json(photo));
+}
+
+std::string build_add_community_chat_payload(int64_t community_id,
+                                             int64_t chat_id, bool is_hidden) {
+  return std::format(
+      R"({{"@type": "addCommunityChat", "community_id": {}, "chat_id": {}, "is_hidden": {}}})",
+      community_id, chat_id, is_hidden ? "true" : "false");
+}
+
+std::string build_remove_community_chat_payload(int64_t community_id,
+                                                int64_t chat_id) {
+  return std::format(
+      R"({{"@type": "removeCommunityChat", "community_id": {}, "chat_id": {}}})",
+      community_id, chat_id);
+}
+
+std::string build_get_community_add_chat_requests_payload(
+    int64_t community_id, std::string_view offset, int32_t limit) {
+  return std::format(
+      R"({{"@type": "getCommunityAddChatRequests", "community_id": {}, "offset": "{}", "limit": {}}})",
+      community_id, escape_json_string(offset), limit);
+}
+
+std::string build_process_community_add_chat_request_payload(
+    int64_t community_id, int64_t chat_id, bool approve) {
+  return std::format(
+      R"({{"@type": "processCommunityAddChatRequest", "community_id": {}, "chat_id": {}, "approve": {}}})",
+      community_id, chat_id, approve ? "true" : "false");
+}
+
+std::string
+build_process_community_add_chat_requests_payload(int64_t community_id,
+                                                  bool approve) {
+  return std::format(
+      R"({{"@type": "processCommunityAddChatRequests", "community_id": {}, "approve": {}}})",
+      community_id, approve ? "true" : "false");
+}
+
+std::string build_delete_community_payload(int64_t community_id) {
+  return std::format(R"({{"@type": "deleteCommunity", "community_id": {}}})",
+                     community_id);
 }
 
 } // namespace grm::payloads

@@ -14,7 +14,7 @@
 .. image:: https://img.shields.io/badge/C%2B%2B-23-00599C?style=flat&logo=c%2B%2B&logoColor=white
    :target: https://en.cppreference.com/w/cpp/23
    :alt: C++23 Native
-.. image:: https://img.shields.io/badge/TDLib-1.8.70-2CA5E0?style=flat&logo=telegram&logoColor=white
+.. image:: https://img.shields.io/badge/TDLib-1.8.71-2CA5E0?style=flat&logo=telegram&logoColor=white
    :target: https://core.telegram.org/tdlib
    :alt: TDLib Engine
 .. image:: https://img.shields.io/badge/Podman-Quadlet-892CA0?style=flat&logo=podman&logoColor=white
@@ -36,7 +36,7 @@ grm — Group & Telegram Manager CLI
 :Pipeline Status: `GitLab CI Pipelines <https://gitlab.com/renich/grm/-/pipelines>`_
 :License: `GPL-3.0-or-later <https://gitlab.com/renich/grm/-/blob/master/LICENSE>`_
 :Language: C++23 (ISO/IEC 14882:2023)
-:Engine: Telegram TDLib 1.8.70 (``libtdjson``)
+:Engine: Telegram TDLib 1.8.71 (``libtdjson``)
 :Primary Repository: `GitLab (gitlab.com/renich/grm) <https://gitlab.com/renich/grm>`_
 :GitHub Mirror: `GitHub (github.com/renich/grm) <https://github.com/renich/grm>`_
 
@@ -50,6 +50,7 @@ Why grm?
 * **Universal Cross-Domain Search Suite**: Bounded-pool parallel search and progressive streaming across chats, supergroups, channels, users, messages, and files (``grm search``).
 * **Administration Suites**: Complete member moderation, admin rights, tags, and audit logs (``grm member``), invite links and join requests (``grm invite``), contacts, blocklist, and Saved Messages tags (``grm user``), and active session management (``grm session``).
 * **Chat Folder Management**: Organize and filter chats by custom categories, invite links, and Telegram chat list folders (``grm folder``).
+* **Telegram Communities & Chat Extensions**: Manage Telegram Communities, member chats, logos, and add-chat requests via ``grm community``, update public handles with ``grm chat set-username``, and inspect or download active chat avatars with ``grm chat get-photo``.
 * **Supergroup & Forum Topic First**: Complete lifecycle management for Telegram Supergroups, Forum Topics, custom emoji icons, and thread messages.
 * **Message & Media Forwarding Engine**: Full-fidelity message and album forwarding across chats and forum topics with copy mode and caption removal.
 * **File Upload & Download Engine**: Streamlined upload and download for documents, photos, videos, audio, voice/video notes, animations, and stickers with MIME detection and progress tracking.
@@ -249,9 +250,12 @@ Usage Highlights
    grm daemon start
    grm watch -t message,edit -n 10 -F jsonl
 
-   # Manage members, invite links, contacts/saved tags, and active sessions
+   # Manage members, invite links, contacts/saved tags, communities, and active sessions
    grm member ls --filter admins -1003750297693
    grm invite create --name "Ops Invite" --expire 7d -1003750297693
+   grm community ls -F json
+   grm chat set-username -1003750297693 ops_channel
+   grm chat get-photo -o /tmp/avatar.jpg -1003750297693
    grm user saved-search --tag "🔥" -n 10
    grm session ls
 

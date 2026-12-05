@@ -537,6 +537,7 @@ spawn_detached_daemon(std::string_view profile,
   frame.request.dry_run = parsed.get_bool("dry_run").value_or(false);
   frame.request.is_tty = parsed.get_bool("is_tty").value_or(false);
   frame.request.no_color = parsed.get_bool("no_color").value_or(false);
+  frame.request.cwd = parsed.get_string("cwd").value_or("");
   return frame;
 }
 
@@ -727,6 +728,9 @@ std::string DaemonProtocol::encode_request(const DaemonRequest &req) {
   oss << R"(,"dry_run":)" << (req.dry_run ? "true" : "false");
   oss << R"(,"is_tty":)" << (req.is_tty ? "true" : "false");
   oss << R"(,"no_color":)" << (req.no_color ? "true" : "false");
+  if (!req.cwd.empty()) {
+    oss << R"(,"cwd":")" << escape_json_string(req.cwd) << '"';
+  }
   oss << '}';
   return oss.str();
 }

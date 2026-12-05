@@ -46,6 +46,7 @@ struct CliOptions {
   std::string password_file;
   std::string profile;
   std::filesystem::path custom_config_path;
+  std::filesystem::path client_cwd;
   std::vector<std::string> fields;
   log::VerbosityLevel verbosity{log::VerbosityLevel::Normal};
   fmt::OutputFormat format{fmt::OutputFormat::Auto};

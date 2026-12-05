@@ -39,13 +39,25 @@ The system must provide full CRUD control over private chats, basic groups, supe
 
    - ``grm chat ls [-n|--limit <N>] [-S|--since <time>] [--until <time>] [-f|--filter <pattern>] [-F|--folder <id>] [--unread] [--sort asc|desc]``:
      Retrieve active chats with filtering and sort order.
-   - ``grm chat info <chat_id>``: Display comprehensive chat metadata (ID, Title, Type, Username, Member Count, Description,
-     Invite Link, Permissions) via ``getChat``, ``getBasicGroupFullInfo``, and ``getSupergroupFullInfo``, respecting ``-F|--format``.
+   - ``grm chat info <chat_id>``: Display comprehensive chat metadata including ID, Title, Type, active ``username`` and
+     ``usernames``, ``has_photo``, ``photo_id``, ``photo_file_id``, Member Count, Description, Invite Link, Slow Mode, Linked
+     Chat ID, and non-zero ``community_id`` via ``getChat``, ``getSupergroup``, ``getBasicGroupFullInfo``, and
+     ``getSupergroupFullInfo``, respecting ``-F|--format``.
 
 3. **Update Chat Settings & State**:
 
    - ``grm chat set-title <chat_id> "<new_title>"``: Update chat or channel title.
    - ``grm chat set-desc <chat_id> "<description>"``: Update chat or channel description text.
+   - ``grm chat set-username [--clear] <chat_id> [<username>]``: Assign, update, or clear the public ``@username`` of an
+     existing supergroup or broadcast channel via ``setSupergroupUsername``, supporting ``--dry-run`` and ``-F json``.
+   - ``grm chat set-photo [--animation|--static] [--timestamp <sec>] [--previous <id>] [--custom-emoji-id <id>]``
+     ``[--sticker <set:id>] [--bg-color <hex>] [--suggest] [--clear|--delete] <chat_id|@username> [<file>]``: Set, suggest, or
+     clear the photo of a basic group, supergroup, channel via ``setChatPhoto``, or private chat via
+     ``setUserPersonalProfilePhoto`` or ``suggestUserProfilePhoto``.
+   - ``grm chat get-photo [-o|--output <path>] [--small|--big] <chat_id|@username>``: Download the active avatar photo of a
+     basic group, supergroup, channel, or private chat via ``downloadFile``, returning structured metadata with destination
+     path, dimensions, variant, ``file_id``, and ``photo_id``.
+   - ``grm chat rm-photo <chat_id|@username>``: Remove a chat photo or clear a private-chat personal photo override.
    - ``grm chat pin <chat_id>`` or ``grm chat unpin <chat_id>``: Pin or unpin a chat in the active chat list.
    - ``grm chat archive <chat_id>`` or ``grm chat unarchive <chat_id>``: Move chat between ``chatListArchive`` and
      ``chatListMain`` via ``addChatToList``.

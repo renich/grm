@@ -9,6 +9,31 @@ The format is based on `Keep a Changelog 1.1.0 <https://keepachangelog.com/en/1.
 [Unreleased]
 ============
 
+.. rubric:: Added
+
+* Added ``grm community`` command suite targeting TDLib ``1.8.71`` Communities APIs: ``ls``, ``info``, ``create``, ``set-name``,
+  ``set-photo``, ``chats`` with ``--suitable`` and ``--member`` modes, ``add-chat``, ``rm-chat``, ``requests``, ``approve``,
+  ``deny``, and ``delete``, all supporting ``--dry-run`` on mutations and structured ``-F json``/``jsonl``/``csv`` output,
+  backed by an ``updateCommunity`` cache in ``App`` and ``AdminRuntime::lookup_community``.
+* Added ``grm chat set-username [--clear] <chat_id> [<username>]`` via ``setSupergroupUsername`` with ``--dry-run`` and
+  ``-F json`` support, and exposed ``username``, active ``usernames``, ``has_photo``, ``photo_id``, ``photo_file_id``, and
+  non-zero ``community_id`` in ``grm chat info``.
+* Added ``grm chat get-photo [-o|--output <path>] [--small|--big] <chat_id|@username>`` to download active group, supergroup,
+  channel, or private chat avatar photos via TDLib ``downloadFile`` with daemon ``client_cwd`` path resolution.
+* Added profile and chat avatar management via ``grm user set-photo``, ``grm user rm-photo``, ``grm chat set-photo``, and
+  ``grm chat rm-photo`` supporting static JPEG photos, square MP4 animations (``--animation``, ``--timestamp``), previous
+  profile photo reuse (``--previous``), custom-emoji/sticker avatars (``--custom-emoji-id``, ``--sticker``, ``--bg-color``),
+  public fallback photos (``--public`` set and ``--clear``/``rm-photo --public`` removal), contact personal photos and
+  private-chat overrides (``setUserPersonalProfilePhoto``), user photo suggestions (``--suggest``), owned bot avatars
+  (``--bot``), and deletion (``deleteProfilePhoto`` or ``--clear``).
+* Extended ``grm user info`` (including ``photo_id`` and ``public_photo_id`` fields) and ``grm user photos`` to accept
+  ``me``/``self`` and ``@username`` targets.
+
+.. rubric:: Changed
+
+* Switched development and runtime baseline to Fedora system ``tdlib-1.8.71`` and authored Phase 12 roadmap, ``[FUNC-019]``,
+  and ``[TECH-014]``.
+
 [0.12.0] — 2026-11-16
 =====================
 

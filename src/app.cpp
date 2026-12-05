@@ -3,6 +3,7 @@
 /// and daemon RPC execution runtime.
 #include "grm/app.hpp"
 #include "grm/cmd_admin_runtime.hpp"
+#include "grm/cmd_community.hpp"
 #include "grm/cmd_daemon.hpp"
 #include "grm/cmd_invite.hpp"
 #include "grm/cmd_member.hpp"
@@ -464,6 +465,9 @@ cli_options_from_daemon_request(const DaemonRequest &req,
   opts.fields = req.fields;
   opts.pretty = req.pretty;
   opts.dry_run = req.dry_run;
+  if (!req.cwd.empty()) {
+    opts.client_cwd = req.cwd;
+  }
   return opts;
 }
 
@@ -731,6 +735,10 @@ void App::print_session_help(fmt::OutputFormat format) {
   print_command_help("session", format);
 }
 
+void App::print_community_help(fmt::OutputFormat format) {
+  print_command_help("community", format);
+}
+
 std::string App::get_auth_state() const {
   std::scoped_lock lock(auth_mutex_);
   return auth_state_;
@@ -764,7 +772,18 @@ std::expected<void, std::string> App::init_tdlib() {
 
   client_ = std::make_unique<TdClient>(config_);
   client_->on_update([this](const JsonValue &update) {
-    if (update.get_type() != "updateAuthorizationState") {
+    const auto update_type = update.get_type();
+    if (update_type == "updateCommunity") {
+      if (auto comm = update.get_object("community")) {
+        const int64_t cid = comm->get_int("id").value_or(0);
+        if (cid != 0) {
+          std::scoped_lock lock(community_cache_mutex_);
+          community_cache_[cid] = comm->to_string();
+        }
+      }
+      return;
+    }
+    if (update_type != "updateAuthorizationState") {
       return;
     }
     auto state = update.get_object("authorization_state");
@@ -1040,6 +1059,7 @@ App::dispatch_command(const std::string &cmd,
           {"member", &App::cmd_member},
           {"invite", &App::cmd_invite},
           {"user", &App::cmd_user},
+          {"community", &App::cmd_community},
           {"session", &App::cmd_session},
           {"search", &App::cmd_search},
           {"story", &App::cmd_story},
@@ -1091,13 +1111,17 @@ App::dispatch_command(const std::string &cmd,
     return cmd_status(sub_args);
   }
   if (cmd == "chat") {
-    static constexpr std::array<SubcmdRoute, 14> kChatRoutes = {
+    static constexpr std::array<SubcmdRoute, 18> kChatRoutes = {
         {
             {"ls", &App::cmd_chat_ls},
             {"create", &App::cmd_chat_create},
             {"info", &App::cmd_chat_info},
             {"set-title", &App::cmd_chat_set_title},
             {"set-desc", &App::cmd_chat_set_desc},
+            {"set-username", &App::cmd_chat_set_username},
+            {"set-photo", &App::cmd_chat_set_photo},
+            {"get-photo", &App::cmd_chat_get_photo},
+            {"rm-photo", &App::cmd_chat_rm_photo},
             {"pin", &App::cmd_chat_pin},
             {"unpin", &App::cmd_chat_unpin},
             {"delete", &App::cmd_chat_delete},
@@ -1372,7 +1396,28 @@ AdminRuntime App::make_admin_runtime() {
       .resolve_sender_info = [this](const JsonValue &msg) -> SenderInfo {
         return this->resolve_sender_info(msg);
       },
+      .lookup_community = [this](int64_t cid) -> std::optional<JsonValue> {
+        return this->lookup_cached_community(cid);
+      },
   };
+}
+
+std::optional<JsonValue>
+App::lookup_cached_community(int64_t community_id) const {
+  std::string raw;
+  {
+    std::scoped_lock lock(community_cache_mutex_);
+    auto it = community_cache_.find(community_id);
+    if (it == community_cache_.end()) {
+      return std::nullopt;
+    }
+    raw = it->second;
+  }
+  auto parsed = JsonValue::parse(raw);
+  if (!parsed) {
+    return std::nullopt;
+  }
+  return std::move(*parsed);
 }
 
 WatchCallbacks App::make_watch_callbacks() {
@@ -1537,6 +1582,16 @@ std::expected<int, std::string>
 App::cmd_user(const std::vector<std::string> &args) {
   AdminRuntime rt = make_admin_runtime();
   auto res = grm::cmd_user(rt, args);
+  if (!res) {
+    return fail(res.error().code, res.error().message);
+  }
+  return *res;
+}
+
+std::expected<int, std::string>
+App::cmd_community(const std::vector<std::string> &args) {
+  AdminRuntime rt = make_admin_runtime();
+  auto res = grm::cmd_community(rt, args);
   if (!res) {
     return fail(res.error().code, res.error().message);
   }

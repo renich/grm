@@ -37,6 +37,7 @@ enum class DaemonFrameType : std::uint8_t {
 /// Serialized CLI command invocation sent from client to daemon.
 struct DaemonRequest {
   std::vector<std::string> argv;
+  std::string cwd;
   fmt::OutputFormat format{fmt::OutputFormat::Auto};
   fmt::ColorMode color_mode{fmt::ColorMode::Auto};
   NameFormat name_format{NameFormat::Username};

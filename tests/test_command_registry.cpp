@@ -187,12 +187,12 @@ int main() {
   TEST_ASSERT(fish_v11.contains("-n 'not __grm_cmd >/dev/null'"));
   TEST_ASSERT(fish_v11.contains("whoami"));
 
-  // Test 11: Stage 3 registry specs for all 20 commands and v0.12.0 options
+  // Test 11: Stage 3 & Phase 12 registry specs for all 21 commands
   for (const auto *cmd : {
-           "auth",   "login",   "logout", "config", "doctor",
-           "daemon", "watch",   "chat",   "msg",    "topic",
-           "file",   "folder",  "search", "member", "invite",
-           "user",   "session", "story",  "status", "completion",
+           "auth",      "login",  "logout",     "config", "doctor", "daemon",
+           "watch",     "chat",   "msg",        "topic",  "file",   "folder",
+           "community", "search", "member",     "invite", "user",   "session",
+           "story",     "status", "completion",
        }) {
     TEST_ASSERT(global_help.contains(cmd));
     TEST_ASSERT(all_help.contains(std::string(cmd) + ": "));
@@ -291,6 +291,8 @@ int main() {
   TEST_ASSERT(user_help.contains("import-contacts"));
   TEST_ASSERT(user_help.contains("grm user info"));
   TEST_ASSERT(user_help.contains("grm user photos"));
+  TEST_ASSERT(user_help.contains("grm user set-photo"));
+  TEST_ASSERT(user_help.contains("grm user rm-photo"));
   TEST_ASSERT(user_help.contains("grm user block"));
   TEST_ASSERT(user_help.contains("grm user unblock"));
   TEST_ASSERT(user_help.contains("grm user blocked"));
@@ -307,6 +309,37 @@ int main() {
   TEST_ASSERT(session_help.contains("grm session ls"));
   TEST_ASSERT(session_help.contains("grm session terminate"));
   TEST_ASSERT(session_help.contains("terminate-others"));
+
+  const std::string chat_help = registry.render_command_help("chat");
+  TEST_ASSERT(chat_help.contains("grm chat set-username"));
+  TEST_ASSERT(chat_help.contains("grm chat get-photo"));
+  TEST_ASSERT(registry.render_subcommand_help("chat", "set-username")
+                  .contains("--clear"));
+  TEST_ASSERT(
+      registry.render_subcommand_help("chat", "get-photo").contains("--small"));
+  TEST_ASSERT(
+      registry.render_subcommand_help("chat", "get-photo").contains("--big"));
+
+  const std::string comm_help = registry.render_command_help("community");
+  for (const auto *sub : {
+           "ls",
+           "info",
+           "create",
+           "set-name",
+           "set-photo",
+           "chats",
+           "add-chat",
+           "rm-chat",
+           "requests",
+           "approve",
+           "deny",
+           "delete",
+       }) {
+    TEST_ASSERT(comm_help.contains(std::string("grm community ") + sub));
+  }
+  TEST_ASSERT(registry.render_completion("bash").contains("community"));
+  TEST_ASSERT(registry.render_completion("zsh").contains("community"));
+  TEST_ASSERT(registry.render_completion("fish").contains("community"));
 
   std::cout << "All CommandRegistry unit tests passed successfully!" << '\n';
   return 0;

@@ -7,7 +7,7 @@ _grm_completions() {
   _init_completion || return
 
   local global_opts="-h --help -H --help=all -V --version -v --verbose -d --debug -q --quiet -c --config --profile -T --test-dc --dry-run --daemon --no-daemon -F --format -p -P --pretty --fields -N --name-format -u --username --full-name --color --no-color"
-  local commands="auth login logout config doctor daemon watch chat msg topic file folder search member invite user session story status completion"
+  local commands="auth login logout config doctor daemon watch chat msg topic file folder community search member invite user session story status completion"
 
   local cmd_idx=0
   local i=1
@@ -107,7 +107,7 @@ _grm_completions() {
         if [[ "${cur}" == -* ]]; then
           COMPREPLY=($(compgen -W "-h --help" -- "${cur}"))
         else
-          COMPREPLY=($(compgen -W "ls create info set-title set-desc pin unpin delete leave archive unarchive mute unmute unread" -- "${cur}"))
+          COMPREPLY=($(compgen -W "ls create info set-title set-desc set-username set-photo get-photo rm-photo pin unpin delete leave archive unarchive mute unmute unread" -- "${cur}"))
         fi
       elif [[ "${words[sub_idx]}" == "ls" ]]; then
         COMPREPLY=($(compgen -W "-h --help -n --limit -S --since -U --until -f --filter --sender -F --folder --archived --unread --sort -r --reverse" -- "${cur}"))
@@ -118,6 +118,14 @@ _grm_completions() {
       elif [[ "${words[sub_idx]}" == "set-title" ]]; then
         COMPREPLY=($(compgen -W "-h --help" -- "${cur}"))
       elif [[ "${words[sub_idx]}" == "set-desc" ]]; then
+        COMPREPLY=($(compgen -W "-h --help" -- "${cur}"))
+      elif [[ "${words[sub_idx]}" == "set-username" ]]; then
+        COMPREPLY=($(compgen -W "-h --help --clear" -- "${cur}"))
+      elif [[ "${words[sub_idx]}" == "set-photo" ]]; then
+        COMPREPLY=($(compgen -W "-h --help --animation --static --timestamp --previous --custom-emoji-id --sticker --bg-color --suggest --clear --delete" -- "${cur}"))
+      elif [[ "${words[sub_idx]}" == "get-photo" ]]; then
+        COMPREPLY=($(compgen -W "-h --help -o --output --small --big" -- "${cur}"))
+      elif [[ "${words[sub_idx]}" == "rm-photo" ]]; then
         COMPREPLY=($(compgen -W "-h --help" -- "${cur}"))
       elif [[ "${words[sub_idx]}" == "pin" ]]; then
         COMPREPLY=($(compgen -W "-h --help" -- "${cur}"))
@@ -247,6 +255,39 @@ _grm_completions() {
         COMPREPLY=($(compgen -W "-h --help --create --delete --link -N --name -c --chats" -- "${cur}"))
       fi
       ;;
+    community)
+      if [[ ${cword} -eq ${sub_idx} ]]; then
+        if [[ "${cur}" == -* ]]; then
+          COMPREPLY=($(compgen -W "-h --help" -- "${cur}"))
+        else
+          COMPREPLY=($(compgen -W "ls info create set-name set-photo chats add-chat rm-chat requests approve deny delete" -- "${cur}"))
+        fi
+      elif [[ "${words[sub_idx]}" == "ls" ]]; then
+        COMPREPLY=($(compgen -W "-h --help" -- "${cur}"))
+      elif [[ "${words[sub_idx]}" == "info" ]]; then
+        COMPREPLY=($(compgen -W "-h --help" -- "${cur}"))
+      elif [[ "${words[sub_idx]}" == "create" ]]; then
+        COMPREPLY=($(compgen -W "-h --help --chat --hidden" -- "${cur}"))
+      elif [[ "${words[sub_idx]}" == "set-name" ]]; then
+        COMPREPLY=($(compgen -W "-h --help" -- "${cur}"))
+      elif [[ "${words[sub_idx]}" == "set-photo" ]]; then
+        COMPREPLY=($(compgen -W "-h --help --animation --static --timestamp --custom-emoji-id --sticker --bg-color --clear --delete" -- "${cur}"))
+      elif [[ "${words[sub_idx]}" == "chats" ]]; then
+        COMPREPLY=($(compgen -W "-h --help --suitable --member" -- "${cur}"))
+      elif [[ "${words[sub_idx]}" == "add-chat" ]]; then
+        COMPREPLY=($(compgen -W "-h --help --hidden" -- "${cur}"))
+      elif [[ "${words[sub_idx]}" == "rm-chat" ]]; then
+        COMPREPLY=($(compgen -W "-h --help" -- "${cur}"))
+      elif [[ "${words[sub_idx]}" == "requests" ]]; then
+        COMPREPLY=($(compgen -W "-h --help --offset -n --limit" -- "${cur}"))
+      elif [[ "${words[sub_idx]}" == "approve" ]]; then
+        COMPREPLY=($(compgen -W "-h --help --all" -- "${cur}"))
+      elif [[ "${words[sub_idx]}" == "deny" ]]; then
+        COMPREPLY=($(compgen -W "-h --help --all" -- "${cur}"))
+      elif [[ "${words[sub_idx]}" == "delete" ]]; then
+        COMPREPLY=($(compgen -W "-h --help" -- "${cur}"))
+      fi
+      ;;
     search)
       if [[ ${cword} -eq ${sub_idx} ]]; then
         if [[ "${cur}" == -* ]]; then
@@ -331,7 +372,7 @@ _grm_completions() {
         if [[ "${cur}" == -* ]]; then
           COMPREPLY=($(compgen -W "-h --help" -- "${cur}"))
         else
-          COMPREPLY=($(compgen -W "contacts add-contact rm-contact import-contacts info photos block unblock blocked saved-tags saved-tag-label saved-search" -- "${cur}"))
+          COMPREPLY=($(compgen -W "contacts add-contact rm-contact import-contacts info photos set-photo rm-photo block unblock blocked saved-tags saved-tag-label saved-search" -- "${cur}"))
         fi
       elif [[ "${words[sub_idx]}" == "contacts" ]]; then
         COMPREPLY=($(compgen -W "-h --help" -- "${cur}"))
@@ -345,6 +386,10 @@ _grm_completions() {
         COMPREPLY=($(compgen -W "-h --help" -- "${cur}"))
       elif [[ "${words[sub_idx]}" == "photos" ]]; then
         COMPREPLY=($(compgen -W "-h --help -o --offset -n --limit" -- "${cur}"))
+      elif [[ "${words[sub_idx]}" == "set-photo" ]]; then
+        COMPREPLY=($(compgen -W "-h --help --user --bot --public --suggest --animation --static --timestamp --previous --custom-emoji-id --sticker --bg-color --clear --delete" -- "${cur}"))
+      elif [[ "${words[sub_idx]}" == "rm-photo" ]]; then
+        COMPREPLY=($(compgen -W "-h --help --current --public --user --bot" -- "${cur}"))
       elif [[ "${words[sub_idx]}" == "block" ]]; then
         COMPREPLY=($(compgen -W "-h --help --stories" -- "${cur}"))
       elif [[ "${words[sub_idx]}" == "unblock" ]]; then

@@ -168,7 +168,9 @@ int main() {
 
   // Test 15: Chat, Folder, Search subcommand help checks
   const std::vector<std::string> chat_subcmds = {
-      "ls", "create", "info", "set-title", "set-desc", "pin", "unpin", "delete",
+      "ls",       "create",       "info",      "set-title",
+      "set-desc", "set-username", "set-photo", "get-photo",
+      "rm-photo", "pin",          "unpin",     "delete",
   };
   for (const auto &sub : chat_subcmds) {
     auto res_help = app.run({"chat", sub, "--help"});
@@ -386,6 +388,8 @@ int main() {
              "import-contacts",
              "info",
              "photos",
+             "set-photo",
+             "rm-photo",
              "block",
              "unblock",
              "blocked",
@@ -406,6 +410,28 @@ int main() {
     }
     auto session_bad = app.run({"session", "bogus"});
     TEST_ASSERT(!session_bad.has_value());
+    TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);
+
+    TEST_ASSERT(app.run({"community"}).value_or(-1) == 0);
+    TEST_ASSERT(app.run({"community", "--help"}).value_or(-1) == 0);
+    for (const auto &sub : {
+             "ls",
+             "info",
+             "create",
+             "set-name",
+             "set-photo",
+             "chats",
+             "add-chat",
+             "rm-chat",
+             "requests",
+             "approve",
+             "deny",
+             "delete",
+         }) {
+      TEST_ASSERT(app.run({"community", sub, "--help"}).value_or(-1) == 0);
+    }
+    auto comm_bad = app.run({"community", "bogus"});
+    TEST_ASSERT(!comm_bad.has_value());
     TEST_ASSERT(app.last_exit_code() == grm::ExitCode::Usage);
   }
 

@@ -16,6 +16,7 @@ grm Project Roadmap
    roadmaps/phase-9-stories-and-status
    roadmaps/phase-10-automation-rich-messaging-and-tdlib-1.8.70
    roadmaps/phase-11-daemon-watch-admin-and-search-export
+   roadmaps/phase-12-communities-and-chat-extensions
    development-workflow
    release-procedure
    audits/index
@@ -47,4 +48,8 @@ Phase Breakdown
   ``member``/``invite``/``user``/``session`` administration suites, bounded parallel search with progressive NDJSON streaming,
   and ``Exporter`` ``html``/``txt`` transcripts with ``--with-media`` bundling (see
   `Phase 11 Roadmap <roadmaps/phase-11-daemon-watch-admin-and-search-export.rst>`_). *(Completed & Deployed)*
+* **Phase 12: Telegram Communities & Chat Extensions for v0.13.0**: System Fedora TDLib ``1.8.71`` baseline, supergroup/channel
+  ``grm chat set-username`` and active username inspection, ``grm chat get-photo`` avatar downloading and photo metadata in
+  ``grm chat info``, and the full ``grm community`` management suite; see
+  `Phase 12 Roadmap <roadmaps/phase-12-communities-and-chat-extensions.rst>`__. *Completed*
 

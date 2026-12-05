@@ -19,6 +19,7 @@ grm Functional Specification
    specs/automation-profiles-and-config
    specs/live-watch-and-daemon-ipc
    specs/member-invite-user-session-admin
+   specs/communities-and-chat-media-management
 
 Overview
 ========
@@ -46,4 +47,6 @@ Core Functional Requirements
 * **[FUNC-017]**: Live Event Watch Stream (``grm watch``/``grm msg tail``) & Persistent Profile Daemon IPC (``grm daemon``).
 * **[FUNC-018]**: Member Moderation, Invite Link & Join Request Workflows, User/Contact/Saved-Tag Management, and Active
   Session Control (``grm member``, ``grm invite``, ``grm user``, ``grm session``).
+* **[FUNC-019]**: Telegram Communities Management Suite covering joined communities, metadata/logo updates, member chats,
+  add-chat requests, and ``community_id`` integration in ``grm chat info`` via ``grm community``.
 

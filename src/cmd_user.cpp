@@ -2,6 +2,7 @@
 /// @brief User profiles, address-book contacts, batch import, profile photos,
 /// blocklist, and Saved Messages tag management commands.
 #include "grm/cmd_user.hpp"
+#include "grm/cmd_photo.hpp"
 #include "grm/json_utils.hpp"
 #include "grm/payloads.hpp"
 #include "grm/string_utils.hpp"
@@ -23,6 +24,7 @@ namespace {
 struct UserFullDetails {
   std::string bio;
   std::string note;
+  std::string public_photo_id;
   int64_t personal_chat_id{0};
   int64_t common_groups{0};
   std::string block_list{"none"};
@@ -457,32 +459,6 @@ handle_user_import_contacts(AdminRuntime &rt,
   return 0;
 }
 
-[[nodiscard]] std::expected<int64_t, AdminError>
-resolve_user_id_by_username(const AdminRuntime &rt, std::string_view username) {
-  auto chat_res = admin_detail::send_tdlib_admin(
-      rt, "searchPublicChat",
-      payloads::build_search_public_chat_payload(username), 10.0,
-      std::format("Failed to resolve username '{}'", username));
-  if (!chat_res) {
-    return std::unexpected(chat_res.error());
-  }
-  const auto chat_type = chat_res->get_object("type");
-  if (!chat_type || chat_type->get_type().value_or("") != "chatTypePrivate") {
-    return std::unexpected(AdminError{
-        .code = ExitCode::Usage,
-        .message = std::format("'{}' is not a private user account", username),
-    });
-  }
-  const int64_t user_id = chat_type->get_int("user_id").value_or(0);
-  if (user_id <= 0) {
-    return std::unexpected(AdminError{
-        .code = ExitCode::TdError,
-        .message = "Resolved user ID is invalid",
-    });
-  }
-  return user_id;
-}
-
 [[nodiscard]] std::expected<int, AdminError>
 handle_user_info(AdminRuntime &rt, const std::vector<std::string> &args) {
   if (admin_detail::is_help_arg(args)) {
@@ -498,14 +474,13 @@ handle_user_info(AdminRuntime &rt, const std::vector<std::string> &args) {
     return std::unexpected(auth.error());
   }
 
-  int64_t user_id = opts.user_id;
-  if (user_id == 0) {
-    auto uid_res = resolve_user_id_by_username(rt, opts.username);
-    if (!uid_res) {
-      return std::unexpected(uid_res.error());
-    }
-    user_id = *uid_res;
+  auto uid_res = resolve_user_target_id(
+      rt,
+      {.user_id = opts.user_id, .username = opts.username, .self = opts.self});
+  if (!uid_res) {
+    return std::unexpected(uid_res.error());
   }
+  const int64_t user_id = *uid_res;
 
   auto user_res = admin_detail::send_tdlib_admin(
       rt, "getUser", payloads::build_get_user_payload(user_id), 10.0,
@@ -537,8 +512,14 @@ handle_user_photos(AdminRuntime &rt, const std::vector<std::string> &args) {
   if (auto auth = admin_detail::ensure_runtime_ready(rt); !auth) {
     return std::unexpected(auth.error());
   }
+  auto uid_res = resolve_user_target_id(
+      rt,
+      {.user_id = opts.user_id, .username = opts.username, .self = opts.self});
+  if (!uid_res) {
+    return std::unexpected(uid_res.error());
+  }
   const std::string payload = payloads::build_get_user_profile_photos_payload(
-      opts.user_id, opts.offset, opts.limit);
+      *uid_res, opts.offset, opts.limit);
   auto res =
       admin_detail::send_tdlib_admin(rt, "getUserProfilePhotos", payload, 10.0,
                                      "Failed to fetch user profile photos");
@@ -712,6 +693,17 @@ handle_user_saved_search(AdminRuntime &rt,
   return 0;
 }
 
+[[nodiscard]] std::string extract_nonzero_photo_id(const JsonValue &parent,
+                                                   const std::string &key) {
+  if (auto p_obj = parent.get_object(key)) {
+    std::string pid = p_obj->get_string("id").value_or("");
+    if (pid != "0") {
+      return pid;
+    }
+  }
+  return {};
+}
+
 UserFullDetails extract_user_full_details(const JsonValue *full_info_json) {
   UserFullDetails details;
   if (full_info_json == nullptr) {
@@ -723,6 +715,8 @@ UserFullDetails extract_user_full_details(const JsonValue *full_info_json) {
   if (auto note_obj = full_info_json->get_object("note")) {
     details.note = note_obj->get_string("text").value_or("");
   }
+  details.public_photo_id =
+      extract_nonzero_photo_id(*full_info_json, "public_photo");
   details.personal_chat_id =
       full_info_json->get_int("personal_chat_id").value_or(0);
   details.common_groups =
@@ -838,13 +832,13 @@ CommandSpec get_user_spec() {
           },
           SubcommandSpec{
               "info",
-              "<user_id|@username>",
+              "<user_id|@username|me>",
               "Inspect user profile and full info",
               {OptionSpec{"-h", "--help", "", "Show user info help", {}}},
           },
           SubcommandSpec{
               "photos",
-              "[-o|--offset <N>] [-n|--limit <N>] <user_id>",
+              "[-o|--offset <N>] [-n|--limit <N>] <user_id|@username|me>",
               "List user profile photos",
               {
                   OptionSpec{"-o", "--offset", "<N>", "Pagination offset", {}},
@@ -856,6 +850,147 @@ CommandSpec get_user_spec() {
                       {},
                   },
                   OptionSpec{"-h", "--help", "", "Show user photos help", {}},
+              },
+          },
+          SubcommandSpec{
+              "set-photo",
+              "[--user <user_id|@username|me>|--bot <bot_id|@bot>] "
+              "[--public] [--suggest] [--animation|--static] "
+              "[--timestamp <sec>] [--previous <id>] [--custom-emoji-id <id>] "
+              "[--sticker <set_id:sticker_id>] [--bg-color <hex>] "
+              "[--clear|--delete] [<target>] [<file>]",
+              "Set or clear profile photo for self, contact, or owned bot",
+              {
+                  OptionSpec{
+                      "",
+                      "--user",
+                      "<target>",
+                      "Target user_id, @username, or me (default: me)",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--bot",
+                      "<target>",
+                      "Target owned bot user_id or @username",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--public",
+                      "",
+                      "Set or clear public fallback profile photo (self only)",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--suggest",
+                      "",
+                      "Suggest profile photo to another regular user",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--animation",
+                      "",
+                      "Treat file as square MP4 profile animation",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--static",
+                      "",
+                      "Treat file as static JPEG profile photo",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--timestamp",
+                      "<sec>",
+                      "Main frame timestamp in seconds (0-10) for animation",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--previous",
+                      "<id>",
+                      "Reuse a previous profile photo ID (self only)",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--custom-emoji-id",
+                      "<id>",
+                      "Create avatar from custom emoji ID",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--sticker",
+                      "<set:id>",
+                      "Create avatar from sticker_set_id:sticker_id",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--bg-color",
+                      "<hex>",
+                      "RGB hex background color for sticker avatar (e.g. "
+                      "#1E88E5)",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--clear",
+                      "",
+                      "Clear/remove current, public, personal, or bot photo",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--delete",
+                      "",
+                      "Alias for --clear",
+                      {},
+                  },
+                  OptionSpec{"-h", "--help", "", "Show set-photo help", {}},
+              },
+          },
+          SubcommandSpec{
+              "rm-photo",
+              "[--current|--public] [--user <user_id|@username>] "
+              "[--bot <bot_id|@bot>] [me|self|<photo_id...>]",
+              "Delete own profile photo(s) or clear public/contact/bot photo",
+              {
+                  OptionSpec{
+                      "",
+                      "--current",
+                      "",
+                      "Delete current active profile photo",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--public",
+                      "",
+                      "Delete public fallback profile photo",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--user",
+                      "<target>",
+                      "Clear personal profile photo for contact user",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--bot",
+                      "<target>",
+                      "Clear profile photo for an owned bot",
+                      {},
+                  },
+                  OptionSpec{"-h", "--help", "", "Show user rm-photo help", {}},
               },
           },
           SubcommandSpec{
@@ -1187,43 +1322,44 @@ parse_imported_contacts_content(std::string_view content,
 bool parse_user_info_args(const std::vector<std::string> &args,
                           UserInfoOptions &opts, std::string &err) {
   std::vector<std::string> pos;
+  bool end_of_options = false;
   for (const auto &arg : args) {
-    if (admin_detail::is_flag_token(arg)) {
+    if (!end_of_options && arg == "--") {
+      end_of_options = true;
+      continue;
+    }
+    if (!end_of_options && admin_detail::is_flag_token(arg)) {
       err = "Unknown option: " + arg;
       return false;
     }
     pos.push_back(arg);
   }
   if (pos.size() != 1 || pos[0].empty()) {
-    err = "Usage: grm user info <user_id|@username>";
+    err = "Usage: grm user info <user_id|@username|me>";
     return false;
   }
-  if (auto uid = parse_int64(pos[0]); uid) {
-    if (*uid <= 0) {
-      err = std::format("Invalid user ID: '{}'", pos[0]);
-      return false;
-    }
-    opts.user_id = *uid;
-    return true;
-  }
-  std::string uname = pos[0];
-  if (uname.starts_with('@')) {
-    uname.erase(0, 1);
-  }
-  if (uname.empty()) {
-    err = "Username cannot be empty";
+  UserTargetOptions target;
+  if (!parse_user_target_token(pos[0], target, err)) {
     return false;
   }
-  opts.username = std::move(uname);
+  opts.user_id = target.user_id;
+  opts.username = std::move(target.username);
+  opts.self = target.self;
   return true;
 }
 
 bool parse_user_photos_args(const std::vector<std::string> &args,
                             UserPhotosOptions &opts, std::string &err) {
   std::vector<std::string> pos;
+  bool end_of_options = false;
   for (size_t i = 0; i < args.size(); ++i) {
     const std::string &arg = args[i];
-    if (arg == "-o" || arg == "--offset" || arg.starts_with("--offset=")) {
+    if (!end_of_options && arg == "--") {
+      end_of_options = true;
+      continue;
+    }
+    if (!end_of_options &&
+        (arg == "-o" || arg == "--offset" || arg.starts_with("--offset="))) {
       auto off = admin_detail::parse_flag_int32(args, i, "--offset", {.min = 0},
                                                 "Invalid offset");
       if (!off) {
@@ -1231,7 +1367,8 @@ bool parse_user_photos_args(const std::vector<std::string> &args,
         return false;
       }
       opts.offset = *off;
-    } else if (arg == "-n" || arg == "--limit" || arg.starts_with("--limit=")) {
+    } else if (!end_of_options && (arg == "-n" || arg == "--limit" ||
+                                   arg.starts_with("--limit="))) {
       auto lim = admin_detail::parse_flag_int32(
           args, i, "--limit", {.min = 1, .max = 100},
           "Limit must be between 1 and 100");
@@ -1240,7 +1377,7 @@ bool parse_user_photos_args(const std::vector<std::string> &args,
         return false;
       }
       opts.limit = *lim;
-    } else if (admin_detail::is_flag_token(arg)) {
+    } else if (!end_of_options && admin_detail::is_flag_token(arg)) {
       err = "Unknown option: " + arg;
       return false;
     } else {
@@ -1248,15 +1385,17 @@ bool parse_user_photos_args(const std::vector<std::string> &args,
     }
   }
   if (pos.size() != 1) {
-    err = "Usage: grm user photos [-o|--offset <N>] [-n|--limit <N>] <user_id>";
+    err = "Usage: grm user photos [-o|--offset <N>] [-n|--limit <N>] "
+          "<user_id|@username|me>";
     return false;
   }
-  auto uid = admin_detail::parse_positive_id(pos[0], "user ID");
-  if (!uid) {
-    err = uid.error();
+  UserTargetOptions target;
+  if (!parse_user_target_token(pos[0], target, err)) {
     return false;
   }
-  opts.user_id = *uid;
+  opts.user_id = target.user_id;
+  opts.username = std::move(target.username);
+  opts.self = target.self;
   return true;
 }
 
@@ -1556,6 +1695,8 @@ void format_user_info_output(const JsonValue &user_json,
       user_json.get_bool("is_premium").value_or(false) ? "true" : "false";
   const std::string pc_str = std::to_string(full.personal_chat_id);
   const std::string cg_str = std::to_string(full.common_groups);
+  const std::string photo_id_str =
+      extract_nonzero_photo_id(user_json, "profile_photo");
   const std::vector<fmt::InfoField> fields = {
       {"id", "User ID", uid_str, true},
       {"first_name", "First Name", fn, false},
@@ -1568,6 +1709,8 @@ void format_user_info_output(const JsonValue &user_json,
       {"is_premium", "Premium", is_prem, true},
       {"bio", "Bio", full.bio, false},
       {"note", "Note", full.note, false},
+      {"photo_id", "Photo ID", photo_id_str, false},
+      {"public_photo_id", "Public Photo ID", full.public_photo_id, false},
       {"personal_chat_id", "Personal Chat ID", pc_str, true},
       {"group_in_common_count", "Common Groups", cg_str, true},
       {"block_list", "Block List", full.block_list, false},
@@ -1732,6 +1875,12 @@ std::expected<int, AdminError> cmd_user(AdminRuntime &rt,
   }
   if (sub == "photos") {
     return handle_user_photos(rt, sub_args);
+  }
+  if (sub == "set-photo") {
+    return execute_user_set_photo(rt, sub_args);
+  }
+  if (sub == "rm-photo") {
+    return execute_user_rm_photo(rt, sub_args);
   }
   if (sub == "block") {
     return handle_user_block_toggle(rt, sub_args, true);

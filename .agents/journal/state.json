@@ -1,7 +1,7 @@
 {
-  "current_phase": "Phase 11 - Daemon IPC, Watch, Admin Suites & Search/Export (Completed)",
+  "current_phase": "Phase 12 - Telegram Communities & Chat Extensions (Completed)",
   "journal_version": "0.2.0",
-  "objective": "Release v0.12.0 with persistent daemon IPC, live watch, member/invite/user/session suites, parallel streaming search, and HTML/TXT/media export",
+  "objective": "Ready to commit/release v0.13.0 with photo suite, chat set-username, chat get-photo, enriched chat info, and grm community suite on Fedora system TDLib 1.8.71",
   "pjp_version": "0.8.0",
   "version": "v0.12.0"
 }

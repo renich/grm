@@ -10,7 +10,7 @@ metadata:
 
 # Telegram Manager CLI (`grm`) Standards & Reference
 
-`grm` (Group & Telegram Manager CLI) is a high-performance, asynchronous CLI client for Telegram built in C++23 powered directly by Telegram's official **TDLib** (`libtdjson`) engine (TDLib 1.8.70). It replaces older wrappers (such as `tgcli`) by providing native protocol fidelity, eliminating access hash resolution bugs, supporting configurable rich-text formatting, Supergroup forum topics, story lifecycle management, custom emoji statuses, chat folders, multi-profile isolation, and deep cross-domain search.
+`grm` (Group & Telegram Manager CLI) is a high-performance, asynchronous CLI client for Telegram built in C++23 powered directly by Telegram's official **TDLib** (`libtdjson`) engine (TDLib 1.8.71). It replaces older wrappers (such as `tgcli`) by providing native protocol fidelity, eliminating access hash resolution bugs, supporting configurable rich-text formatting, Supergroup forum topics, story lifecycle management, custom emoji statuses, chat folders, Telegram Communities, multi-profile isolation, and deep cross-domain search.
 
 ---
 
@@ -52,7 +52,7 @@ metadata:
 ## 3. Core Automation & AI Agent Rules
 
 1. **JSON-First Output (`-F json` / `-F jsonl`) & `--fields`**:
-   For programmatic parsing, data extraction, or piped scripts, pass `-F json` (or `-F json -p` for pretty-printed JSON, `-F jsonl` for streaming NDJSON, or `-F csv` for tabular exports). Use `--fields <csv>` to project specific JSON/table fields.
+   For programmatic parsing, data extraction, or piped scripts, pass global `-F json` (or `-F json -p` for pretty-printed JSON, `-F jsonl` for streaming NDJSON, or `-F csv` for tabular exports) **before the subcommand** (for example `grm -F json chat ls`). Note that `grm chat ls` defines a local `-F`/`--folder` flag that shadows global `-F`/`--format` when placed after `chat ls`. Use `--fields <csv>` to project specific JSON/table fields.
 2. **Dry-Run Previews (`--dry-run`)**:
    Pass `--dry-run` before mutating commands (`msg send`, `msg forward`, `msg edit`, `file upload`, `chat create`, etc.) to validate arguments and preview planned TDLib actions without executing state changes.
 3. **Deterministic Exit Codes (`0`..`6`)**:
@@ -77,7 +77,9 @@ metadata:
    - Basic groups carry negative IDs without the `-100` prefix (e.g. `-456789012`).
    - Private user chats carry positive integers (e.g. `123456789`).
 6. **Rich Text & Parse Modes**:
-   Text passed to `grm msg send`, `grm msg edit`, `grm msg draft`, `grm file upload`, and story captions defaults to native Telegram Markdown (`**bold**`, `__italic__`, `~~strikethrough~~`, `||spoiler||`, `[link](https://...)`, ``code``). Override via `--parse-mode <markdown|markdownv2|html|plain>`.
+   Text passed to `grm msg send`, `grm msg edit`, `grm msg draft`, `grm file upload`, and story captions defaults to TDLib `parseMarkdown` (`**bold**`, `__italic__`, `~~strikethrough~~`, `||spoiler||`, `[link](https://...)`, `` `code` ``). Override via `--parse-mode <markdown|markdownv2|html|plain>`.
+   - **Critical TDLib `parseMarkdown` Limitation**: TDLib's default `parseMarkdown` does **not** support nested formatting spans such as inline `` `code` `` inside `**bold**` (for example `` **`dev/code-guardian`** `` or `` **Gemini via `agy`** ``); it breaks delimiter matching and leaves literal `**` markers in the sent message.
+   - **Rule for Technical Reports & Mixed Formatting**: Whenever sending structured reports, bullet lists combining bold labels and code paths, or messages containing `**`, `*`, `_`, or CLI flags, **use `--parse-mode html`** with `<b>`, `<i>`, `<code>`, `<pre>`, and `<a href="...">` (escaping literal `&`, `<`, `>` as `&amp;`, `&lt;`, `&gt;`), and verify the rendered text via `grm -F json msg ls` when publishing high-visibility updates.
 7. **Reporting on Rénich's Behalf (Communication Directives)**:
    When sending messages, broadcasting updates, or posting to channels/groups (such as `NorTK`, `EVALinux`, etc.) on Rénich's behalf:
    - **Identity Statement**: Explicitly declare reporting on behalf of Rénich (e.g. *"De parte de Rénich..."*).
@@ -154,21 +156,30 @@ Manage conversations, groups, supergroups, and channels.
 ```bash
 # List active or archived chats (table or JSON, with date/unread/sort filters)
 grm chat ls
-grm chat ls --limit 20 --unread --until "1h" --sort desc -F json
+grm -F json chat ls --limit 20 --unread --until "1h" --sort desc
 grm chat ls --filter "EVALinux" --since "2 days ago"
 grm chat ls --folder 11
 grm chat ls --archived
 
-# Inspect detailed chat metadata (member counts, permissions, photo)
+# Inspect detailed chat metadata (usernames, member counts, permissions, photo metadata, community_id)
 grm chat info -1002312480906 -F json
 
 # Create private or public group/supergroup/forum/channel
 grm chat create group --private --forum -d "Ops coordination" "Internal Ops"
 grm chat create channel --public "nortk_news" "News Wire"
 
-# Update chat title, description, pin, archive, mute, unread, leave, or delete
+# Update chat title, description, username, photo, download active avatar, pin, archive, mute, unread, leave, or delete
 grm chat set-title -1002312480906 "NorTK Operations"
 grm chat set-desc -1002312480906 "Infrastructure, deployment, and monitoring coordination"
+grm chat set-username -1002312480906 nortk_ops
+grm chat set-username --clear -1002312480906
+grm chat set-photo -1002312480906 group_avatar.jpg
+grm chat set-photo --animation --timestamp 1.5 -1002312480906 loop.mp4
+grm chat set-photo @alice contact_override.jpg
+grm chat set-photo --suggest @alice suggestion.jpg
+grm chat get-photo -o /tmp/avatar.jpg -1002312480906
+grm chat get-photo --small -o /tmp/thumb.jpg -1002312480906
+grm chat rm-photo -1002312480906
 grm chat pin -1002312480906
 grm chat unpin -1002312480906
 grm chat archive -1002312480906
@@ -409,8 +420,20 @@ grm invite revoke -1002312480906 "https://t.me/+..."
 grm user contacts -F json
 grm user add-contact --phone +523312345678 --first-name "Alice" --note "SRE"
 grm user import-contacts --file contacts.csv
+grm user info me
 grm user info @username
+grm user photos me
 grm user photos 123456789
+grm user set-photo avatar.jpg
+grm user set-photo --public public_fallback.jpg
+grm user set-photo --previous 987654321
+grm user set-photo --user @alice personal_avatar.jpg
+grm user set-photo --suggest @alice suggestion.jpg
+grm user set-photo --bot @my_bot bot_avatar.jpg
+grm user rm-photo --current
+grm user rm-photo --public
+grm user rm-photo 987654321
+grm user rm-photo --user @alice
 grm user block --stories 123456789
 grm user blocked
 grm user unblock 123456789
@@ -422,6 +445,22 @@ grm user saved-search --tag "🔥" -n 20
 grm session ls -F json
 grm session terminate 987654321
 grm session terminate-others
+
+# Telegram Communities management
+grm community ls -F json
+grm community info 9001 -F json
+grm community create --chat -1002312480906 "EVALinux Ecosystem"
+grm community set-name 9001 "EVALinux & MxOS"
+grm community set-photo 9001 logo.jpg
+grm community chats 9001 -F json
+grm community chats --suitable -F json
+grm community chats --member 123456789 9001 -F json
+grm community add-chat --hidden 9001 -1002549279967
+grm community rm-chat 9001 -1002549279967
+grm community requests 9001 -F json
+grm community approve 9001 -1002549279967
+grm community deny --all 9001
+grm community delete 9001
 ```
 
 ---
@@ -470,7 +509,7 @@ When writing Bash scripts invoking `grm`:
    Extract target chat IDs dynamically:
    ```bash
    local target_chat
-   target_chat=$(grm chat ls -F json | jq -r '.data[] | select(.title=="NorTK") | .id')
+   target_chat=$(grm -F json chat ls | jq -r '.data[] | select(.title=="NorTK") | .id')
    if [[ -z "${target_chat}" ]]; then
        echo "ERROR: Target chat not found." >&2
        exit 1

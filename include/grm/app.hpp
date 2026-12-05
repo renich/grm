@@ -125,6 +125,8 @@ public:
   static void
   print_folder_help(fmt::OutputFormat format = fmt::OutputFormat::Auto);
   static void
+  print_community_help(fmt::OutputFormat format = fmt::OutputFormat::Auto);
+  static void
   print_story_help(fmt::OutputFormat format = fmt::OutputFormat::Auto);
   static void
   print_status_help(fmt::OutputFormat format = fmt::OutputFormat::Auto);
@@ -231,6 +233,14 @@ private:
   cmd_chat_set_title(const std::vector<std::string> &args);
   [[nodiscard]] std::expected<int, std::string>
   cmd_chat_set_desc(const std::vector<std::string> &args);
+  [[nodiscard]] std::expected<int, std::string>
+  cmd_chat_set_username(const std::vector<std::string> &args);
+  [[nodiscard]] std::expected<int, std::string>
+  cmd_chat_set_photo(const std::vector<std::string> &args);
+  [[nodiscard]] std::expected<int, std::string>
+  cmd_chat_get_photo(const std::vector<std::string> &args);
+  [[nodiscard]] std::expected<int, std::string>
+  cmd_chat_rm_photo(const std::vector<std::string> &args);
   [[nodiscard]] std::expected<int, std::string>
   cmd_chat_pin(const std::vector<std::string> &args);
   [[nodiscard]] std::expected<int, std::string>
@@ -365,6 +375,8 @@ private:
   [[nodiscard]] std::expected<int, std::string>
   cmd_user(const std::vector<std::string> &args);
   [[nodiscard]] std::expected<int, std::string>
+  cmd_community(const std::vector<std::string> &args);
+  [[nodiscard]] std::expected<int, std::string>
   cmd_session(const std::vector<std::string> &args);
 
   [[nodiscard]] std::filesystem::path effective_db_dir() const;
@@ -391,6 +403,8 @@ private:
 
   [[nodiscard]] SenderInfo resolve_sender_info(const JsonValue &message_obj);
   [[nodiscard]] std::string resolve_sender_name(const JsonValue &message_obj);
+  [[nodiscard]] std::optional<JsonValue>
+  lookup_cached_community(int64_t community_id) const;
 
   Config config_;
   CliOptions options_;
@@ -402,6 +416,8 @@ private:
   bool is_closed_{false};
   std::unordered_map<int64_t, SenderInfo> sender_cache_;
   mutable std::mutex sender_cache_mutex_;
+  std::unordered_map<int64_t, std::string> community_cache_;
+  mutable std::mutex community_cache_mutex_;
   std::unique_ptr<TdClient> client_;
 };
 

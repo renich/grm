@@ -45,3 +45,4 @@ Thumbs.db
 # DO NOT ignore agent journaling records (.agents/journal)
 !.agents/
 !.agents/**
+.agents/journal/*.lock

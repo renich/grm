@@ -333,6 +333,13 @@ try_execute_via_daemon(const grm::Config &cfg, const grm::CliOptions &options,
   const char *no_color_env = std::getenv("NO_COLOR");
   grm::DaemonRequest req;
   req.argv = std::move(command_args);
+  {
+    std::error_code cwd_ec;
+    const auto cwd = std::filesystem::current_path(cwd_ec);
+    if (!cwd_ec) {
+      req.cwd = cwd.string();
+    }
+  }
   req.format = options.format;
   req.color_mode = options.color_mode;
   req.name_format = options.name_format;

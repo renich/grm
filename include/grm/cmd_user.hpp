@@ -38,11 +38,14 @@ struct UserImportContactsOptions {
 struct UserInfoOptions {
   int64_t user_id{0};
   std::string username;
+  bool self{false};
 };
 
 /// Parsed CLI options for `grm user photos`.
 struct UserPhotosOptions {
   int64_t user_id{0};
+  std::string username;
+  bool self{false};
   int32_t offset{0};
   int32_t limit{20};
 };
@@ -98,7 +101,7 @@ parse_user_rm_contact_args(const std::vector<std::string> &args,
 parse_user_import_contacts_args(const std::vector<std::string> &args,
                                 UserImportContactsOptions &opts,
                                 std::string &err);
-/// Parses `<user_id|@username>` for `grm user info`.
+/// Parses `<user_id|@username|me>` for `grm user info`.
 [[nodiscard]] bool parse_user_info_args(const std::vector<std::string> &args,
                                         UserInfoOptions &opts,
                                         std::string &err);

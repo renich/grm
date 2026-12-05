@@ -691,7 +691,8 @@ Config::validate_profile_name(std::string_view profile_name) {
                            std::string(profile_name) +
                            "': cannot start with '.'");
   }
-  for (const unsigned char ch : profile_name) {
+  for (const char raw_ch : profile_name) {
+    const auto ch = static_cast<unsigned char>(raw_ch);
     const bool ok =
         (std::isalnum(ch) != 0) || ch == '-' || ch == '_' || ch == '.';
     if (!ok) {

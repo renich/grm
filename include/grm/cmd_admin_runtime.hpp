@@ -44,6 +44,8 @@ struct AdminRuntime {
       read_password;
   std::function<SenderInfo(const JsonValue &message_or_sender)>
       resolve_sender_info;
+  std::function<std::optional<JsonValue>(int64_t community_id)>
+      lookup_community;
 };
 
 namespace admin_detail {

@@ -535,6 +535,167 @@ CommandSpec get_chat_spec() {
               },
           },
           SubcommandSpec{
+              "set-username",
+              "[--clear] <chat_id> [<username>]",
+              "Assign, change, or clear a supergroup or channel @username",
+              {
+                  OptionSpec{
+                      "",
+                      "--clear",
+                      "",
+                      "Clear the supergroup or channel public username",
+                      {},
+                  },
+                  OptionSpec{
+                      "-h",
+                      "--help",
+                      "",
+                      "Show set-username help message",
+                      {},
+                  },
+              },
+          },
+          SubcommandSpec{
+              "set-photo",
+              "[--animation|--static] [--timestamp <sec>] [--previous <id>] "
+              "[--custom-emoji-id <id>] [--sticker <set_id:sticker_id>] "
+              "[--bg-color <hex>] [--suggest] [--clear|--delete] "
+              "<chat_id|@username> [<file>]",
+              "Set or clear photo for a group, supergroup, channel, or "
+              "private chat",
+              {
+                  OptionSpec{
+                      "",
+                      "--animation",
+                      "",
+                      "Treat file as square MP4 chat photo animation",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--static",
+                      "",
+                      "Treat file as static JPEG chat photo",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--timestamp",
+                      "<sec>",
+                      "Main frame timestamp in seconds for animation",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--previous",
+                      "<id>",
+                      "Reuse one of your previous profile photo IDs",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--custom-emoji-id",
+                      "<id>",
+                      "Create avatar from custom emoji ID",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--sticker",
+                      "<set:id>",
+                      "Create avatar from sticker_set_id:sticker_id",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--bg-color",
+                      "<hex>",
+                      "RGB hex background color for sticker avatar (e.g. "
+                      "#1E88E5)",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--suggest",
+                      "",
+                      "Suggest photo to private chat user instead of setting "
+                      "personal override",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--clear",
+                      "",
+                      "Remove chat photo or personal private-chat override",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--delete",
+                      "",
+                      "Alias for --clear",
+                      {},
+                  },
+                  OptionSpec{
+                      "-h",
+                      "--help",
+                      "",
+                      "Show set-photo help message",
+                      {},
+                  },
+              },
+          },
+          SubcommandSpec{
+              "get-photo",
+              "[-o|--output <path>] [--small|--big] <chat_id|@username>",
+              "Download the active avatar photo of a group, supergroup, "
+              "channel, or private chat",
+              {
+                  OptionSpec{
+                      "-o",
+                      "--output",
+                      "<path>",
+                      "Destination file path or directory for downloaded photo",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--small",
+                      "",
+                      "Download the small chat photo thumbnail",
+                      {},
+                  },
+                  OptionSpec{
+                      "",
+                      "--big",
+                      "",
+                      "Download the full-resolution or big chat photo",
+                      {},
+                  },
+                  OptionSpec{
+                      "-h",
+                      "--help",
+                      "",
+                      "Show get-photo help message",
+                      {},
+                  },
+              },
+          },
+          SubcommandSpec{
+              "rm-photo",
+              "<chat_id|@username>",
+              "Remove chat photo or clear private-chat personal photo override",
+              {
+                  OptionSpec{
+                      "-h",
+                      "--help",
+                      "",
+                      "Show rm-photo help message",
+                      {},
+                  },
+              },
+          },
+          SubcommandSpec{
               "pin",
               "<chat_id>",
               "Pin chat to top of chat list",

@@ -59,6 +59,7 @@ std::string build_set_chat_title_payload(int64_t chat_id,
                                          std::string_view title);
 std::string build_set_supergroup_username_payload(int64_t supergroup_id,
                                                   std::string_view username);
+std::string build_get_supergroup_payload(int64_t supergroup_id);
 std::string build_get_basic_group_full_info_payload(int64_t basic_group_id);
 std::string build_get_supergroup_full_info_payload(int64_t supergroup_id);
 std::string build_leave_chat_payload(int64_t chat_id);
@@ -525,6 +526,58 @@ build_remove_contacts_payload(const std::vector<int64_t> &user_ids);
 [[nodiscard]] std::string
 build_get_user_profile_photos_payload(int64_t user_id, int32_t offset = 0,
                                       int32_t limit = 20);
+
+/// Input kind for `InputChatPhoto` TDLib payloads.
+enum class ChatPhotoKind : std::uint8_t {
+  Auto,      ///< Detect static vs animation from file extension
+  Static,    ///< `inputChatPhotoStatic` (JPEG/image file)
+  Animation, ///< `inputChatPhotoAnimation` (square MP4, <= 10s, <= 2MB)
+  Previous,  ///< `inputChatPhotoPrevious` (reuse user profile photo ID)
+  Sticker,   ///< `inputChatPhotoSticker` (custom emoji/sticker + background)
+  Clear,     ///< `null` (remove photo)
+};
+
+/// Options for building a TDLib `InputChatPhoto` JSON object.
+struct InputChatPhotoOptions {
+  ChatPhotoKind kind{ChatPhotoKind::Auto};
+  std::string_view file_path;
+  double main_frame_timestamp{0.0};
+  int64_t previous_photo_id{0};
+  int64_t custom_emoji_id{0};
+  int64_t sticker_set_id{0};
+  int64_t sticker_id{0};
+  int32_t bg_color{0x1E88E5};
+};
+
+/// Resolves `ChatPhotoKind::Auto` into `Static` or `Animation` by file
+/// extension.
+[[nodiscard]] ChatPhotoKind
+resolve_chat_photo_kind(const InputChatPhotoOptions &opts);
+/// Builds a TDLib `InputChatPhoto` JSON object (or `"null"` for `Clear`).
+[[nodiscard]] std::string
+build_input_chat_photo_json(const InputChatPhotoOptions &opts);
+/// Builds `setProfilePhoto` payload for the current user.
+[[nodiscard]] std::string
+build_set_profile_photo_payload(const InputChatPhotoOptions &photo,
+                                bool is_public = false);
+/// Builds `deleteProfilePhoto` payload for the current user.
+[[nodiscard]] std::string
+build_delete_profile_photo_payload(int64_t profile_photo_id);
+/// Builds `setChatPhoto` payload for basic groups, supergroups, and channels.
+[[nodiscard]] std::string
+build_set_chat_photo_payload(int64_t chat_id,
+                             const InputChatPhotoOptions &photo);
+/// Builds `setUserPersonalProfilePhoto` payload for a contact user.
+[[nodiscard]] std::string build_set_user_personal_profile_photo_payload(
+    int64_t user_id, const InputChatPhotoOptions &photo);
+/// Builds `suggestUserProfilePhoto` payload for another regular user.
+[[nodiscard]] std::string
+build_suggest_user_profile_photo_payload(int64_t user_id,
+                                         const InputChatPhotoOptions &photo);
+/// Builds `setBotProfilePhoto` payload for an owned bot.
+[[nodiscard]] std::string
+build_set_bot_profile_photo_payload(int64_t bot_user_id,
+                                    const InputChatPhotoOptions &photo);
 /// Builds `setMessageSenderBlockList` payload
 /// (`blockListMain`/`blockListStories`/`null`).
 [[nodiscard]] std::string
@@ -550,5 +603,49 @@ build_search_saved_messages_payload(const SavedMessagesSearchOptions &opts);
 [[nodiscard]] std::string build_terminate_session_payload(int64_t session_id);
 /// Returns static `terminateAllOtherSessions` payload.
 [[nodiscard]] std::string_view build_terminate_all_other_sessions_payload();
+
+// Telegram Communities payloads (TDLib 1.8.71)
+/// Returns static `getJoinedCommunities` payload.
+[[nodiscard]] std::string_view build_get_joined_communities_payload();
+/// Builds `getCommunityFullInfo` payload.
+[[nodiscard]] std::string
+build_get_community_full_info_payload(int64_t community_id);
+/// Builds `getCommunityMemberChats` payload.
+[[nodiscard]] std::string
+build_get_community_member_chats_payload(int64_t community_id,
+                                         int64_t member_id);
+/// Returns static `getSuitableCommunityChats` payload.
+[[nodiscard]] std::string_view build_get_suitable_community_chats_payload();
+/// Builds `createCommunity` payload.
+[[nodiscard]] std::string
+build_create_community_payload(std::string_view name, int64_t chat_id = 0,
+                               bool is_chat_hidden = false);
+/// Builds `setCommunityName` payload.
+[[nodiscard]] std::string
+build_set_community_name_payload(int64_t community_id, std::string_view name);
+/// Builds `setCommunityPhoto` payload (`photo` is `InputChatPhoto` or `null`).
+[[nodiscard]] std::string
+build_set_community_photo_payload(int64_t community_id,
+                                  const InputChatPhotoOptions &photo);
+/// Builds `addCommunityChat` payload.
+[[nodiscard]] std::string
+build_add_community_chat_payload(int64_t community_id, int64_t chat_id,
+                                 bool is_hidden = false);
+/// Builds `removeCommunityChat` payload.
+[[nodiscard]] std::string
+build_remove_community_chat_payload(int64_t community_id, int64_t chat_id);
+/// Builds `getCommunityAddChatRequests` payload.
+[[nodiscard]] std::string build_get_community_add_chat_requests_payload(
+    int64_t community_id, std::string_view offset = "", int32_t limit = 50);
+/// Builds `processCommunityAddChatRequest` payload for a single chat.
+[[nodiscard]] std::string
+build_process_community_add_chat_request_payload(int64_t community_id,
+                                                 int64_t chat_id, bool approve);
+/// Builds `processCommunityAddChatRequests` payload for bulk approval/denial.
+[[nodiscard]] std::string
+build_process_community_add_chat_requests_payload(int64_t community_id,
+                                                  bool approve);
+/// Builds `deleteCommunity` payload.
+[[nodiscard]] std::string build_delete_community_payload(int64_t community_id);
 
 } // namespace grm::payloads

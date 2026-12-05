@@ -235,13 +235,29 @@ grm chat create <group|channel> [--private|--public *USERNAME*] [--forum] [-d "*
       Initial group or channel description.
 
 grm chat info *CHAT_ID*
-   Display detailed chat or supergroup metadata.
+   Display detailed chat or supergroup metadata, including active ``username`` and ``usernames``, ``has_photo``, ``photo_id``,
+   ``photo_file_id``, and non-zero ``community_id``.
 
 grm chat set-title *CHAT_ID* "*TITLE*"
    Update group or channel title.
 
 grm chat set-desc *CHAT_ID* "*DESCRIPTION*"
    Update the description of a supergroup or channel.
+
+grm chat set-username [--clear] *CHAT_ID* [*USERNAME*]
+   Assign, change, or clear the public ``@username`` of an existing supergroup or broadcast channel; supports ``--dry-run``
+   and ``-F json``.
+
+grm chat set-photo [*OPTIONS...*] *CHAT_ID|@USERNAME* [*FILE*]
+   Set or clear photo for a group, supergroup, channel, or private chat. Options: ``--animation``, ``--static``,
+   ``--timestamp <sec>``, ``--previous <id>``, ``--custom-emoji-id <id>``, ``--sticker <set:id>``, ``--bg-color <hex>``,
+   ``--suggest``, ``--clear``/``--delete``.
+
+grm chat get-photo [-o|--output *PATH*] [--small|--big] *CHAT_ID|@USERNAME*
+   Download the active avatar photo of a basic group, supergroup, channel, or private chat via ``downloadFile``.
+
+grm chat rm-photo *CHAT_ID|@USERNAME*
+   Remove chat photo or clear private-chat personal photo override.
 
 grm chat pin *CHAT_ID*
    Pin a chat or group to the top of the chat list.
@@ -386,7 +402,8 @@ grm msg send [-a|-A *FILE*] [-m] [-T *KIND*] [-C "*CAP*"] [--parse-mode *MODE*] 
       Caption text for file attachment.
 
    --parse-mode *MODE*
-      Text parser mode: ``markdown`` (default), ``markdownv2``, ``html``, or ``plain``.
+      Text parser mode: ``markdown`` (default, via TDLib ``parseMarkdown``), ``markdownv2``, ``html``, or ``plain``.
+      TDLib ``parseMarkdown`` does not support nested inline `` `code` `` inside ``**bold**``; prefer ``--parse-mode html`` with ``<b><code>...</code></b>`` when combining bold and code formatting.
 
    --stdin
       Read message body from stdin (also triggered by trailing ``-``).
@@ -905,11 +922,20 @@ grm user rm-contact *USER_IDS...*
 grm user import-contacts [-f *FILE*] [--format json|csv]
    Batch-import contacts from JSON/CSV file or stdin.
 
-grm user info *USER_ID|@USERNAME*
+grm user info *USER_ID|@USERNAME|me*
    Inspect user profile and full info.
 
-grm user photos [-o *OFFSET*] [-n *LIMIT*] *USER_ID*
+grm user photos [-o *OFFSET*] [-n *LIMIT*] *USER_ID|@USERNAME|me*
    List user profile photos.
+
+grm user set-photo [*OPTIONS...*] [*TARGET*] [*FILE*]
+   Set or clear profile photo for self, a contact user, a suggestion (``--suggest``), or an owned bot (``--bot``). Options:
+   ``--user <target>``, ``--bot <target>``, ``--public``, ``--suggest``, ``--animation``, ``--static``,
+   ``--timestamp <sec>``, ``--previous <id>``, ``--custom-emoji-id <id>``, ``--sticker <set:id>``, ``--bg-color <hex>``,
+   ``--clear``/``--delete``.
+
+grm user rm-photo [--current|--public] [--user *TARGET*] [--bot *TARGET*] [me|self|*PHOTO_ID...*]
+   Delete own profile photo(s) (active, ``--public``, or by ID) or clear a contact/bot photo.
 
 grm user block [--stories] *SENDER_ID*
    Block a user or chat (optionally stories only).
@@ -940,6 +966,46 @@ grm session terminate *SESSION_ID*
 
 grm session terminate-others
    Terminate all other active sessions except the current session.
+
+community
+---------
+
+grm community ls
+   List joined Telegram Communities with ID, title, member status, chat count, chat IDs, and pending request count.
+
+grm community info *COMMUNITY_ID*
+   Display detailed Telegram Community metadata, photo presence, member chats, and administrator, banned, and request counts.
+
+grm community create [--chat *CHAT_ID*] [--hidden] "*NAME*" [*CHAT_ID*]
+   Create a new Telegram Community, optionally attaching an initial chat and hiding it from non-admins.
+
+grm community set-name *COMMUNITY_ID* "*NAME*"
+   Rename an existing Telegram Community.
+
+grm community set-photo [*OPTIONS...*] *COMMUNITY_ID* [*FILE*]
+   Set or clear a Telegram Community logo photo. Options: ``--animation``, ``--static``, ``--timestamp <sec>``,
+   ``--custom-emoji-id <id>``, ``--sticker <set:id>``, ``--bg-color <hex>``, ``--clear``/``--delete``.
+
+grm community chats [--suitable] [--member *ID*] [*COMMUNITY_ID*]
+   List chats in a community, eligible chats with ``--suitable``, or owned/joined chats for a member with ``--member``.
+
+grm community add-chat [--hidden] *COMMUNITY_ID* *CHAT_ID*
+   Add a channel or supergroup to a Telegram Community.
+
+grm community rm-chat *COMMUNITY_ID* *CHAT_ID*
+   Remove a chat from a Telegram Community.
+
+grm community requests [--offset *TOKEN*] [-n|--limit *N*] *COMMUNITY_ID*
+   List pending community add-chat requests.
+
+grm community approve [--all] *COMMUNITY_ID* [*CHAT_ID*]
+   Approve one or all pending add-chat requests in a Telegram Community.
+
+grm community deny [--all] *COMMUNITY_ID* [*CHAT_ID*]
+   Deny one or all pending add-chat requests in a Telegram Community.
+
+grm community delete *COMMUNITY_ID*
+   Delete a Telegram Community.
 
 completion
 ----------

@@ -1,4 +1,6 @@
+#include "grm/cmd_chat.hpp"
 #include "grm/app.hpp"
+#include "grm/cmd_photo.hpp"
 #include "grm/cmd_status.hpp"
 #include "grm/formatter.hpp"
 #include "grm/json_utils.hpp"
@@ -425,41 +427,149 @@ struct GroupFullDetails {
   bool has_member_count{false};
   int64_t slow_mode_delay{0};
   int64_t linked_chat_id{0};
+  int64_t community_id{0};
+  std::string primary_username;
+  std::vector<std::string> active_usernames;
+  bool has_photo{false};
+  std::string photo_id;
+  int32_t photo_file_id{0};
 };
 
+[[nodiscard]] std::string
+format_json_string_array(const std::vector<std::string> &items) {
+  std::string out = "[";
+  for (size_t i = 0; i < items.size(); ++i) {
+    if (i > 0) {
+      out += ',';
+    }
+    out += '"';
+    out += escape_json_string(items[i]);
+    out += '"';
+  }
+  out += ']';
+  return out;
+}
+
+[[nodiscard]] std::string extract_json_id_string(const JsonValue &obj) {
+  if (auto s = obj.get_string("id"); s && !s->empty()) {
+    return *s;
+  }
+  if (auto n = obj.get_int("id"); n && *n != 0) {
+    return std::to_string(*n);
+  }
+  return {};
+}
+
+void extract_chat_photo_metadata(const JsonValue &chat_res,
+                                 const std::optional<JsonValue> &full_photo,
+                                 GroupFullDetails &out) {
+  const auto chat_photo = chat_res.get_object("photo");
+  out.has_photo = chat_photo.has_value() || full_photo.has_value();
+  if (full_photo) {
+    out.photo_id = extract_json_id_string(*full_photo);
+    int64_t best_area = -1;
+    for (const auto &sz : full_photo->get_array("sizes")) {
+      const auto file_obj = sz.get_object("photo");
+      const int32_t fid =
+          file_obj ? static_cast<int32_t>(file_obj->get_int("id").value_or(0))
+                   : 0;
+      if (fid <= 0) {
+        continue;
+      }
+      const int64_t w = sz.get_int("width").value_or(0);
+      const int64_t h = sz.get_int("height").value_or(0);
+      const int64_t area = w * h;
+      if (area >= best_area) {
+        best_area = area;
+        out.photo_file_id = fid;
+      }
+    }
+  }
+  if (out.photo_file_id <= 0 && chat_photo) {
+    if (const auto big = chat_photo->get_object("big")) {
+      out.photo_file_id = static_cast<int32_t>(big->get_int("id").value_or(0));
+    }
+    if (out.photo_file_id <= 0) {
+      if (const auto small = chat_photo->get_object("small")) {
+        out.photo_file_id =
+            static_cast<int32_t>(small->get_int("id").value_or(0));
+      }
+    }
+  }
+}
+
+void extract_supergroup_usernames(const JsonValue &sg_res,
+                                  GroupFullDetails &out) {
+  const auto unames = sg_res.get_object("usernames");
+  if (!unames) {
+    return;
+  }
+  for (const auto &entry : unames->get_array("active_usernames")) {
+    if (auto u = entry.as_string(); u && !u->empty()) {
+      out.active_usernames.push_back(std::move(*u));
+    }
+  }
+  const std::string editable =
+      unames->get_string("editable_username").value_or("");
+  if (!out.active_usernames.empty()) {
+    out.primary_username = out.active_usernames.front();
+  } else if (!editable.empty()) {
+    out.primary_username = editable;
+  }
+}
+
+[[nodiscard]] std::optional<JsonValue>
+try_send_info_rpc(const AdminRuntime &rt, const std::string &method,
+                  std::string_view payload) {
+  auto res = admin_detail::send_tdlib_raw(rt, method, payload, 5.0);
+  if (!res || res->get_type().value_or("") == "error") {
+    return std::nullopt;
+  }
+  return std::move(*res);
+}
+
 [[nodiscard]] GroupFullDetails
-fetch_group_full_details(TdClient &client, const ChatGroupRefs &refs) {
+fetch_group_full_details(const AdminRuntime &rt, const ChatGroupRefs &refs,
+                         const JsonValue &chat_res) {
   GroupFullDetails out;
+  std::optional<JsonValue> full_photo;
   if (refs.basic_group_id > 0) {
-    if (auto full = client.send_request(
-            "getBasicGroupFullInfo",
-            payloads::build_get_basic_group_full_info_payload(
-                refs.basic_group_id),
-            5.0)) {
+    if (auto full =
+            try_send_info_rpc(rt, "getBasicGroupFullInfo",
+                              payloads::build_get_basic_group_full_info_payload(
+                                  refs.basic_group_id))) {
       out.description = full->get_string("description").value_or("");
       out.member_count =
           static_cast<int64_t>(full->get_array("members").size());
       out.has_member_count = true;
+      full_photo = full->get_object("photo");
       if (auto link_obj = full->get_object("invite_link")) {
         out.invite_link = link_obj->get_string("invite_link").value_or("");
       }
     }
   } else if (refs.supergroup_id > 0) {
-    if (auto full = client.send_request(
-            "getSupergroupFullInfo",
-            payloads::build_get_supergroup_full_info_payload(
-                refs.supergroup_id),
-            5.0)) {
+    if (auto full =
+            try_send_info_rpc(rt, "getSupergroupFullInfo",
+                              payloads::build_get_supergroup_full_info_payload(
+                                  refs.supergroup_id))) {
       out.description = full->get_string("description").value_or("");
       out.member_count = full->get_int("member_count").value_or(0);
       out.has_member_count = true;
       out.slow_mode_delay = full->get_int("slow_mode_delay").value_or(0);
       out.linked_chat_id = full->get_int("linked_chat_id").value_or(0);
+      out.community_id = full->get_int("community_id").value_or(0);
+      full_photo = full->get_object("photo");
       if (auto link_obj = full->get_object("invite_link")) {
         out.invite_link = link_obj->get_string("invite_link").value_or("");
       }
     }
+    if (auto sg = try_send_info_rpc(
+            rt, "getSupergroup",
+            payloads::build_get_supergroup_payload(refs.supergroup_id))) {
+      extract_supergroup_usernames(*sg, out);
+    }
   }
+  extract_chat_photo_metadata(chat_res, full_photo, out);
   return out;
 }
 
@@ -499,7 +609,30 @@ build_chat_info_fields(int64_t chat_id, const JsonValue &chat_res,
                                                                      : "false",
           true,
       },
+      {"has_photo", "Has Photo", full.has_photo ? "true" : "false", true},
   };
+  if (!full.photo_id.empty()) {
+    fields.push_back({"photo_id", "Photo ID", full.photo_id, false});
+  }
+  if (full.photo_file_id > 0) {
+    fields.push_back({
+        "photo_file_id",
+        "Photo File ID",
+        std::to_string(full.photo_file_id),
+        true,
+    });
+  }
+  if (!full.primary_username.empty()) {
+    fields.push_back({"username", "Username", full.primary_username, false});
+  }
+  if (!full.active_usernames.empty()) {
+    fields.push_back({
+        "usernames",
+        "Active Usernames",
+        format_json_string_array(full.active_usernames),
+        true,
+    });
+  }
   if (full.has_member_count) {
     fields.push_back(
         {"member_count", "Members", std::to_string(full.member_count), true});
@@ -526,10 +659,191 @@ build_chat_info_fields(int64_t chat_id, const JsonValue &chat_res,
         true,
     });
   }
+  if (full.community_id != 0) {
+    fields.push_back({
+        "community_id",
+        "Community ID",
+        std::to_string(full.community_id),
+        true,
+    });
+  }
   return fields;
 }
 
 } // namespace
+
+bool parse_chat_set_username_args(const std::vector<std::string> &args,
+                                  ChatSetUsernameOptions &opts,
+                                  std::string &err) {
+  opts = ChatSetUsernameOptions{};
+  std::vector<std::string> pos;
+  bool end_of_options = false;
+  for (const auto &arg : args) {
+    if (!end_of_options && arg == "--") {
+      end_of_options = true;
+      continue;
+    }
+    if (!end_of_options && arg == "--clear") {
+      opts.clear = true;
+      continue;
+    }
+    if (!end_of_options && admin_detail::is_flag_token(arg)) {
+      err = "Unknown option: " + arg;
+      return false;
+    }
+    pos.push_back(arg);
+  }
+  if (pos.empty()) {
+    err = "Usage: grm chat set-username [--clear] <chat_id> [<username>]";
+    return false;
+  }
+  auto cid = admin_detail::parse_nonzero_id(pos[0], "chat ID");
+  if (!cid) {
+    err = cid.error();
+    return false;
+  }
+  opts.chat_id = *cid;
+  if (opts.clear) {
+    if (pos.size() > 1) {
+      err = "Cannot pass a username alongside --clear";
+      return false;
+    }
+    opts.username.clear();
+    return true;
+  }
+  if (pos.size() < 2) {
+    err = "Usage: grm chat set-username [--clear] <chat_id> [<username>]";
+    return false;
+  }
+  if (pos.size() > 2) {
+    err = "Unexpected extra argument: " + pos[2];
+    return false;
+  }
+  opts.username = pos[1];
+  if (opts.username.starts_with('@')) {
+    opts.username.erase(0, 1);
+  }
+  if (opts.username.empty()) {
+    err = "Username cannot be empty (use --clear to remove username)";
+    return false;
+  }
+  return true;
+}
+
+std::expected<int, AdminError>
+execute_chat_set_username(AdminRuntime &rt,
+                          const ChatSetUsernameOptions &opts) {
+  const std::string effective_username = opts.clear ? "" : opts.username;
+  std::vector<fmt::MutationField> details = {
+      {"chat_id", std::to_string(opts.chat_id), true},
+      {"username", effective_username, false},
+      {"clear", opts.clear ? "true" : "false", true},
+  };
+  std::string preview_payload;
+  if (opts.chat_id < -1000000000000LL) {
+    const int64_t guessed_sg = -opts.chat_id - 1000000000000LL;
+    details.push_back({"supergroup_id", std::to_string(guessed_sg), true});
+    preview_payload = payloads::build_set_supergroup_username_payload(
+        guessed_sg, effective_username);
+  }
+  const std::string dry_msg =
+      opts.clear ? std::format("Would clear username for chat {}", opts.chat_id)
+                 : std::format("Would set username @{} for chat {}",
+                               effective_username, opts.chat_id);
+  if (admin_detail::maybe_emit_dry_run(rt, "chat.set_username", dry_msg,
+                                       details, preview_payload)) {
+    return 0;
+  }
+
+  if (auto auth = admin_detail::ensure_runtime_ready(rt); !auth) {
+    return std::unexpected(auth.error());
+  }
+  if (rt.ensure_chat_loaded) {
+    rt.ensure_chat_loaded(opts.chat_id);
+  }
+
+  auto chat_res = admin_detail::send_tdlib_admin(
+      rt, "getChat", payloads::build_get_chat_payload(opts.chat_id), 10.0,
+      "Failed to inspect target chat");
+  if (!chat_res) {
+    return std::unexpected(chat_res.error());
+  }
+  const auto type_obj = chat_res->get_object("type");
+  const std::string chat_type =
+      type_obj ? type_obj->get_type().value_or("") : "";
+  const int64_t supergroup_id =
+      type_obj ? type_obj->get_int("supergroup_id").value_or(0) : 0;
+  if (chat_type != "chatTypeSupergroup" || supergroup_id <= 0) {
+    return std::unexpected(AdminError{
+        .code = ExitCode::Usage,
+        .message = std::format(
+            "Chat {} (type '{}') is not a supergroup or channel; usernames "
+            "require a supergroup or channel",
+            opts.chat_id, chat_type.empty() ? "unknown" : chat_type),
+    });
+  }
+
+  const std::string payload = payloads::build_set_supergroup_username_payload(
+      supergroup_id, effective_username);
+  auto res = admin_detail::send_tdlib_admin(
+      rt, "setSupergroupUsername", payload, 15.0,
+      opts.clear ? "Failed to clear chat username"
+                 : "Failed to set chat username");
+  if (!res) {
+    return std::unexpected(res.error());
+  }
+
+  std::vector<fmt::MutationField> out_details = {
+      {"chat_id", std::to_string(opts.chat_id), true},
+      {"supergroup_id", std::to_string(supergroup_id), true},
+      {"username", effective_username, false},
+      {"clear", opts.clear ? "true" : "false", true},
+  };
+  admin_detail::emit_mutation(
+      admin_detail::runtime_options(rt), "chat.set_username",
+      opts.clear ? std::format("Cleared username for chat {}", opts.chat_id)
+                 : std::format("Updated username to @{} for chat {}",
+                               effective_username, opts.chat_id),
+      std::move(out_details), false);
+  return 0;
+}
+
+std::expected<int, AdminError> execute_chat_info(AdminRuntime &rt,
+                                                 int64_t chat_id) {
+  if (auto auth = admin_detail::ensure_runtime_ready(rt); !auth) {
+    return std::unexpected(auth.error());
+  }
+  if (rt.ensure_chat_loaded) {
+    rt.ensure_chat_loaded(chat_id);
+  }
+
+  auto chat_res = admin_detail::send_tdlib_admin(
+      rt, "getChat", payloads::build_get_chat_payload(chat_id), 5.0,
+      "Failed to get chat info");
+  if (!chat_res) {
+    return std::unexpected(chat_res.error());
+  }
+
+  std::string type_name = "unknown";
+  ChatGroupRefs refs;
+  bool is_channel = false;
+  if (auto type_obj = chat_res->get_object("type")) {
+    type_name = type_obj->get_type().value_or("unknown");
+    refs.basic_group_id = type_obj->get_int("basic_group_id").value_or(0);
+    refs.supergroup_id = type_obj->get_int("supergroup_id").value_or(0);
+    is_channel = type_obj->get_bool("is_channel").value_or(false);
+  }
+
+  const GroupFullDetails full = fetch_group_full_details(rt, refs, *chat_res);
+  const auto fields =
+      build_chat_info_fields(chat_id, *chat_res, type_name, is_channel, full);
+
+  fmt::Formatter::print_key_value(
+      fields,
+      admin_detail::make_render_options(admin_detail::runtime_options(rt)),
+      std::cout);
+  return 0;
+}
 
 std::expected<int, std::string>
 App::cmd_chat_ls(const std::vector<std::string> &args) {
@@ -636,37 +950,13 @@ App::cmd_chat_info(const std::vector<std::string> &args) {
   if (!cid_res) {
     return fail(ExitCode::Usage, cid_res.error());
   }
-  const int64_t chat_id = *cid_res;
 
-  if (auto res = ensure_authenticated(); !res) {
-    return std::unexpected(res.error());
+  AdminRuntime rt = make_admin_runtime();
+  auto res = execute_chat_info(rt, *cid_res);
+  if (!res) {
+    return fail(res.error().code, res.error().message);
   }
-  ensure_chat_loaded(chat_id);
-
-  const std::string req = std::format(R"({{"chat_id": {}}})", chat_id);
-  auto chat_res = client_->send_request("getChat", req, 5.0);
-  if (!chat_res) {
-    return fail(ExitCode::TdError,
-                "Failed to get chat info: " + chat_res.error());
-  }
-
-  std::string type_name = "unknown";
-  ChatGroupRefs refs;
-  bool is_channel = false;
-  if (auto type_obj = chat_res->get_object("type")) {
-    type_name = type_obj->get_type().value_or("unknown");
-    refs.basic_group_id = type_obj->get_int("basic_group_id").value_or(0);
-    refs.supergroup_id = type_obj->get_int("supergroup_id").value_or(0);
-    is_channel = type_obj->get_bool("is_channel").value_or(false);
-  }
-
-  const GroupFullDetails full = fetch_group_full_details(*client_, refs);
-  const auto fields =
-      build_chat_info_fields(chat_id, *chat_res, type_name, is_channel, full);
-
-  fmt::Formatter::print_key_value(fields, make_render_options(options_),
-                                  std::cout);
-  return 0;
+  return *res;
 }
 
 std::expected<int, std::string>
@@ -798,6 +1088,82 @@ App::cmd_chat_set_desc(const std::vector<std::string> &args) {
       },
       render_opts, std::cout);
   return 0;
+}
+
+std::expected<int, std::string>
+App::cmd_chat_set_username(const std::vector<std::string> &args) {
+  if (is_help_requested(args)) {
+    print_subcommand_help("chat", "set-username");
+    return 0;
+  }
+  ChatSetUsernameOptions opts;
+  std::string err;
+  if (!parse_chat_set_username_args(args, opts, err)) {
+    return fail(ExitCode::Usage, err);
+  }
+  AdminRuntime rt = make_admin_runtime();
+  auto res = execute_chat_set_username(rt, opts);
+  if (!res) {
+    return fail(res.error().code, res.error().message);
+  }
+  return *res;
+}
+
+std::expected<int, std::string>
+App::cmd_chat_set_photo(const std::vector<std::string> &args) {
+  if (is_help_requested(args)) {
+    print_subcommand_help("chat", "set-photo");
+    return 0;
+  }
+  ChatSetPhotoOptions opts;
+  std::string err;
+  if (!parse_chat_set_photo_args(args, opts, err)) {
+    return fail(ExitCode::Usage, err);
+  }
+  AdminRuntime rt = make_admin_runtime();
+  auto res = execute_chat_set_photo(rt, opts, false);
+  if (!res) {
+    return fail(res.error().code, res.error().message);
+  }
+  return *res;
+}
+
+std::expected<int, std::string>
+App::cmd_chat_get_photo(const std::vector<std::string> &args) {
+  if (is_help_requested(args)) {
+    print_subcommand_help("chat", "get-photo");
+    return 0;
+  }
+  ChatGetPhotoOptions opts;
+  std::string err;
+  if (!parse_chat_get_photo_args(args, opts, err)) {
+    return fail(ExitCode::Usage, err);
+  }
+  AdminRuntime rt = make_admin_runtime();
+  auto res = execute_chat_get_photo(rt, opts);
+  if (!res) {
+    return fail(res.error().code, res.error().message);
+  }
+  return *res;
+}
+
+std::expected<int, std::string>
+App::cmd_chat_rm_photo(const std::vector<std::string> &args) {
+  if (is_help_requested(args)) {
+    print_subcommand_help("chat", "rm-photo");
+    return 0;
+  }
+  ChatSetPhotoOptions opts;
+  std::string err;
+  if (!parse_chat_rm_photo_args(args, opts, err)) {
+    return fail(ExitCode::Usage, err);
+  }
+  AdminRuntime rt = make_admin_runtime();
+  auto res = execute_chat_set_photo(rt, opts, true);
+  if (!res) {
+    return fail(res.error().code, res.error().message);
+  }
+  return *res;
 }
 
 std::expected<int, std::string>

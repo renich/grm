@@ -19,6 +19,7 @@ namespace grm {
 [[nodiscard]] CommandSpec get_topic_spec();
 [[nodiscard]] CommandSpec get_file_spec();
 [[nodiscard]] CommandSpec get_folder_spec();
+[[nodiscard]] CommandSpec get_community_spec();
 [[nodiscard]] CommandSpec get_search_spec();
 [[nodiscard]] CommandSpec get_member_spec();
 [[nodiscard]] CommandSpec get_invite_spec();

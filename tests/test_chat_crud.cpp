@@ -1,11 +1,14 @@
 // TestChatCrud validates [FUNC-002] (Chat & Group CRUD Payload Generation)
 #include "grm/app.hpp"
+#include "grm/cmd_admin_runtime.hpp"
+#include "grm/cmd_chat.hpp"
 #include "grm/json_utils.hpp"
 #include "grm/payloads.hpp"
 #include <cstdlib>
 #include <iostream>
 #include <sstream>
 #include <string>
+#include <vector>
 
 static void test_assert(bool condition, const char *msg, int line) {
   if (!condition) {
@@ -245,6 +248,34 @@ void test_chat_dry_run_mutations() {
     TEST_ASSERT(j.has_value());
     TEST_ASSERT(j->get_bool("is_marked_as_unread").value_or(false));
   }
+  {
+    auto out =
+        run_chat_dry_json({"chat", "set-photo", "-100123", "/tmp/group.jpg"});
+    auto j = grm::JsonValue::parse(out);
+    TEST_ASSERT(j.has_value());
+    TEST_ASSERT(j->get_string("action").value_or("") == "chat.set_photo");
+    TEST_ASSERT(j->get_string("photo_kind").value_or("") == "static");
+  }
+  {
+    auto out = run_chat_dry_json({"chat", "rm-photo", "-100123"});
+    auto j = grm::JsonValue::parse(out);
+    TEST_ASSERT(j.has_value());
+    TEST_ASSERT(j->get_string("action").value_or("") == "chat.rm_photo");
+    TEST_ASSERT(j->get_string("photo_kind").value_or("") == "clear");
+  }
+  {
+    grm::Config cfg;
+    grm::CliOptions opts;
+    opts.dry_run = true;
+    grm::App app(cfg, opts);
+    auto r_sug =
+        app.run({"chat", "set-photo", "--suggest", "-100123", "/tmp/a.jpg"});
+    TEST_ASSERT(!r_sug.has_value() &&
+                app.last_exit_code() == grm::ExitCode::Usage);
+    auto r_prev = app.run({"chat", "set-photo", "--previous", "99", "12345"});
+    TEST_ASSERT(!r_prev.has_value() &&
+                app.last_exit_code() == grm::ExitCode::Usage);
+  }
   std::cout << "[PASS] test_chat_dry_run_mutations\n";
 }
 
@@ -282,6 +313,236 @@ static void test_chat_info_cli_validation() {
   std::cout << "[PASS] test_chat_info_cli_validation\n";
 }
 
+// Verifies GitHub #2 (chat set-username + usernames in chat info),
+// #3 (photo metadata in chat info), and #1 (community_id in chat info).
+static void test_chat_set_username_and_info_rpc() {
+  // Payload builder verification
+  const std::string sg_req = grm::payloads::build_get_supergroup_payload(888);
+  auto sg_json = grm::JsonValue::parse(sg_req);
+  TEST_ASSERT(sg_json && sg_json->get_type().value_or("") == "getSupergroup" &&
+              sg_json->get_int("supergroup_id").value_or(0) == 888);
+
+  // Argument parsing validation
+  grm::ChatSetUsernameOptions uopts;
+  std::string err;
+  TEST_ASSERT(grm::parse_chat_set_username_args(
+      {"-1001234567890", "@evalinux_news"}, uopts, err));
+  TEST_ASSERT(uopts.chat_id == -1001234567890LL && !uopts.clear &&
+              uopts.username == "evalinux_news");
+
+  TEST_ASSERT(grm::parse_chat_set_username_args({"--clear", "-1001234567890"},
+                                                uopts, err));
+  TEST_ASSERT(uopts.chat_id == -1001234567890LL && uopts.clear &&
+              uopts.username.empty());
+
+  TEST_ASSERT(grm::parse_chat_set_username_args({"-1001234567890", "--clear"},
+                                                uopts, err));
+  TEST_ASSERT(uopts.clear && uopts.chat_id == -1001234567890LL);
+
+  // Negative/error parsing cases
+  TEST_ASSERT(!grm::parse_chat_set_username_args({}, uopts, err));
+  TEST_ASSERT(
+      !grm::parse_chat_set_username_args({"-1001234567890"}, uopts, err));
+  TEST_ASSERT(!grm::parse_chat_set_username_args(
+      {"--clear", "-1001234567890", "extra"}, uopts, err));
+  TEST_ASSERT(
+      !grm::parse_chat_set_username_args({"-1001234567890", "@"}, uopts, err));
+  TEST_ASSERT(!grm::parse_chat_set_username_args({"0", "valid"}, uopts, err));
+  TEST_ASSERT(!grm::parse_chat_set_username_args(
+      {"--unknown", "-1001234567890", "valid"}, uopts, err));
+
+  // Dry-run CLI execution without auth
+  {
+    auto out = run_chat_dry_json(
+        {"chat", "set-username", "-1001000000888", "@evalinux_news"});
+    auto j = grm::JsonValue::parse(out);
+    TEST_ASSERT(j.has_value());
+    TEST_ASSERT(j->get_string("status").value_or("") == "dry_run");
+    TEST_ASSERT(j->get_string("action").value_or("") == "chat.set_username");
+    TEST_ASSERT(j->get_bool("dry_run").value_or(false));
+    TEST_ASSERT(j->get_string("username").value_or("") == "evalinux_news");
+    TEST_ASSERT(!j->get_bool("clear").value_or(true));
+  }
+  {
+    auto out = run_chat_dry_json(
+        {"chat", "set-username", "--clear", "-1001000000888"});
+    auto j = grm::JsonValue::parse(out);
+    TEST_ASSERT(j.has_value());
+    TEST_ASSERT(j->get_string("action").value_or("") == "chat.set_username");
+    TEST_ASSERT(j->get_bool("clear").value_or(false));
+    TEST_ASSERT(j->get_string("username").value_or("nonempty").empty());
+  }
+
+  // Mocked TDLib RPC execution for set-username and chat info
+  grm::Config cfg;
+  grm::CliOptions json_opts;
+  json_opts.format = grm::fmt::OutputFormat::Json;
+  grm::AdminRuntime rt{
+      .client = nullptr,
+      .config = &cfg,
+      .options = &json_opts,
+      .ensure_authenticated = []
+      -> std::expected<grm::TdClient *, grm::AdminError> { return nullptr; },
+      .ensure_chat_loaded = [](int64_t) {},
+      .print_help = [](std::string_view, std::string_view) {},
+      .read_password =
+          [](std::string_view) -> std::expected<std::string, grm::AdminError> {
+        return std::string{};
+      },
+      .resolve_sender_info =
+          [](const grm::JsonValue &) { return grm::SenderInfo{}; },
+      .lookup_community = nullptr,
+  };
+
+  std::vector<std::pair<std::string, std::string>> calls;
+  grm::admin_detail::ScopedRpcOverride rpc(
+      [&calls](
+          const std::string &method, std::string_view payload,
+          double) -> std::
+                      expected<grm::JsonValue, std::string> {
+                        calls.emplace_back(method, std::string(payload));
+                        if (method == "getChat") {
+                          auto req = grm::JsonValue::parse(payload);
+                          const int64_t cid =
+                              req ? req->get_int("chat_id").value_or(0) : 0;
+                          if (cid == -1001000000888LL) {
+                            return *grm::JsonValue::parse(
+                                R"({"@type":"chat","id":-1001000000888,"title":"EVALinux News","type":{"@type":"chatTypeSupergroup","supergroup_id":1000000888,"is_channel":true},"photo":{"@type":"chatPhotoInfo","small":{"@type":"file","id":11},"big":{"@type":"file","id":22},"has_animation":false,"is_personal":false},"unread_count":0,"is_marked_as_unread":false,"view_as_topics":false,"has_protected_content":false})");
+                          }
+                          if (cid == -1002000000999LL) {
+                            return *grm::JsonValue::parse(
+                                R"({"@type":"chat","id":-1002000000999,"title":"No Photo Channel","type":{"@type":"chatTypeSupergroup","supergroup_id":2000000999,"is_channel":true},"unread_count":0,"is_marked_as_unread":false,"view_as_topics":false,"has_protected_content":false})");
+                          }
+                          return *grm::JsonValue::parse(
+                              R"({"@type":"chat","id":-555,"title":"Basic Team","type":{"@type":"chatTypeBasicGroup","basic_group_id":555},"photo":{"@type":"chatPhotoInfo","small":{"@type":"file","id":31},"big":{"@type":"file","id":32}},"unread_count":0,"is_marked_as_unread":false,"view_as_topics":false,"has_protected_content":false})");
+                        }
+                        if (method == "getSupergroup") {
+                          auto req = grm::JsonValue::parse(payload);
+                          const int64_t sid =
+                              req ? req->get_int("supergroup_id").value_or(0)
+                                  : 0;
+                          if (sid == 1000000888LL) {
+                            return *grm::JsonValue::parse(
+                                R"({"@type":"supergroup","id":1000000888,"usernames":{"@type":"usernames","active_usernames":["evalinux_news","evalinux"],"disabled_usernames":[],"editable_username":"evalinux_news"}})");
+                          }
+                          return *grm::JsonValue::parse(
+                              R"({"@type":"supergroup","id":2000000999})");
+                        }
+                        if (method == "getSupergroupFullInfo") {
+                          auto req = grm::JsonValue::parse(payload);
+                          const int64_t sid =
+                              req ? req->get_int("supergroup_id").value_or(0)
+                                  : 0;
+                          if (sid == 1000000888LL) {
+                            return *grm::JsonValue::parse(
+                                R"({"@type":"supergroupFullInfo","community_id":777001,"description":"Official","member_count":42,"photo":{"@type":"chatPhoto","id":"-900112233","sizes":[{"@type":"photoSize","type":"a","width":160,"height":160,"photo":{"@type":"file","id":11}},{"@type":"photoSize","type":"c","width":640,"height":640,"photo":{"@type":"file","id":22}}]}})");
+                          }
+                          return *grm::JsonValue::parse(
+                              R"({"@type":"supergroupFullInfo","community_id":0,"description":"","member_count":5})");
+                        }
+                        if (method == "getBasicGroupFullInfo") {
+                          return *grm::JsonValue::parse(
+                              R"({"@type":"basicGroupFullInfo","description":"Legacy","members":[],"photo":{"@type":"chatPhoto","id":"-444555","sizes":[{"@type":"photoSize","type":"c","width":512,"height":512,"photo":{"@type":"file","id":32}}]}})");
+                        }
+                        return *grm::JsonValue::parse(R"({"@type":"ok"})");
+                      });
+
+  // Live set-username on supergroup
+  {
+    grm::ChatSetUsernameOptions live_opts{
+        .chat_id = -1001000000888LL,
+        .username = "evalinux_news",
+        .clear = false,
+    };
+    ChatCoutCapture cap;
+    auto res = grm::execute_chat_set_username(rt, live_opts);
+    TEST_ASSERT(res.has_value() && *res == 0);
+    auto j = grm::JsonValue::parse(cap.buf.str());
+    TEST_ASSERT(j && j->get_string("status").value_or("") == "success");
+    TEST_ASSERT(j->get_string("action").value_or("") == "chat.set_username");
+    TEST_ASSERT(j->get_int("supergroup_id").value_or(0) == 1000000888LL);
+    TEST_ASSERT(j->get_string("username").value_or("") == "evalinux_news");
+    TEST_ASSERT(calls.back().first == "setSupergroupUsername");
+    auto sent = grm::JsonValue::parse(calls.back().second);
+    TEST_ASSERT(sent &&
+                sent->get_int("supergroup_id").value_or(0) == 1000000888LL &&
+                sent->get_string("username").value_or("") == "evalinux_news");
+  }
+
+  // Live set-username --clear
+  {
+    grm::ChatSetUsernameOptions clear_opts{
+        .chat_id = -1001000000888LL,
+        .username = "",
+        .clear = true,
+    };
+    ChatCoutCapture cap;
+    auto res = grm::execute_chat_set_username(rt, clear_opts);
+    TEST_ASSERT(res.has_value() && *res == 0);
+    TEST_ASSERT(calls.back().first == "setSupergroupUsername");
+    auto sent = grm::JsonValue::parse(calls.back().second);
+    TEST_ASSERT(sent && sent->get_string("username").value_or("x").empty());
+  }
+
+  // Basic group rejected for set-username
+  {
+    grm::ChatSetUsernameOptions basic_opts{
+        .chat_id = -555,
+        .username = "basicteam",
+        .clear = false,
+    };
+    auto res = grm::execute_chat_set_username(rt, basic_opts);
+    TEST_ASSERT(!res.has_value() && res.error().code == grm::ExitCode::Usage);
+  }
+
+  // chat info on supergroup exposes username, usernames, has_photo, photo_id,
+  // photo_file_id, and community_id
+  {
+    ChatCoutCapture cap;
+    auto res = grm::execute_chat_info(rt, -1001000000888LL);
+    TEST_ASSERT(res.has_value() && *res == 0);
+    auto j = grm::JsonValue::parse(cap.buf.str());
+    TEST_ASSERT(j.has_value());
+    TEST_ASSERT(j->get_string("username").value_or("") == "evalinux_news");
+    const auto unames = j->get_array("usernames");
+    TEST_ASSERT(unames.size() == 2 &&
+                unames[0].as_string().value_or("") == "evalinux_news" &&
+                unames[1].as_string().value_or("") == "evalinux");
+    TEST_ASSERT(j->get_bool("has_photo").value_or(false));
+    TEST_ASSERT(j->get_string("photo_id").value_or("") == "-900112233");
+    TEST_ASSERT(j->get_int("photo_file_id").value_or(0) == 22);
+    TEST_ASSERT(j->get_int("community_id").value_or(0) == 777001);
+  }
+
+  // chat info on supergroup without photo, username, or community
+  {
+    ChatCoutCapture cap;
+    auto res = grm::execute_chat_info(rt, -1002000000999LL);
+    TEST_ASSERT(res.has_value() && *res == 0);
+    auto j = grm::JsonValue::parse(cap.buf.str());
+    TEST_ASSERT(j.has_value());
+    TEST_ASSERT(!j->get_bool("has_photo").value_or(true));
+    TEST_ASSERT(!j->get_string("photo_id").has_value());
+    TEST_ASSERT(!j->get_int("photo_file_id").has_value());
+    TEST_ASSERT(!j->get_string("username").has_value());
+    TEST_ASSERT(!j->get_int("community_id").has_value());
+  }
+
+  // chat info on basic group exposes photo metadata
+  {
+    ChatCoutCapture cap;
+    auto res = grm::execute_chat_info(rt, -555);
+    TEST_ASSERT(res.has_value() && *res == 0);
+    auto j = grm::JsonValue::parse(cap.buf.str());
+    TEST_ASSERT(j.has_value());
+    TEST_ASSERT(j->get_bool("has_photo").value_or(false));
+    TEST_ASSERT(j->get_string("photo_id").value_or("") == "-444555");
+    TEST_ASSERT(j->get_int("photo_file_id").value_or(0) == 32);
+  }
+
+  std::cout << "[PASS] test_chat_set_username_and_info_rpc\n";
+}
+
 int main() {
   std::cout << "Running Chat CRUD unit tests...\n";
   test_create_group_payload();
@@ -292,6 +553,7 @@ int main() {
   test_chat_cli_validation();
   test_chat_dry_run_mutations();
   test_chat_info_cli_validation();
+  test_chat_set_username_and_info_rpc();
   std::cout << "All Chat CRUD unit tests passed successfully.\n";
   return 0;
 }

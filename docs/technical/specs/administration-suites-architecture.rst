@@ -20,7 +20,9 @@ Each administrative domain is isolated into a decoupled unit wired through ``inc
 * ``src/cmd_invite.cpp`` (``get_invite_spec()``, ``grm::cmd_invite``): Chat invite link lifecycle, ``ChatJoinResult``
   handling, and pending join request inspection/approval/denial.
 * ``src/cmd_user.cpp`` (``get_user_spec()``, ``grm::cmd_user``): Address-book contacts, batch contact import, user profile
-  inspection, profile photos, blocklist management, and Saved Messages tag labels/search.
+  inspection, profile photo listing, blocklist management, and Saved Messages tag labels/search.
+* ``src/cmd_photo.cpp`` & ``include/grm/cmd_photo.hpp``: Shared photo/avatar parsing, client CWD resolution for daemon IPC, and
+  TDLib dispatch for ``grm user set-photo``/``rm-photo`` and ``grm chat set-photo``/``rm-photo``.
 * ``src/cmd_session.cpp`` (``get_session_spec()``, ``grm::cmd_session``): Active session inspection and single/bulk session
   termination.
 * ``include/grm/payloads.hpp`` & ``src/payloads.cpp``: Centralized JSON payload construction (including ``build_get_chat_payload``,
@@ -90,6 +92,10 @@ All field names below are verified against TDLib ``1.8.70`` (``td_api.h``):
      TDLib ``1.8.70`` ``note`` field as ``formattedText``), ``share_phone_number``.
    * ``getUser`` (``user_id``), ``getUserFullInfo`` (``user_id``), ``getUserProfilePhotos`` (``user_id``, ``offset``,
      ``limit``).
+   * ``setProfilePhoto`` (``photo`` as ``inputChatPhotoStatic``/``inputChatPhotoAnimation``/``inputChatPhotoPrevious``/
+     ``inputChatPhotoSticker``, ``is_public``), ``deleteProfilePhoto`` (``profile_photo_id`` as JSON string/``int64``),
+     ``setChatPhoto`` (``chat_id``, ``photo`` or ``null``), ``setUserPersonalProfilePhoto`` (``user_id``, ``photo`` or ``null``),
+     ``suggestUserProfilePhoto`` (``user_id``, ``photo``), and ``setBotProfilePhoto`` (``bot_user_id``, ``photo`` or ``null``).
    * ``setMessageSenderBlockList`` (``sender_id``, ``block_list``: ``blockListMain``, ``blockListStories``, or ``null``) and
      ``getBlockedMessageSenders`` (``block_list``, ``offset``, ``limit``).
    * ``getSavedMessagesTags`` (``saved_messages_topic_id``), ``setSavedMessagesTagLabel`` (``tag``, ``label``),

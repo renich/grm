@@ -21,6 +21,7 @@ grm Technical Architecture
    specs/automation-profiles-architecture
    specs/daemon-ipc-and-watch-architecture
    specs/administration-suites-architecture
+   specs/communities-and-chat-extensions-architecture
 
 Architectural Blueprint
 =======================
@@ -74,5 +75,8 @@ Technical Traceability Matrix
 +-------------------+----------------------------+-----------------------+
 | ``[TECH-013]``    | Administration Suites &    | ``[FUNC-018]``        |
 |                   | TDLib 1.8.70 Payloads      |                       |
++-------------------+----------------------------+-----------------------+
+| ``[TECH-014]``    | Communities Suite, Chat    | ``[FUNC-002]``,       |
+|                   | Usernames & Avatar Engine  | ``[FUNC-019]``        |
 +-------------------+----------------------------+-----------------------+
 

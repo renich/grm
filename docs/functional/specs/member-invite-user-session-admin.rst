@@ -76,8 +76,15 @@ The system must provide complete administrative and account-hygiene CLI suites a
    - ``grm user rm-contact <user_ids...>``: Remove contacts via ``removeContacts``.
    - ``grm user import-contacts [-f|--file <json|csv>] [--format json|csv]``: Batch-import contacts from file or ``stdin`` via
      ``importContacts``.
-   - ``grm user info <user_id|@username>``: Inspect user profile and full info (``getUser`` + ``getUserFullInfo``).
-   - ``grm user photos [-o|--offset <N>] [-n|--limit <N>] <user_id>``: List user profile photos via ``getUserProfilePhotos``.
+   - ``grm user info <user_id|@username|me>``: Inspect user profile and full info (``getUser`` + ``getUserFullInfo``).
+   - ``grm user photos [-o|--offset <N>] [-n|--limit <N>] <user_id|@username|me>``: List user profile photos via
+     ``getUserProfilePhotos``.
+   - ``grm user set-photo [--user <target>|--bot <target>] [--public] [--suggest] [--animation|--static] [--timestamp <sec>]``
+     ``[--previous <id>] [--custom-emoji-id <id>] [--sticker <set:id>] [--bg-color <hex>] [--clear|--delete] [<target>] [<file>]``:
+     Set or clear profile photo for self (``setProfilePhoto``/``deleteProfilePhoto``), a contact user
+     (``setUserPersonalProfilePhoto``), a user suggestion (``suggestUserProfilePhoto``), or an owned bot (``setBotProfilePhoto``).
+   - ``grm user rm-photo [--current|--public] [--user <target>] [--bot <target>] [me|self|<photo_id...>]``: Delete own profile
+     photo(s) (active, public fallback, or by ID) via ``deleteProfilePhoto``, or clear personal/bot profile photos.
    - ``grm user block [--stories] <sender_id>`` and ``grm user unblock <sender_id>``: Manage blocklist entries via
      ``setMessageSenderBlockList``.
    - ``grm user blocked [--stories] [-o|--offset <N>] [-n|--limit <N>]``: List blocked users/chats via

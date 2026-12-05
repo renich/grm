@@ -20,6 +20,7 @@ _grm() {
     'topic:Manage supergroup forum topics'
     'file:Inspect, upload, and download attachments and media files'
     'folder:Manage Telegram chat folders and organization filters'
+    'community:Manage Telegram Communities, member chats, and add-chat requests'
     'search:Universal cross-domain search across chats, supergroups, channels, users, messages, and files'
     'member:Inspect and moderate chat members, rights, tags, ownership, and audit logs'
     'invite:Manage chat invite links and pending join requests'
@@ -173,7 +174,7 @@ _grm() {
           ;;
         chat)
           if (( CURRENT == 2 )); then
-            _arguments '1:subcommand:(ls create info set-title set-desc pin unpin delete leave archive unarchive mute unmute unread)'
+            _arguments '1:subcommand:(ls create info set-title set-desc set-username set-photo get-photo rm-photo pin unpin delete leave archive unarchive mute unmute unread)'
           else
             case $words[2] in
               ls)
@@ -209,6 +210,36 @@ _grm() {
               set-desc)
                 _arguments -s \
                   '(-h --help)'{-h,--help}'[Show set-desc help message]'
+                ;;
+              set-username)
+                _arguments -s \
+                  '--clear[Clear the supergroup or channel public username]' \
+                  '(-h --help)'{-h,--help}'[Show set-username help message]'
+                ;;
+              set-photo)
+                _arguments -s \
+                  '--animation[Treat file as square MP4 chat photo animation]' \
+                  '--static[Treat file as static JPEG chat photo]' \
+                  '--timestamp[Main frame timestamp in seconds for animation]:value:' \
+                  '--previous[Reuse one of your previous profile photo IDs]:value:' \
+                  '--custom-emoji-id[Create avatar from custom emoji ID]:value:' \
+                  '--sticker[Create avatar from sticker_set_id:sticker_id]:value:' \
+                  '--bg-color[RGB hex background color for sticker avatar (e.g. #1E88E5)]:value:' \
+                  '--suggest[Suggest photo to private chat user instead of setting personal override]' \
+                  '--clear[Remove chat photo or personal private-chat override]' \
+                  '--delete[Alias for --clear]' \
+                  '(-h --help)'{-h,--help}'[Show set-photo help message]'
+                ;;
+              get-photo)
+                _arguments -s \
+                  '(-o --output)'{-o,--output}'[Destination file path or directory for downloaded photo]:file:_files' \
+                  '--small[Download the small chat photo thumbnail]' \
+                  '--big[Download the full-resolution or big chat photo]' \
+                  '(-h --help)'{-h,--help}'[Show get-photo help message]'
+                ;;
+              rm-photo)
+                _arguments -s \
+                  '(-h --help)'{-h,--help}'[Show rm-photo help message]'
                 ;;
               pin)
                 _arguments -s \
@@ -595,6 +626,79 @@ _grm() {
             esac
           fi
           ;;
+        community)
+          if (( CURRENT == 2 )); then
+            _arguments '1:subcommand:(ls info create set-name set-photo chats add-chat rm-chat requests approve deny delete)'
+          else
+            case $words[2] in
+              ls)
+                _arguments -s \
+                  '(-h --help)'{-h,--help}'[Show community ls help]'
+                ;;
+              info)
+                _arguments -s \
+                  '(-h --help)'{-h,--help}'[Show community info help]'
+                ;;
+              create)
+                _arguments -s \
+                  '--chat[Initial channel or supergroup chat ID to attach]:value:' \
+                  '--hidden[Mark the initial attached chat as hidden in the community]' \
+                  '(-h --help)'{-h,--help}'[Show community create help]'
+                ;;
+              set-name)
+                _arguments -s \
+                  '(-h --help)'{-h,--help}'[Show community set-name help]'
+                ;;
+              set-photo)
+                _arguments -s \
+                  '--animation[Treat file as square MP4 photo animation]' \
+                  '--static[Treat file as static JPEG photo]' \
+                  '--timestamp[Main frame timestamp in seconds for animation]:value:' \
+                  '--custom-emoji-id[Create logo from custom emoji ID]:value:' \
+                  '--sticker[Create logo from sticker_set_id:sticker_id]:value:' \
+                  '--bg-color[RGB hex background color for sticker logo (e.g. #1E88E5)]:value:' \
+                  '--clear[Remove the community logo photo]' \
+                  '--delete[Alias for --clear]' \
+                  '(-h --help)'{-h,--help}'[Show community set-photo help]'
+                ;;
+              chats)
+                _arguments -s \
+                  '--suitable[List chats eligible to be added to a community]' \
+                  '--member[List owned and joined community chats for a member ID]:value:' \
+                  '(-h --help)'{-h,--help}'[Show community chats help]'
+                ;;
+              add-chat)
+                _arguments -s \
+                  '--hidden[Hide the chat from non-admin community members]' \
+                  '(-h --help)'{-h,--help}'[Show community add-chat help]'
+                ;;
+              rm-chat)
+                _arguments -s \
+                  '(-h --help)'{-h,--help}'[Show community rm-chat help]'
+                ;;
+              requests)
+                _arguments -s \
+                  '--offset[Pagination offset token from previous page]:value:' \
+                  '(-n --limit)'{-n,--limit}'[Maximum requests to return (1..100, default: 50)]:value:' \
+                  '(-h --help)'{-h,--help}'[Show community requests help]'
+                ;;
+              approve)
+                _arguments -s \
+                  '--all[Approve all pending add-chat requests in the community]' \
+                  '(-h --help)'{-h,--help}'[Show community approve help]'
+                ;;
+              deny)
+                _arguments -s \
+                  '--all[Deny all pending add-chat requests in the community]' \
+                  '(-h --help)'{-h,--help}'[Show community deny help]'
+                ;;
+              delete)
+                _arguments -s \
+                  '(-h --help)'{-h,--help}'[Show community delete help]'
+                ;;
+            esac
+          fi
+          ;;
         search)
           if (( CURRENT == 2 )); then
             _arguments '1:subcommand:(chats supergroups channels msgs users files)'
@@ -838,7 +942,7 @@ _grm() {
           ;;
         user)
           if (( CURRENT == 2 )); then
-            _arguments '1:subcommand:(contacts add-contact rm-contact import-contacts info photos block unblock blocked saved-tags saved-tag-label saved-search)'
+            _arguments '1:subcommand:(contacts add-contact rm-contact import-contacts info photos set-photo rm-photo block unblock blocked saved-tags saved-tag-label saved-search)'
           else
             case $words[2] in
               contacts)
@@ -873,6 +977,31 @@ _grm() {
                   '(-o --offset)'{-o,--offset}'[Pagination offset]:value:' \
                   '(-n --limit)'{-n,--limit}'[Maximum photos (1-100)]:value:' \
                   '(-h --help)'{-h,--help}'[Show user photos help]'
+                ;;
+              set-photo)
+                _arguments -s \
+                  '--user[Target user_id, @username, or me (default: me)]:value:' \
+                  '--bot[Target owned bot user_id or @username]:value:' \
+                  '--public[Set or clear public fallback profile photo (self only)]' \
+                  '--suggest[Suggest profile photo to another regular user]' \
+                  '--animation[Treat file as square MP4 profile animation]' \
+                  '--static[Treat file as static JPEG profile photo]' \
+                  '--timestamp[Main frame timestamp in seconds (0-10) for animation]:value:' \
+                  '--previous[Reuse a previous profile photo ID (self only)]:value:' \
+                  '--custom-emoji-id[Create avatar from custom emoji ID]:value:' \
+                  '--sticker[Create avatar from sticker_set_id:sticker_id]:value:' \
+                  '--bg-color[RGB hex background color for sticker avatar (e.g. #1E88E5)]:value:' \
+                  '--clear[Clear/remove current, public, personal, or bot photo]' \
+                  '--delete[Alias for --clear]' \
+                  '(-h --help)'{-h,--help}'[Show set-photo help]'
+                ;;
+              rm-photo)
+                _arguments -s \
+                  '--current[Delete current active profile photo]' \
+                  '--public[Delete public fallback profile photo]' \
+                  '--user[Clear personal profile photo for contact user]:value:' \
+                  '--bot[Clear profile photo for an owned bot]:value:' \
+                  '(-h --help)'{-h,--help}'[Show user rm-photo help]'
                 ;;
               block)
                 _arguments -s \
