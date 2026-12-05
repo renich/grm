@@ -68,20 +68,33 @@ static std::string format_reaction_type_label(const JsonValue &rx_obj) {
 }
 
 static std::expected<int64_t, std::string>
-resolve_story_target_chat_id(TdClient &client, int64_t explicit_chat_id) {
+resolve_story_target_chat_id(const AdminRuntime &rt, int64_t explicit_chat_id) {
   if (explicit_chat_id != 0) {
     return explicit_chat_id;
   }
-  auto me_res = client.send_request("getMe", "{}", 10.0);
+  auto me_res = admin_detail::send_tdlib_raw(rt, "getMe", "{}", 10.0);
   if (!me_res) {
     return std::unexpected("Failed to resolve current user profile: " +
                            me_res.error());
+  }
+  if (me_res->get_string("@type").value_or("") == "error") {
+    return std::unexpected(std::format(
+        "Failed to resolve current user profile: TDLib Error [{}]: {}",
+        me_res->get_int("code").value_or(0),
+        me_res->get_string("message").value_or("Unknown error")));
   }
   int64_t uid = me_res->get_int("id").value_or(0);
   if (uid == 0) {
     return std::unexpected("Failed to extract user ID from getMe response");
   }
   return uid;
+}
+
+static std::expected<int64_t, std::string>
+resolve_story_target_chat_id(TdClient &client, int64_t explicit_chat_id) {
+  AdminRuntime rt;
+  rt.client = &client;
+  return resolve_story_target_chat_id(rt, explicit_chat_id);
 }
 
 std::string sanitize_single_line_caption(std::string_view text) {
@@ -940,11 +953,47 @@ send_story_checked(TdClient &client, const std::string &method,
   return *res;
 }
 
-void prefetch_story(TdClient &client, int64_t chat_id, int32_t story_id) {
+void prefetch_story(const AdminRuntime &rt, int64_t chat_id, int32_t story_id) {
+  if (chat_id == 0 || story_id <= 0) {
+    return;
+  }
   const std::string req = std::format(
       R"({{"story_poster_chat_id": {}, "story_id": {}, "only_local": false}})",
       chat_id, story_id);
-  [[maybe_unused]] auto _ = client.send_request("getStory", req, 10.0);
+  auto res = admin_detail::send_tdlib_raw(rt, "getStory", req, 10.0);
+  if (res && res->get_string("@type").value_or("") != "error") {
+    return;
+  }
+  if (auto active = admin_detail::send_tdlib_raw(
+          rt, "getChatActiveStories",
+          build_get_chat_active_stories_json(chat_id), 10.0);
+      !active) {
+    grm::log::debug("prefetch_story getChatActiveStories: " + active.error());
+  }
+  const std::string page_req = std::format(
+      R"({{"chat_id": {}, "from_story_id": 0, "limit": 50}})", chat_id);
+  if (auto posted = admin_detail::send_tdlib_raw(
+          rt, "getChatPostedToChatPageStories", page_req, 10.0);
+      !posted) {
+    grm::log::debug("prefetch_story getChatPostedToChatPageStories: " +
+                    posted.error());
+  }
+  if (auto archived = admin_detail::send_tdlib_raw(rt, "getChatArchivedStories",
+                                                   page_req, 10.0);
+      !archived) {
+    grm::log::debug("prefetch_story getChatArchivedStories: " +
+                    archived.error());
+  }
+  if (auto retry = admin_detail::send_tdlib_raw(rt, "getStory", req, 10.0);
+      !retry) {
+    grm::log::debug("prefetch_story retry getStory: " + retry.error());
+  }
+}
+
+void prefetch_story(TdClient &client, int64_t chat_id, int32_t story_id) {
+  AdminRuntime rt;
+  rt.client = &client;
+  prefetch_story(rt, chat_id, story_id);
 }
 
 void process_story_edit_update(StoryEditState &state, const JsonValue &update) {
@@ -1870,28 +1919,18 @@ App::cmd_story_ls(const std::vector<std::string> &args) {
   return 0;
 }
 
-std::expected<int, std::string>
-App::cmd_story_delete(const std::vector<std::string> &args) {
-  if (is_help_requested(args)) {
-    print_subcommand_help("story", "delete");
-    return 0;
-  }
-
-  StoryDeleteOptions opts;
-  std::string err;
-  if (!parse_story_delete_args(args, opts, err)) {
-    return fail(ExitCode::Usage,
-                err.empty() ? "Invalid arguments for story delete" : err);
-  }
-
+std::expected<int, AdminError>
+execute_story_delete(AdminRuntime &rt, const StoryDeleteOptions &opts) {
   std::vector<fmt::MutationField> details = {
       {"story_id", std::to_string(opts.story_id), true},
   };
   if (opts.chat_id != 0) {
     details.push_back({"chat_id", std::to_string(opts.chat_id), true});
   }
-  const fmt::RenderOptions render_opts = make_render_options(options_);
-  if (options_.dry_run) {
+  const CliOptions &cli_opts = admin_detail::runtime_options(rt);
+  const fmt::RenderOptions render_opts =
+      admin_detail::make_render_options(cli_opts);
+  if (cli_opts.dry_run) {
     fmt::Formatter::print_mutation_result(
         fmt::MutationResult{
             .status = "dry_run",
@@ -1904,23 +1943,26 @@ App::cmd_story_delete(const std::vector<std::string> &args) {
     return 0;
   }
 
-  if (auto auth_res = ensure_authenticated(); !auth_res) {
-    return std::unexpected(auth_res.error());
+  if (auto auth = admin_detail::ensure_runtime_ready(rt); !auth) {
+    return std::unexpected(auth.error());
   }
 
-  auto cid_res = resolve_story_target_chat_id(*client_, opts.chat_id);
+  auto cid_res = resolve_story_target_chat_id(rt, opts.chat_id);
   if (!cid_res) {
-    return fail(ExitCode::TdError, cid_res.error());
+    return std::unexpected(AdminError{ExitCode::TdError, cid_res.error()});
   }
   const int64_t target_chat_id = *cid_res;
-  ensure_chat_loaded(target_chat_id);
+  if (rt.ensure_chat_loaded) {
+    rt.ensure_chat_loaded(target_chat_id);
+  }
+  prefetch_story(rt, target_chat_id, opts.story_id);
 
   const std::string req =
       build_delete_story_json(target_chat_id, opts.story_id);
-  auto res = send_story_checked(*client_, "deleteStory", req, 15.0,
-                                "Failed to delete story");
+  auto res = admin_detail::send_tdlib_admin(rt, "deleteStory", req, 15.0,
+                                            "Failed to delete story");
   if (!res) {
-    return fail(ExitCode::TdError, res.error());
+    return std::unexpected(res.error());
   }
 
   fmt::Formatter::print_mutation_result(
@@ -1938,6 +1980,271 @@ App::cmd_story_delete(const std::vector<std::string> &args) {
       },
       render_opts, std::cout);
   return 0;
+}
+
+std::expected<int, AdminError>
+execute_story_viewers(AdminRuntime &rt, const StoryViewersOptions &opts) {
+  if (auto auth = admin_detail::ensure_runtime_ready(rt); !auth) {
+    return std::unexpected(auth.error());
+  }
+
+  auto cid_res = resolve_story_target_chat_id(rt, opts.chat_id);
+  if (!cid_res) {
+    return std::unexpected(AdminError{ExitCode::TdError, cid_res.error()});
+  }
+  const int64_t target_chat_id = *cid_res;
+  if (rt.ensure_chat_loaded) {
+    rt.ensure_chat_loaded(target_chat_id);
+  }
+  prefetch_story(rt, target_chat_id, opts.story_id);
+
+  const std::string req = std::format(
+      R"({{"story_id": {}, "query": "{}", "only_contacts": false, "prefer_forwards": true, "prefer_with_reaction": true, "offset": "", "limit": {}}})",
+      opts.story_id, escape_json_string(opts.query), opts.limit);
+  auto res =
+      admin_detail::send_tdlib_admin(rt, "getStoryInteractions", req, 15.0,
+                                     "Failed to get story interactions");
+  if (!res) {
+    return std::unexpected(res.error());
+  }
+
+  const auto rows = build_story_viewer_rows(*res);
+  fmt::Formatter::print_table(
+      rows,
+      admin_detail::make_render_options(admin_detail::runtime_options(rt)),
+      std::cout, "No viewers or interactions found.");
+  return 0;
+}
+
+std::expected<int, AdminError> execute_story_pin(AdminRuntime &rt,
+                                                 const StoryPinOptions &opts) {
+  const std::string_view action = opts.is_pinned ? "story.pin" : "story.unpin";
+  const std::string_view bool_str = opts.is_pinned ? "true" : "false";
+  std::vector<fmt::MutationField> details = {
+      {"story_id", std::to_string(opts.story_id), true},
+      {"is_pinned", std::string(bool_str), true},
+  };
+  if (opts.chat_id != 0) {
+    details.push_back({"chat_id", std::to_string(opts.chat_id), true});
+  }
+  const CliOptions &cli_opts = admin_detail::runtime_options(rt);
+  const fmt::RenderOptions render_opts =
+      admin_detail::make_render_options(cli_opts);
+  if (cli_opts.dry_run) {
+    fmt::Formatter::print_mutation_result(
+        fmt::MutationResult{
+            .status = "dry_run",
+            .action = std::string(action),
+            .message =
+                std::format("Would {} story {}",
+                            opts.is_pinned ? "pin" : "unpin", opts.story_id),
+            .details = std::move(details),
+            .dry_run = true,
+        },
+        render_opts, std::cout);
+    return 0;
+  }
+
+  if (auto auth = admin_detail::ensure_runtime_ready(rt); !auth) {
+    return std::unexpected(auth.error());
+  }
+
+  auto cid_res = resolve_story_target_chat_id(rt, opts.chat_id);
+  if (!cid_res) {
+    return std::unexpected(AdminError{ExitCode::TdError, cid_res.error()});
+  }
+  const int64_t target_chat_id = *cid_res;
+  if (rt.ensure_chat_loaded) {
+    rt.ensure_chat_loaded(target_chat_id);
+  }
+  prefetch_story(rt, target_chat_id, opts.story_id);
+
+  const std::string req = build_toggle_story_is_posted_to_chat_page_json(
+      target_chat_id, opts.story_id, opts.is_pinned);
+  if (auto res = admin_detail::send_tdlib_admin(
+          rt, "toggleStoryIsPostedToChatPage", req, 15.0,
+          opts.is_pinned ? "Failed to pin story" : "Failed to unpin story");
+      !res) {
+    return std::unexpected(res.error());
+  }
+
+  fmt::Formatter::print_mutation_result(
+      fmt::MutationResult{
+          .status = "success",
+          .action = std::string(action),
+          .message = std::format("{} story {} {} profile/chat page",
+                                 opts.is_pinned ? "Pinned" : "Unpinned",
+                                 opts.story_id, opts.is_pinned ? "to" : "from"),
+          .details =
+              {
+                  {"story_id", std::to_string(opts.story_id), true},
+                  {"chat_id", std::to_string(target_chat_id), true},
+                  {"is_pinned", std::string(bool_str), true},
+              },
+          .dry_run = false,
+      },
+      render_opts, std::cout);
+  return 0;
+}
+
+std::expected<int, AdminError>
+execute_story_react(AdminRuntime &rt, const StoryReactOptions &opts) {
+  std::vector<fmt::MutationField> details = {
+      {"story_id", std::to_string(opts.story_id), true},
+      {"emoji", opts.emoji, false},
+  };
+  if (opts.chat_id != 0) {
+    details.push_back({"chat_id", std::to_string(opts.chat_id), true});
+  }
+  const CliOptions &cli_opts = admin_detail::runtime_options(rt);
+  const fmt::RenderOptions render_opts =
+      admin_detail::make_render_options(cli_opts);
+  if (cli_opts.dry_run) {
+    fmt::Formatter::print_mutation_result(
+        fmt::MutationResult{
+            .status = "dry_run",
+            .action = "story.react",
+            .message = opts.emoji.empty()
+                           ? std::format("Would remove reaction from story {}",
+                                         opts.story_id)
+                           : std::format("Would react '{}' on story {}",
+                                         opts.emoji, opts.story_id),
+            .details = std::move(details),
+            .dry_run = true,
+        },
+        render_opts, std::cout);
+    return 0;
+  }
+
+  if (auto auth = admin_detail::ensure_runtime_ready(rt); !auth) {
+    return std::unexpected(auth.error());
+  }
+
+  auto cid_res = resolve_story_target_chat_id(rt, opts.chat_id);
+  if (!cid_res) {
+    return std::unexpected(AdminError{ExitCode::TdError, cid_res.error()});
+  }
+  const int64_t target_chat_id = *cid_res;
+  if (rt.ensure_chat_loaded) {
+    rt.ensure_chat_loaded(target_chat_id);
+  }
+  prefetch_story(rt, target_chat_id, opts.story_id);
+
+  const std::string req =
+      build_set_story_reaction_json(target_chat_id, opts.story_id, opts.emoji);
+  if (auto res = admin_detail::send_tdlib_admin(
+          rt, "setStoryReaction", req, 15.0, "Failed to set story reaction");
+      !res) {
+    return std::unexpected(res.error());
+  }
+
+  fmt::Formatter::print_mutation_result(
+      fmt::MutationResult{
+          .status = "success",
+          .action = "story.react",
+          .message =
+              opts.emoji.empty()
+                  ? std::format("Removed reaction from story {}", opts.story_id)
+                  : std::format("Set reaction '{}' on story {}", opts.emoji,
+                                opts.story_id),
+          .details =
+              {
+                  {"story_id", std::to_string(opts.story_id), true},
+                  {"chat_id", std::to_string(target_chat_id), true},
+                  {"emoji", opts.emoji, false},
+              },
+          .dry_run = false,
+      },
+      render_opts, std::cout);
+  return 0;
+}
+
+std::expected<int, AdminError>
+execute_story_privacy(AdminRuntime &rt, const StoryPrivacyOptions &opts) {
+  std::vector<fmt::MutationField> details = {
+      {"story_id", std::to_string(opts.story_id), true},
+      {"privacy", opts.privacy, false},
+  };
+  if (opts.chat_id != 0) {
+    details.push_back({"chat_id", std::to_string(opts.chat_id), true});
+  }
+  const CliOptions &cli_opts = admin_detail::runtime_options(rt);
+  const fmt::RenderOptions render_opts =
+      admin_detail::make_render_options(cli_opts);
+  if (cli_opts.dry_run) {
+    fmt::Formatter::print_mutation_result(
+        fmt::MutationResult{
+            .status = "dry_run",
+            .action = "story.privacy",
+            .message = std::format("Would update story {} privacy to {}",
+                                   opts.story_id, opts.privacy),
+            .details = std::move(details),
+            .dry_run = true,
+        },
+        render_opts, std::cout);
+    return 0;
+  }
+
+  if (auto auth = admin_detail::ensure_runtime_ready(rt); !auth) {
+    return std::unexpected(auth.error());
+  }
+
+  auto cid_res = resolve_story_target_chat_id(rt, opts.chat_id);
+  if (!cid_res) {
+    return std::unexpected(AdminError{ExitCode::TdError, cid_res.error()});
+  }
+  const int64_t target_chat_id = *cid_res;
+  if (rt.ensure_chat_loaded) {
+    rt.ensure_chat_loaded(target_chat_id);
+  }
+  prefetch_story(rt, target_chat_id, opts.story_id);
+
+  const std::string req =
+      build_set_story_privacy_settings_json(opts.story_id, opts.privacy);
+  if (auto res = admin_detail::send_tdlib_admin(
+          rt, "setStoryPrivacySettings", req, 15.0,
+          "Failed to update story privacy");
+      !res) {
+    return std::unexpected(res.error());
+  }
+
+  fmt::Formatter::print_mutation_result(
+      fmt::MutationResult{
+          .status = "success",
+          .action = "story.privacy",
+          .message = std::format("Updated story {} privacy to {}",
+                                 opts.story_id, opts.privacy),
+          .details =
+              {
+                  {"story_id", std::to_string(opts.story_id), true},
+                  {"chat_id", std::to_string(target_chat_id), true},
+                  {"privacy", opts.privacy, false},
+              },
+          .dry_run = false,
+      },
+      render_opts, std::cout);
+  return 0;
+}
+
+std::expected<int, std::string>
+App::cmd_story_delete(const std::vector<std::string> &args) {
+  if (is_help_requested(args)) {
+    print_subcommand_help("story", "delete");
+    return 0;
+  }
+
+  StoryDeleteOptions opts;
+  std::string err;
+  if (!parse_story_delete_args(args, opts, err)) {
+    return fail(ExitCode::Usage,
+                err.empty() ? "Invalid arguments for story delete" : err);
+  }
+  AdminRuntime rt = make_admin_runtime();
+  auto res = execute_story_delete(rt, opts);
+  if (!res) {
+    return fail(res.error().code, res.error().message);
+  }
+  return *res;
 }
 
 std::expected<int, std::string>
@@ -1994,24 +2301,12 @@ App::cmd_story_viewers(const std::vector<std::string> &args) {
     return fail(ExitCode::Usage,
                 err.empty() ? "Invalid arguments for story viewers" : err);
   }
-
-  if (auto auth_res = ensure_authenticated(); !auth_res) {
-    return std::unexpected(auth_res.error());
-  }
-
-  const std::string req = std::format(
-      R"({{"story_id": {}, "query": "{}", "only_contacts": false, "prefer_forwards": true, "prefer_with_reaction": true, "offset": "", "limit": {}}})",
-      opts.story_id, escape_json_string(opts.query), opts.limit);
-  auto res = send_story_checked(*client_, "getStoryInteractions", req, 15.0,
-                                "Failed to get story interactions");
+  AdminRuntime rt = make_admin_runtime();
+  auto res = execute_story_viewers(rt, opts);
   if (!res) {
-    return fail(ExitCode::TdError, res.error());
+    return fail(res.error().code, res.error().message);
   }
-
-  const auto rows = build_story_viewer_rows(*res);
-  fmt::Formatter::print_table(rows, make_render_options(options_), std::cout,
-                              "No viewers or interactions found.");
-  return 0;
+  return *res;
 }
 
 std::expected<int, std::string>
@@ -2027,64 +2322,13 @@ App::cmd_story_pin(const std::vector<std::string> &args) {
     return fail(ExitCode::Usage,
                 err.empty() ? "Invalid arguments for story pin" : err);
   }
-
-  std::vector<fmt::MutationField> details = {
-      {"story_id", std::to_string(opts.story_id), true},
-      {"is_pinned", "true", true},
-  };
-  if (opts.chat_id != 0) {
-    details.push_back({"chat_id", std::to_string(opts.chat_id), true});
+  opts.is_pinned = true;
+  AdminRuntime rt = make_admin_runtime();
+  auto res = execute_story_pin(rt, opts);
+  if (!res) {
+    return fail(res.error().code, res.error().message);
   }
-  const fmt::RenderOptions render_opts = make_render_options(options_);
-  if (options_.dry_run) {
-    fmt::Formatter::print_mutation_result(
-        fmt::MutationResult{
-            .status = "dry_run",
-            .action = "story.pin",
-            .message = std::format("Would pin story {}", opts.story_id),
-            .details = std::move(details),
-            .dry_run = true,
-        },
-        render_opts, std::cout);
-    return 0;
-  }
-
-  if (auto auth_res = ensure_authenticated(); !auth_res) {
-    return std::unexpected(auth_res.error());
-  }
-
-  auto cid_res = resolve_story_target_chat_id(*client_, opts.chat_id);
-  if (!cid_res) {
-    return fail(ExitCode::TdError, cid_res.error());
-  }
-  const int64_t target_chat_id = *cid_res;
-  ensure_chat_loaded(target_chat_id);
-  prefetch_story(*client_, target_chat_id, opts.story_id);
-
-  const std::string req = build_toggle_story_is_posted_to_chat_page_json(
-      target_chat_id, opts.story_id, true);
-  if (auto res = send_story_checked(*client_, "toggleStoryIsPostedToChatPage",
-                                    req, 15.0, "Failed to pin story");
-      !res) {
-    return fail(ExitCode::TdError, res.error());
-  }
-
-  fmt::Formatter::print_mutation_result(
-      fmt::MutationResult{
-          .status = "success",
-          .action = "story.pin",
-          .message = std::format("Pinned story {} to profile/chat page",
-                                 opts.story_id),
-          .details =
-              {
-                  {"story_id", std::to_string(opts.story_id), true},
-                  {"chat_id", std::to_string(target_chat_id), true},
-                  {"is_pinned", "true", true},
-              },
-          .dry_run = false,
-      },
-      render_opts, std::cout);
-  return 0;
+  return *res;
 }
 
 std::expected<int, std::string>
@@ -2100,64 +2344,13 @@ App::cmd_story_unpin(const std::vector<std::string> &args) {
     return fail(ExitCode::Usage,
                 err.empty() ? "Invalid arguments for story unpin" : err);
   }
-
-  std::vector<fmt::MutationField> details = {
-      {"story_id", std::to_string(opts.story_id), true},
-      {"is_pinned", "false", true},
-  };
-  if (opts.chat_id != 0) {
-    details.push_back({"chat_id", std::to_string(opts.chat_id), true});
+  opts.is_pinned = false;
+  AdminRuntime rt = make_admin_runtime();
+  auto res = execute_story_pin(rt, opts);
+  if (!res) {
+    return fail(res.error().code, res.error().message);
   }
-  const fmt::RenderOptions render_opts = make_render_options(options_);
-  if (options_.dry_run) {
-    fmt::Formatter::print_mutation_result(
-        fmt::MutationResult{
-            .status = "dry_run",
-            .action = "story.unpin",
-            .message = std::format("Would unpin story {}", opts.story_id),
-            .details = std::move(details),
-            .dry_run = true,
-        },
-        render_opts, std::cout);
-    return 0;
-  }
-
-  if (auto auth_res = ensure_authenticated(); !auth_res) {
-    return std::unexpected(auth_res.error());
-  }
-
-  auto cid_res = resolve_story_target_chat_id(*client_, opts.chat_id);
-  if (!cid_res) {
-    return fail(ExitCode::TdError, cid_res.error());
-  }
-  const int64_t target_chat_id = *cid_res;
-  ensure_chat_loaded(target_chat_id);
-  prefetch_story(*client_, target_chat_id, opts.story_id);
-
-  const std::string req = build_toggle_story_is_posted_to_chat_page_json(
-      target_chat_id, opts.story_id, false);
-  if (auto res = send_story_checked(*client_, "toggleStoryIsPostedToChatPage",
-                                    req, 15.0, "Failed to unpin story");
-      !res) {
-    return fail(ExitCode::TdError, res.error());
-  }
-
-  fmt::Formatter::print_mutation_result(
-      fmt::MutationResult{
-          .status = "success",
-          .action = "story.unpin",
-          .message = std::format("Unpinned story {} from profile/chat page",
-                                 opts.story_id),
-          .details =
-              {
-                  {"story_id", std::to_string(opts.story_id), true},
-                  {"chat_id", std::to_string(target_chat_id), true},
-                  {"is_pinned", "false", true},
-              },
-          .dry_run = false,
-      },
-      render_opts, std::cout);
-  return 0;
+  return *res;
 }
 
 std::expected<int, std::string>
@@ -2173,71 +2366,12 @@ App::cmd_story_react(const std::vector<std::string> &args) {
     return fail(ExitCode::Usage,
                 err.empty() ? "Invalid arguments for story react" : err);
   }
-
-  std::vector<fmt::MutationField> details = {
-      {"story_id", std::to_string(opts.story_id), true},
-      {"emoji", opts.emoji, false},
-  };
-  if (opts.chat_id != 0) {
-    details.push_back({"chat_id", std::to_string(opts.chat_id), true});
+  AdminRuntime rt = make_admin_runtime();
+  auto res = execute_story_react(rt, opts);
+  if (!res) {
+    return fail(res.error().code, res.error().message);
   }
-  const fmt::RenderOptions render_opts = make_render_options(options_);
-  if (options_.dry_run) {
-    fmt::Formatter::print_mutation_result(
-        fmt::MutationResult{
-            .status = "dry_run",
-            .action = "story.react",
-            .message = opts.emoji.empty()
-                           ? std::format("Would remove reaction from story {}",
-                                         opts.story_id)
-                           : std::format("Would react '{}' on story {}",
-                                         opts.emoji, opts.story_id),
-            .details = std::move(details),
-            .dry_run = true,
-        },
-        render_opts, std::cout);
-    return 0;
-  }
-
-  if (auto auth_res = ensure_authenticated(); !auth_res) {
-    return std::unexpected(auth_res.error());
-  }
-
-  auto cid_res = resolve_story_target_chat_id(*client_, opts.chat_id);
-  if (!cid_res) {
-    return fail(ExitCode::TdError, cid_res.error());
-  }
-  const int64_t target_chat_id = *cid_res;
-  ensure_chat_loaded(target_chat_id);
-  prefetch_story(*client_, target_chat_id, opts.story_id);
-
-  const std::string req =
-      build_set_story_reaction_json(target_chat_id, opts.story_id, opts.emoji);
-  if (auto res = send_story_checked(*client_, "setStoryReaction", req, 15.0,
-                                    "Failed to set story reaction");
-      !res) {
-    return fail(ExitCode::TdError, res.error());
-  }
-
-  fmt::Formatter::print_mutation_result(
-      fmt::MutationResult{
-          .status = "success",
-          .action = "story.react",
-          .message =
-              opts.emoji.empty()
-                  ? std::format("Removed reaction from story {}", opts.story_id)
-                  : std::format("Set reaction '{}' on story {}", opts.emoji,
-                                opts.story_id),
-          .details =
-              {
-                  {"story_id", std::to_string(opts.story_id), true},
-                  {"chat_id", std::to_string(target_chat_id), true},
-                  {"emoji", opts.emoji, false},
-              },
-          .dry_run = false,
-      },
-      render_opts, std::cout);
-  return 0;
+  return *res;
 }
 
 std::expected<int, std::string>
@@ -2253,65 +2387,12 @@ App::cmd_story_privacy(const std::vector<std::string> &args) {
     return fail(ExitCode::Usage,
                 err.empty() ? "Invalid arguments for story privacy" : err);
   }
-
-  std::vector<fmt::MutationField> details = {
-      {"story_id", std::to_string(opts.story_id), true},
-      {"privacy", opts.privacy, false},
-  };
-  if (opts.chat_id != 0) {
-    details.push_back({"chat_id", std::to_string(opts.chat_id), true});
+  AdminRuntime rt = make_admin_runtime();
+  auto res = execute_story_privacy(rt, opts);
+  if (!res) {
+    return fail(res.error().code, res.error().message);
   }
-  const fmt::RenderOptions render_opts = make_render_options(options_);
-  if (options_.dry_run) {
-    fmt::Formatter::print_mutation_result(
-        fmt::MutationResult{
-            .status = "dry_run",
-            .action = "story.privacy",
-            .message = std::format("Would update story {} privacy to {}",
-                                   opts.story_id, opts.privacy),
-            .details = std::move(details),
-            .dry_run = true,
-        },
-        render_opts, std::cout);
-    return 0;
-  }
-
-  if (auto auth_res = ensure_authenticated(); !auth_res) {
-    return std::unexpected(auth_res.error());
-  }
-
-  auto cid_res = resolve_story_target_chat_id(*client_, opts.chat_id);
-  if (!cid_res) {
-    return fail(ExitCode::TdError, cid_res.error());
-  }
-  const int64_t target_chat_id = *cid_res;
-  ensure_chat_loaded(target_chat_id);
-  prefetch_story(*client_, target_chat_id, opts.story_id);
-
-  const std::string req =
-      build_set_story_privacy_settings_json(opts.story_id, opts.privacy);
-  if (auto res = send_story_checked(*client_, "setStoryPrivacySettings", req,
-                                    15.0, "Failed to update story privacy");
-      !res) {
-    return fail(ExitCode::TdError, res.error());
-  }
-
-  fmt::Formatter::print_mutation_result(
-      fmt::MutationResult{
-          .status = "success",
-          .action = "story.privacy",
-          .message = std::format("Updated story {} privacy to {}",
-                                 opts.story_id, opts.privacy),
-          .details =
-              {
-                  {"story_id", std::to_string(opts.story_id), true},
-                  {"chat_id", std::to_string(target_chat_id), true},
-                  {"privacy", opts.privacy, false},
-              },
-          .dry_run = false,
-      },
-      render_opts, std::cout);
-  return 0;
+  return *res;
 }
 
 std::expected<int, std::string>

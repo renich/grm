@@ -45,7 +45,10 @@ Component Architecture
   query filtering and pagination limits.
 * **Pin, Reactions, Privacy, Stealth, Edit & Delete**: Dispatches ``toggleStoryIsPostedToChatPage``, ``setStoryReaction``,
   ``setStoryPrivacySettings``, ``activateStoryStealthMode``, ``editStory``, and ``deleteStory``, emitting structured mutation
-  results via ``Formatter::print_mutation_result()``.
+  results via ``Formatter::print_mutation_result()``. Single-story operations covering ``edit``, ``delete``, ``viewers``, ``pin``,
+  ``unpin``, ``react``, and ``privacy`` pre-warm cold single-shot sessions via ``prefetch_story`` using ``getStory`` with
+  ``only_local: false``, falling back to ``getChatActiveStories``, ``getChatPostedToChatPageStories``, and
+  ``getChatArchivedStories`` plus a retry when the initial ``getStory`` misses to prevent ``400 Story not found`` errors.
 * **Emoji Status Discovery & Current Inspection**:
 
   * ``cmd_status_ls`` dispatches ``getDefaultEmojiStatuses``, ``getRecentEmojiStatuses``, and ``getInstalledStickerSets``.

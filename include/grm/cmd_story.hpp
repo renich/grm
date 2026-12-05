@@ -3,6 +3,7 @@
 /// `postStory`/`editStory` contracts.
 #pragma once
 
+#include "grm/cmd_admin_runtime.hpp"
 #include "grm/command_specs.hpp"
 #include "grm/json_utils.hpp"
 #include <condition_variable>
@@ -169,5 +170,20 @@ build_set_story_privacy_settings_json(int32_t story_id,
 
 [[nodiscard]] std::string truncate_utf8(std::string_view text,
                                         size_t max_chars);
+
+[[nodiscard]] std::expected<int, AdminError>
+execute_story_delete(AdminRuntime &rt, const StoryDeleteOptions &opts);
+
+[[nodiscard]] std::expected<int, AdminError>
+execute_story_viewers(AdminRuntime &rt, const StoryViewersOptions &opts);
+
+[[nodiscard]] std::expected<int, AdminError>
+execute_story_pin(AdminRuntime &rt, const StoryPinOptions &opts);
+
+[[nodiscard]] std::expected<int, AdminError>
+execute_story_react(AdminRuntime &rt, const StoryReactOptions &opts);
+
+[[nodiscard]] std::expected<int, AdminError>
+execute_story_privacy(AdminRuntime &rt, const StoryPrivacyOptions &opts);
 
 } // namespace grm

@@ -1134,6 +1134,191 @@ static void test_story_shared_helpers_and_payloads() {
   std::cout << "[PASS] test_story_shared_helpers_and_payloads\n";
 }
 
+static grm::AdminRuntime
+make_mock_story_runtime(const grm::Config &cfg, const grm::CliOptions &opts,
+                        std::vector<int64_t> *loaded_chats = nullptr) {
+  return grm::AdminRuntime{
+      .client = nullptr,
+      .config = &cfg,
+      .options = &opts,
+      .ensure_authenticated = []
+      -> std::expected<grm::TdClient *, grm::AdminError> { return nullptr; },
+      .ensure_chat_loaded =
+          [loaded_chats](int64_t chat_id) {
+            if (loaded_chats != nullptr) {
+              loaded_chats->push_back(chat_id);
+            }
+          },
+      .print_help = [](std::string_view, std::string_view) {},
+      .read_password =
+          [](std::string_view) -> std::expected<std::string, grm::AdminError> {
+        return std::string{};
+      },
+      .resolve_sender_info =
+          [](const grm::JsonValue &) { return grm::SenderInfo{}; },
+      .lookup_community = nullptr,
+  };
+}
+
+// Regression test for GitHub #5: single-shot story delete, viewers, pin,
+// unpin, react, and privacy must warm the target story in TDLib before
+// issuing the story RPC, falling back to chat story listings if initial
+// getStory misses, while --dry-run issues zero RPCs.
+static void test_story_cold_cache_prewarming() {
+  grm::Config cfg;
+  grm::CliOptions json_opts;
+  json_opts.format = grm::fmt::OutputFormat::Json;
+
+  auto run_cold_case = [&](auto fn, bool require_list_fallback,
+                           std::string_view expected_final_method) {
+    std::vector<int64_t> loaded_chats;
+    grm::AdminRuntime rt =
+        make_mock_story_runtime(cfg, json_opts, &loaded_chats);
+    bool story_warmed = false;
+    bool list_warmed = false;
+    std::vector<std::string> methods;
+
+    grm::admin_detail::ScopedRpcOverride rpc([&](const std::string &method,
+                                                 std::string_view payload,
+                                                 double)
+                                                 -> std::expected<
+                                                     grm::JsonValue,
+                                                     std::string> {
+      methods.push_back(method);
+      if (method == "getMe") {
+        return *grm::JsonValue::parse(R"({"@type":"user","id":1323540396})");
+      }
+      if (method == "getChatActiveStories" ||
+          method == "getChatPostedToChatPageStories" ||
+          method == "getChatArchivedStories") {
+        list_warmed = true;
+        return *grm::JsonValue::parse(R"({"@type":"stories","stories":[]})");
+      }
+      if (method == "getStory") {
+        auto req = grm::JsonValue::parse(payload);
+        const bool valid =
+            req && req->get_int("story_id").value_or(0) == 128 &&
+            req->get_int("story_poster_chat_id").value_or(0) != 0;
+        if (valid && (!require_list_fallback || list_warmed)) {
+          story_warmed = true;
+          return *grm::JsonValue::parse(
+              R"({"@type":"story","id":128,"poster_chat_id":1323540396})");
+        }
+        return *grm::JsonValue::parse(
+            R"({"@type":"error","code":400,"message":"Story not found"})");
+      }
+      if (!story_warmed) {
+        return *grm::JsonValue::parse(
+            R"({"@type":"error","code":400,"message":"Story not found"})");
+      }
+      if (method == "getStoryInteractions") {
+        return *grm::JsonValue::parse(
+            R"({"@type":"storyInteractions","total_count":0,"interactions":[]})");
+      }
+      return *grm::JsonValue::parse(R"({"@type":"ok"})");
+    });
+
+    StoryCoutCapture cap;
+    auto res = fn(rt);
+    TEST_ASSERT(res.has_value() && *res == 0);
+    TEST_ASSERT(story_warmed);
+    TEST_ASSERT(!loaded_chats.empty());
+    TEST_ASSERT(!methods.empty() && methods.back() == expected_final_method);
+    if (require_list_fallback) {
+      TEST_ASSERT(list_warmed);
+    }
+  };
+
+  // Direct getStory warming across all single-story operations.
+  run_cold_case(
+      [](grm::AdminRuntime &rt) {
+        return grm::execute_story_delete(
+            rt, grm::StoryDeleteOptions{.story_id = 128, .chat_id = 0});
+      },
+      false, "deleteStory");
+  run_cold_case(
+      [](grm::AdminRuntime &rt) {
+        return grm::execute_story_delete(
+            rt, grm::StoryDeleteOptions{.story_id = 128, .chat_id = -100555});
+      },
+      false, "deleteStory");
+  run_cold_case(
+      [](grm::AdminRuntime &rt) {
+        return grm::execute_story_viewers(rt, grm::StoryViewersOptions{
+                                                  .story_id = 128,
+                                                  .chat_id = 0,
+                                                  .limit = 50,
+                                                  .query = "",
+                                              });
+      },
+      false, "getStoryInteractions");
+  run_cold_case(
+      [](grm::AdminRuntime &rt) {
+        return grm::execute_story_pin(rt, grm::StoryPinOptions{
+                                              .story_id = 128,
+                                              .chat_id = 0,
+                                              .is_pinned = true,
+                                          });
+      },
+      false, "toggleStoryIsPostedToChatPage");
+  run_cold_case(
+      [](grm::AdminRuntime &rt) {
+        return grm::execute_story_pin(rt, grm::StoryPinOptions{
+                                              .story_id = 128,
+                                              .chat_id = 0,
+                                              .is_pinned = false,
+                                          });
+      },
+      false, "toggleStoryIsPostedToChatPage");
+  run_cold_case(
+      [](grm::AdminRuntime &rt) {
+        return grm::execute_story_react(rt, grm::StoryReactOptions{
+                                                .story_id = 128,
+                                                .emoji = "🔥",
+                                                .chat_id = 0,
+                                            });
+      },
+      false, "setStoryReaction");
+  run_cold_case(
+      [](grm::AdminRuntime &rt) {
+        return grm::execute_story_privacy(rt, grm::StoryPrivacyOptions{
+                                                  .story_id = 128,
+                                                  .privacy = "contacts",
+                                                  .chat_id = 0,
+                                              });
+      },
+      false, "setStoryPrivacySettings");
+
+  // Fallback to chat story listings when initial getStory returns error.
+  run_cold_case(
+      [](grm::AdminRuntime &rt) {
+        return grm::execute_story_delete(
+            rt, grm::StoryDeleteOptions{.story_id = 128, .chat_id = 0});
+      },
+      true, "deleteStory");
+
+  // --dry-run must never issue warming RPCs.
+  {
+    grm::CliOptions dry_opts = json_opts;
+    dry_opts.dry_run = true;
+    grm::AdminRuntime dry_rt = make_mock_story_runtime(cfg, dry_opts);
+    size_t rpc_count = 0;
+    grm::admin_detail::ScopedRpcOverride rpc(
+        [&](const std::string &, std::string_view,
+            double) -> std::expected<grm::JsonValue, std::string> {
+          ++rpc_count;
+          return *grm::JsonValue::parse(R"({"@type":"ok"})");
+        });
+    StoryCoutCapture cap;
+    auto res = grm::execute_story_delete(
+        dry_rt, grm::StoryDeleteOptions{.story_id = 128, .chat_id = 0});
+    TEST_ASSERT(res.has_value() && *res == 0);
+    TEST_ASSERT(rpc_count == 0);
+  }
+
+  std::cout << "[PASS] test_story_cold_cache_prewarming\n";
+}
+
 int main() {
   test_period_parsing();
   test_story_post_arg_parsing();
@@ -1149,6 +1334,7 @@ int main() {
   test_story_validation_edge_cases();
   test_story_parse_mode_and_dry_run();
   test_story_shared_helpers_and_payloads();
+  test_story_cold_cache_prewarming();
   std::cout << "All Story unit tests passed successfully!\n";
   return 0;
 }

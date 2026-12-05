@@ -11,6 +11,10 @@ The format is based on `Keep a Changelog 1.1.0 <https://keepachangelog.com/en/1.
 
 .. rubric:: Fixed
 
+* Fixed ``TDLib Error [400]: Story not found`` in single-shot ``grm story delete`` and ``grm story viewers`` invocations by
+  pre-warming the target story via ``prefetch_story`` using ``getStory`` with ``only_local: false`` and falling back to
+  ``getChatActiveStories``, ``getChatPostedToChatPageStories``, and ``getChatArchivedStories`` on cold miss across all
+  single-story operations: ``edit``, ``delete``, ``viewers``, ``pin``, ``unpin``, ``react``, and ``privacy``.
 * Fixed ``TDLib Error [400]: Community not found`` in single-shot ``grm community`` invocations by pre-warming TDLib's
   session community cache via ``getJoinedCommunities`` and ``getCommunityFullInfo`` when ``lookup_community`` misses across
   ``set-name``, ``set-photo``, ``chats --member``, ``add-chat``, ``rm-chat``, ``requests``, ``approve``, ``deny``, and
